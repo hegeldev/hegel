@@ -16,6 +16,7 @@ use crate::native::core::{
     EngineError, FloatChoice, FloatWidth, ManyState, NativeTestCase, RecursionState, Status,
     float_restrict_and_redraw,
 };
+use crate::native::floats::sign_aware_lte;
 use crate::native::intervalsets::IntervalSet;
 use crate::unicodedata::UnicodeVersion;
 use alloc::boxed::Box;
@@ -144,7 +145,7 @@ pub fn generate_float(ntc: &mut NativeTestCase, spec: &FloatSpec) -> Result<f64,
         min_value = min_value.max(f64::from(f32::MIN));
         max_value = max_value.min(f64::from(f32::MAX));
     }
-    if min_value > max_value {
+    if !sign_aware_lte(min_value, max_value) {
         return Err(EngineError::InvalidArgument(format!(
             "min_value ({min_value}) must be <= max_value ({max_value}) \
              after exclusive-bound adjustment"
