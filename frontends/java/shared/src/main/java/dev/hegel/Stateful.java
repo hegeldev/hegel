@@ -162,8 +162,8 @@ public final class Stateful {
 
         /**
          * The target number of steps per test case: rules for a sequential machine, rounds for a
-         * concurrent one. Every test case runs at least one step and at most {@code stepCount};
-         * the engine decides when to stop within that budget.
+         * concurrent one. Every test case runs at most {@code stepCount} steps; the engine
+         * decides when to stop within that budget.
          *
          * @param stepCount the step budget, at least 1
          * @return options with the step count set

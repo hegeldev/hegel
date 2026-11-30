@@ -43,7 +43,7 @@ public sealed record StatefulOptions
     private readonly int _minConcurrency = 1;
     private readonly int _maxConcurrency = 1;
 
-    /// <summary>How many steps to take. At least 1.</summary>
+    /// <summary>At most how many steps to take. At least 1.</summary>
     public int StepCount
     {
         get => _stepCount;
@@ -79,10 +79,10 @@ public static class Stateful
 
     private static readonly StatefulOptions Default = new();
 
-    /// <summary>Drive <paramref name="machine"/> for <see cref="DefaultStepCount"/> steps.</summary>
+    /// <summary>Drive <paramref name="machine"/> for up to <see cref="DefaultStepCount"/> steps.</summary>
     public static void Run(object machine, TestCase tc) => Run(machine, tc, Default);
 
-    /// <summary>Drive <paramref name="machine"/> for <paramref name="stepCount"/> steps.</summary>
+    /// <summary>Drive <paramref name="machine"/> for up to <paramref name="stepCount"/> steps.</summary>
     public static void Run(object machine, TestCase tc, int stepCount) => Run(machine, tc, Default with { StepCount = stepCount });
 
     /// <summary>Drive <paramref name="machine"/> as <paramref name="options"/> say.</summary>

@@ -361,7 +361,13 @@ def test_invariant_may_reject_test_case():
     hegel.state_machine_test(Picky, test_cases=5, suppress_health_check=hegel.HealthCheck.all())()
 
 
-def test_rule_raising_control_signal_propagates():
+def test_rule_raising_control_signal_propagates(output):
+    """A control signal raised by a rule ends the test case the way the
+    engine asked for, never as a failure. Swarm testing may disable a
+    machine's only rule for a whole case, so a machine whose rule always
+    stops still produces valid cases (ones that ran no rule) alongside the
+    early-stopped ones, which the engine discards rather than counting."""
+
     class Loop(hegel.StateMachine):
         @hegel.rule()
         def step(self, tc):
@@ -382,10 +388,15 @@ def test_rule_raising_control_signal_propagates():
         def step(self, tc):
             raise StopTest()
 
-    with pytest.raises(hegel.Unsatisfiable):
-        hegel.state_machine_test(
-            AlwaysStop, test_cases=2, suppress_health_check=hegel.HealthCheck.all()
-        )()
+    hegel.state_machine_test(
+        AlwaysStop,
+        test_cases=2,
+        suppress_health_check=hegel.HealthCheck.all(),
+        verbosity=hegel.Verbosity.debug,
+    )()
+    statuses = [line for line in output.lines if line.startswith("test case #")]
+    assert any("status = EarlyStop" in line for line in statuses), statuses
+    assert sum("status = Valid" in line for line in statuses) == 2, statuses
 
 
 def test_pools():

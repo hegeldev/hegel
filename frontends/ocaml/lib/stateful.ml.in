@@ -292,11 +292,12 @@ let run_machine
           with
           | () -> if invariant.pause_faults then Internal.unpause_faults tc
           | exception e ->
+            let backtrace = Printexc.get_raw_backtrace () in
             if invariant.pause_faults then Internal.unpause_faults tc;
             Internal.note
               tc
               (Printf.sprintf "Invariant %s violated %s." invariant.name (where ()));
-            raise e))
+            Printexc.raise_with_backtrace e backtrace))
       0
       invariants NONTAIL
   in

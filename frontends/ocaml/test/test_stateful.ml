@@ -206,11 +206,11 @@ let stateful_hand_written_machine_test () =
   in
   Hegel.run_hegel_test ~settings:(Hegel.Settings.create ~test_cases:1 ()) (fun tc ->
     S.run tc (module Counter) ~init:(ref 0) ~step_count:5);
-  Alcotest.(check bool) "ran at least one step" true (!steps >= 1);
-  Alcotest.(check int)
-    "always-check runs per step plus both endpoints"
-    (!steps + 2)
-    !checks
+  Alcotest.(check bool) "ran at most five steps" true (!steps <= 5);
+  Alcotest.(check bool)
+    "always-check runs per round plus both endpoints"
+    true
+    (!steps + 2 <= !checks && !checks <= 5 + 2)
 ;;
 
 (* A pool created inside a rule body outlives that step. Regression test against
@@ -899,7 +899,10 @@ let concurrent_worker_usage_error_test () =
 ;;
 
 (* Every worker raises the same control exception, so the round's outcomes all
-   carry it and the main thread must re-raise it with the right precedence. *)
+   carry it and the main thread must re-raise it with the right precedence.
+   A worker whose swarm flags disable the rule raises nothing, so a run can
+   also finish with valid cases; the engine's per-case status lines then
+   show how the cases that ran the rule were classified. *)
 let concurrent_worker_control_exceptions_test () =
   let module S = Hegel.Stateful in
   List.iter
@@ -924,28 +927,41 @@ let concurrent_worker_control_exceptions_test () =
           ()
       in
       match
-        Hegel.run_hegel_test
-          ~settings:
-            { (Hegel.Settings.create ~test_cases:2 ~seed:0 ()) with
-              database = Hegel.Settings.Disabled
-            ; verbosity = Hegel.Settings.Quiet
-            }
-          (fun tc ->
-             S.run_concurrent
-               ~concurrency:Hegel.Concurrency.threads
-               tc
-               (module struct
-                 type ctx = unit
-                 type state = unit
+        with_captured_stderr (fun () ->
+          Hegel.run_hegel_test
+            ~settings:
+              { (Hegel.Settings.create ~test_cases:2 ~seed:0 ()) with
+                database = Hegel.Settings.Disabled
+              ; verbosity = Hegel.Settings.Debug
+              }
+            (fun tc ->
+               S.run_concurrent
+                 ~concurrency:Hegel.Concurrency.threads
+                 tc
+                 (module struct
+                   type ctx = unit
+                   type state = unit
 
-                 let rules = [ rule ]
-                 let invariants = []
-               end)
-               ~init:()
-               ~min_concurrency:2
-               ~max_concurrency:4)
+                   let rules = [ rule ]
+                   let invariants = []
+                 end)
+                 ~init:()
+                 ~min_concurrency:2
+                 ~max_concurrency:4))
       with
-      | () -> Alcotest.fail "expected worker control exception or health check"
+      | output ->
+        (match error with
+         | Hegel.Internal.Flaky_strategy | Hegel.Internal.Assume_rejected ->
+           Alcotest.(check bool)
+             "invalid worker cases are rejected instead of failing the property"
+             true
+             (String.is_substring output ~substring:"status = Invalid")
+         | Hegel.Internal.Stop_test ->
+           Alcotest.(check bool)
+             "overrun worker cases are reported as overruns"
+             true
+             (String.is_substring output ~substring:"status = EarlyStop")
+         | _ -> Alcotest.fail "expected worker control exception")
       | exception Hegel.Internal.Internal_error message ->
         (match error with
          | Hegel.Internal.Internal_error expected ->

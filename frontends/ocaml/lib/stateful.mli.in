@@ -554,8 +554,8 @@ end
     checked on the initial and the final state. After a step, invariants are
     randomly sampled unless they were created with [always_check:true]. Raises
     [Hegel.Usage_error] if [M] has no rules or [step_count] is below 1.
-    [step_count] defaults to 50. Each case completes at least one step and at
-    most [step_count].
+    [step_count] defaults to 50. Each case completes at most [step_count]
+    steps.
 
     {[
     let%hegel_test counter tc =

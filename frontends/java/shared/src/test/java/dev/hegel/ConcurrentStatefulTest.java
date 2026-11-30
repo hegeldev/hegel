@@ -158,15 +158,17 @@ class ConcurrentStatefulTest {
     @Test
     void defaultOptionsRunOnTheCallingThread() {
         long driver = Thread.currentThread().getId();
+        Set<Long> threads = ConcurrentHashMap.newKeySet();
         Hegel.run(
                         tc -> {
                             Probe probe = new Probe();
                             Stateful.run(probe, tc);
-                            assertEquals(Set.of(driver), probe.threads);
+                            threads.addAll(probe.threads);
                         },
-                        settings().testCases(5),
+                        settings().testCases(20),
                         Reporter.silent())
                 .throwIfFailed();
+        assertEquals(Set.of(driver), threads);
     }
 
     /** Rules in three groups that fail if a rule of another group is in flight at the same time. */
@@ -485,16 +487,17 @@ class ConcurrentStatefulTest {
 
     @Test
     void anOverrunningWorkerConcludesTheCaseAsAnOverrun() {
-        // Draining the budget costs about a million engine calls, so only the first case does it;
-        // the engine then counts that case as an overrun and moves on to a valid one.
+        // Draining the budget costs about a million engine calls, so only the first case whose
+        // worker runs the rule does it (swarm testing may hand out no rule in earlier cases);
+        // the engine then counts that case as an overrun and moves on to valid ones.
         AtomicBoolean drained = new AtomicBoolean();
         RunReport report = Hegel.run(
                 tc -> Stateful.run(new Greedy(drained), tc, exactly(2)),
-                settings().testCases(1),
+                settings().testCases(10),
                 Reporter.silent());
         assertEquals(RunStatus.PASSED, report.status(), String.valueOf(report.error()));
         assertEquals(1, report.statistics().overrun());
-        assertEquals(1, report.statistics().valid());
+        assertEquals(10, report.statistics().valid());
     }
 
     /** An invariant whose assumption fails at a join point invalidates the case. */

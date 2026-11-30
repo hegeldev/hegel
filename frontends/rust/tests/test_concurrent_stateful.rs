@@ -701,15 +701,31 @@ impl DeepSpans {
     }
 }
 
+/// Swarm testing may disable the only rule for a whole case, so not every
+/// case runs it; the ones that do are classified invalid, not failing. The
+/// invalid cases can outnumber the valid ones early on, so the filter
+/// health check is suppressed.
 #[test]
 fn an_engine_invalid_conclusion_classifies_the_case_as_invalid() {
-    let (_, result) = capture_hegel_output(|| {
+    let (lines, result) = capture_hegel_output(|| {
         Hegel::new(|tc| machine(DeepSpans).run_concurrent(tc))
-            .settings(Settings::new().database(None).verbosity(Verbosity::Quiet))
+            .settings(
+                Settings::new()
+                    .database(None)
+                    .verbosity(Verbosity::Debug)
+                    .suppress_health_check([HealthCheck::FilterTooMuch]),
+            )
             .run();
     });
-    let payload = result.expect_err("every case is invalid, so the health check fires");
-    assert_matches_regex(&panic_message(&payload), "FilterTooMuch");
+    result.unwrap();
+    let statuses: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.starts_with("test case #"))
+        .collect();
+    assert!(
+        statuses.iter().any(|l| l.contains("status = Invalid")),
+        "expected the cases that ran the rule to be invalid, got {statuses:?}"
+    );
 }
 
 struct NestAndBoom;
@@ -736,11 +752,7 @@ fn a_panic_that_loses_to_an_engine_side_conclusion_is_discarded() {
             )
             .run();
     });
-    let message = result.unwrap_err().downcast::<String>().unwrap();
-    assert!(
-        message.starts_with("Unsatisfiable"),
-        "the engine concluded every case invalid, so the run is Unsatisfiable: {message}"
-    );
+    result.unwrap();
     let text = lines.join("\n");
     assert!(
         !text.contains("must lose"),
@@ -1175,12 +1187,12 @@ fn runner_steps_bounds_the_rounds_per_test_case() {
     .settings(Settings::new().test_cases(50).database(None))
     .run();
     let rules_per_case = rules_per_case.lock().unwrap();
-    assert!(rules_per_case.iter().all(|&n| (1..=3).contains(&n)));
+    assert!(rules_per_case.iter().all(|&n| (0..=3).contains(&n)));
+    let ran = rules_per_case.iter().filter(|&&n| n >= 1).count();
     let full = rules_per_case.iter().filter(|&&n| n == 3).count();
     assert!(
-        full > rules_per_case.len() / 2,
-        "expected most of {} test cases to run exactly 3 rules, got {full}",
-        rules_per_case.len()
+        ran >= 1 && full > ran / 2,
+        "expected most of the {ran} test cases that ran the rule to run it exactly 3 times, got {full}"
     );
 }
 
@@ -1226,7 +1238,8 @@ fn a_runner_without_bounds_runs_on_a_single_worker() {
     result.unwrap();
     let levels = levels.lock().unwrap();
     assert_eq!(levels.len(), 30);
-    assert!(levels.iter().all(|&n| n == 1), "{levels:?}");
+    assert!(levels.iter().all(|&n| n <= 1), "{levels:?}");
+    assert!(levels.contains(&1), "{levels:?}");
 }
 
 #[test]

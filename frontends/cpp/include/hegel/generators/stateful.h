@@ -1091,7 +1091,7 @@ namespace hegel::stateful {
      */
     struct RunParams {
         /// The maximum number of steps a test case attempts. Each case runs
-        /// at least one step and at most this many. Must be at least 1;
+        /// at most this many. Must be at least 1;
         /// @ref run rejects other values with @c std::invalid_argument.
         int64_t step_count = 50;
     };

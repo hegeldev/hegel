@@ -265,7 +265,7 @@ fn free_stop_decision_can_halt_before_the_step_count() {
 }
 
 #[test]
-fn sequential_machine_hands_out_exactly_one_rule_per_round() {
+fn sequential_machine_hands_out_at_most_one_rule_per_round() {
     let mut ntc = sequential_rounds(2, 4096);
     let mut sm = machine(&mut ntc, 2);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
@@ -290,7 +290,7 @@ fn p_disabled_is_not_redrawn_while_the_settings_are_kept() {
 }
 
 #[test]
-fn last_undecided_rule_is_forced_enabled() {
+fn the_last_undecided_rule_is_a_free_draw() {
     let prefix = [
         int(254),
         go(),
@@ -298,6 +298,7 @@ fn last_undecided_rule_is_forced_enabled() {
         int(0),
         ChoiceValue::Boolean(true),
         int(1),
+        ChoiceValue::Boolean(false),
     ];
     let mut ntc = replay(&prefix, 8);
     let mut sm = machine(&mut ntc, 2);
@@ -305,8 +306,42 @@ fn last_undecided_rule_is_forced_enabled() {
     let rule = sm.next_rule(&mut ntc, 0).unwrap().unwrap();
     assert_eq!(rule, 1);
     assert_eq!(ntc.nodes.len(), 7);
-    assert!(ntc.nodes[6].was_forced);
-    assert_eq!(ntc.nodes[6].value(), ChoiceValue::Boolean(false));
+    assert!(!ntc.nodes[6].was_forced);
+}
+
+/// With every rule disabled the tries stop as soon as no candidate is
+/// left, the fallback has nothing to draw from and records nothing, and
+/// the worker's round is empty. The round still counts, and the next one
+/// re-records the decided flags as forced draws without redrawing them.
+#[test]
+fn disabling_every_rule_leaves_the_round_empty() {
+    let prefix = [
+        int(254),
+        go(),
+        keep(),
+        int(0),
+        ChoiceValue::Boolean(true),
+        int(1),
+        ChoiceValue::Boolean(true),
+        go(),
+        keep(),
+        int(1),
+        int(0),
+    ];
+    let mut ntc = replay(&prefix, 16);
+    let mut sm = machine(&mut ntc, 2);
+    assert!(sm.next_group(&mut ntc).unwrap().is_some());
+    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), None);
+    assert_eq!(ntc.nodes.len(), 7);
+    assert_eq!(sm.rounds_started, 1);
+    assert!(sm.next_group(&mut ntc).unwrap().is_some());
+    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), None);
+    assert_eq!(ntc.nodes.len(), 13);
+    assert!(ntc.nodes[10].was_forced);
+    assert_eq!(ntc.nodes[10].value(), ChoiceValue::Boolean(true));
+    assert!(ntc.nodes[12].was_forced);
+    assert_eq!(ntc.nodes[12].value(), ChoiceValue::Boolean(true));
+    assert_eq!(sm.rounds_started, 2);
 }
 
 #[test]
@@ -353,8 +388,8 @@ fn known_disabled_rule_is_skipped_without_redrawing_its_flag() {
 }
 
 /// Two tries land on disabled rules, leaving a single candidate: the third
-/// try is forced to it without consulting the prefix, and the candidate is
-/// then forced enabled as the group's last undecided rule.
+/// try is forced to it without consulting the prefix, and the candidate's
+/// flag is then an ordinary free draw.
 #[test]
 fn a_single_remaining_candidate_is_drawn_forced() {
     let prefix = [
@@ -365,6 +400,8 @@ fn a_single_remaining_candidate_is_drawn_forced() {
         ChoiceValue::Boolean(true),
         int(1),
         ChoiceValue::Boolean(true),
+        int(0),
+        ChoiceValue::Boolean(false),
     ];
     let mut ntc = replay(&prefix, 16);
     let mut sm = machine(&mut ntc, 3);
@@ -373,7 +410,7 @@ fn a_single_remaining_candidate_is_drawn_forced() {
     assert_eq!(rule, 2);
     assert_eq!(ntc.nodes.len(), 9);
     assert_forced_index_node(&ntc, 7, 3, 2);
-    assert!(ntc.nodes[8].was_forced);
+    assert!(!ntc.nodes[8].was_forced);
     assert_eq!(ntc.nodes[8].value(), ChoiceValue::Boolean(false));
 }
 
@@ -477,20 +514,33 @@ fn weights_are_conditioned_on_the_enabled_rules() {
 
 #[test]
 fn next_group_draws_and_returns_the_current_group_when_there_are_several() {
-    let prefix = [int(254), go(), keep(), int(1), int(0)];
+    let prefix = [
+        int(254),
+        go(),
+        keep(),
+        int(1),
+        int(0),
+        ChoiceValue::Boolean(false),
+    ];
     let mut ntc = replay(&prefix, 8);
     let mut sm = grouped_machine(&mut ntc, &[0, 0, 1]);
     assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(1));
     let rule = sm.next_rule(&mut ntc, 0).unwrap().unwrap();
     assert_eq!(rule, 2);
     assert_eq!(ntc.nodes.len(), 6);
-    assert!(ntc.nodes[5].was_forced);
-    assert_eq!(ntc.nodes[5].value(), ChoiceValue::Boolean(false));
+    assert!(!ntc.nodes[5].was_forced);
 }
 
 #[test]
 fn group_ids_are_arbitrary_and_deduplicated_by_first_appearance() {
-    let prefix = [int(254), go(), keep(), int(1), int(0)];
+    let prefix = [
+        int(254),
+        go(),
+        keep(),
+        int(1),
+        int(0),
+        ChoiceValue::Boolean(false),
+    ];
     let mut ntc = replay(&prefix, 8);
     let mut sm = grouped_machine(&mut ntc, &[7, 7, -3]);
     assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(-3));
@@ -508,16 +558,20 @@ fn selection_stays_in_the_current_group() {
             let Some(group) = sm.next_group(&mut ntc).unwrap() else {
                 break;
             };
-            let rule = sm.next_rule(&mut ntc, 0).unwrap().unwrap() as usize;
-            assert_eq!([0, 1, 0, 1, 1][rule], group);
             rounds += 1;
+            let Some(rule) = sm.next_rule(&mut ntc, 0).unwrap() else {
+                continue;
+            };
+            assert_eq!([0, 1, 0, 1, 1][rule as usize], group);
         }
         assert!(rounds >= 1, "the first round is always forced to run");
     }
 }
 
+/// A round of group 0 whose two rules both come out disabled hands out
+/// nothing; the next round, of group 1, is unaffected.
 #[test]
-fn at_least_one_rule_per_group_is_forced_enabled() {
+fn a_group_with_every_rule_disabled_yields_an_empty_round() {
     let prefix = [
         int(254),
         go(),
@@ -526,15 +580,21 @@ fn at_least_one_rule_per_group_is_forced_enabled() {
         int(0),
         ChoiceValue::Boolean(true),
         int(1),
+        ChoiceValue::Boolean(true),
+        go(),
+        keep(),
+        int(1),
+        int(0),
+        ChoiceValue::Boolean(false),
     ];
     let mut ntc = replay(&prefix, 16);
     let mut sm = grouped_machine(&mut ntc, &[0, 0, 1]);
     assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(0));
-    let rule = sm.next_rule(&mut ntc, 0).unwrap().unwrap();
-    assert_eq!(rule, 1);
+    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), None);
     assert_eq!(ntc.nodes.len(), 8);
-    assert!(ntc.nodes[7].was_forced);
-    assert_eq!(ntc.nodes[7].value(), ChoiceValue::Boolean(false));
+    assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(1));
+    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(2));
+    assert_eq!(ntc.nodes.len(), 13);
 }
 
 #[test]
@@ -923,7 +983,10 @@ fn a_rule_in_several_groups_is_handed_out_in_each() {
             let Some(group) = sm.next_group(&mut ntc).unwrap() else {
                 break;
             };
-            let rule = sm.next_rule(&mut ntc, 0).unwrap().unwrap() as usize;
+            let Some(rule) = sm.next_rule(&mut ntc, 0).unwrap() else {
+                continue;
+            };
+            let rule = rule as usize;
             assert!(
                 memberships[rule].contains(&group),
                 "rule {rule} in group {group}"
@@ -934,57 +997,11 @@ fn a_rule_in_several_groups_is_handed_out_in_each() {
     assert_eq!(seen, [[true, false], [true, true], [false, true]]);
 }
 
-/// Rules 0 `{0, 1}`, 1 `{0, 2}`, 2 `{2}`, 3 `{1}`. A round of group 2
-/// disables rule 1, which leaves rule 0 the last candidate of group 0 even
-/// though no round of group 0 has run. Rule 0 is then queried during a
-/// round of group 1, where rule 3 is still undecided — and is forced
-/// enabled anyway, because group 0 would otherwise be left without a
-/// rule.
+/// A rule's flag is decided once for every group it belongs to: rule 1,
+/// enabled during a round of group 1, is re-recorded as forced during a
+/// round of group 0, where rule 0 is still a free draw.
 #[test]
-fn a_rules_last_candidate_status_in_any_of_its_groups_forces_it_enabled() {
-    let prefix = [
-        int(254),
-        go(),
-        keep(),
-        int(2),
-        int(0),
-        ChoiceValue::Boolean(true),
-        int(1),
-        ChoiceValue::Boolean(false),
-        go(),
-        keep(),
-        int(1),
-        int(0),
-        ChoiceValue::Boolean(false),
-    ];
-    let mut ntc = replay(&prefix, 16);
-    let mut sm = build_multi(
-        &mut ntc,
-        vec![vec![0, 1], vec![0, 2], vec![2], vec![1]],
-        vec![1.0; 4],
-        Vec::new(),
-        1,
-        1,
-        50,
-    )
-    .unwrap();
-    assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(2));
-    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(2));
-    assert_eq!(ntc.nodes.len(), 8);
-    assert!(ntc.nodes[7].was_forced);
-    assert_eq!(ntc.nodes[7].value(), ChoiceValue::Boolean(false));
-    assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(1));
-    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(0));
-    assert_eq!(ntc.nodes.len(), 13);
-    assert!(ntc.nodes[12].was_forced);
-    assert_eq!(ntc.nodes[12].value(), ChoiceValue::Boolean(false));
-}
-
-/// Enabling a rule satisfies the guarantee of every group it belongs to:
-/// once rule 1 (in both groups) is enabled, rule 0 and rule 2 are free to
-/// be disabled.
-#[test]
-fn an_enabled_rule_releases_every_group_it_belongs_to() {
+fn a_rules_flag_is_shared_by_every_group_it_belongs_to() {
     let prefix = [
         int(254),
         go(),
@@ -1146,7 +1163,9 @@ fn all_selected_rules_are_in_range() {
             if sm.next_group(&mut ntc).unwrap().is_none() {
                 break;
             }
-            assert!(sm.next_rule(&mut ntc, 0).unwrap().unwrap() < 5);
+            if let Some(rule) = sm.next_rule(&mut ntc, 0).unwrap() {
+                assert!(rule < 5);
+            }
             rounds += 1;
         }
         assert!(rounds >= 1, "the first round is always forced to run");

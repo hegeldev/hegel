@@ -31,13 +31,11 @@ type singleRuleMachine struct{ n int }
 func (m *singleRuleMachine) RuleStep(_ TestCase) { m.n++ }
 
 type synctestMachine struct {
-	steps      atomic.Int64
 	active     atomic.Int64
 	overlapped *atomic.Bool
 }
 
 func (m *synctestMachine) RuleStep(_ TestCase) {
-	m.steps.Add(1)
 	if m.active.Add(1) > 1 {
 		m.overlapped.Store(true)
 	}
@@ -995,9 +993,6 @@ func TestRunStatefulInSynctest(t *testing.T) {
 		Test(t, func(ht *T) {
 			machine := &synctestMachine{overlapped: &overlapped}
 			RunStateful(ht, machine, WithBoundedConcurrency(2), WithStatefulStepCount(10))
-			if machine.steps.Load() == 0 {
-				ht.Fatal("state machine did not run a rule")
-			}
 		}, WithTestCases(50), WithDatabase(""))
 		if !overlapped.Load() {
 			t.Fatal("state machine never ran rules concurrently")
@@ -1328,13 +1323,20 @@ func (m *stepBudgetMachine) RuleStep(TestCase) { m.steps++ }
 
 func TestRunStatefulIndependentStepBudgets(t *testing.T) {
 	t.Parallel()
+	var full atomic.Int64
 	Test(t, func(tc *T) {
 		for _, budget := range []int{1, 3, 2} {
 			machine := new(stepBudgetMachine)
 			RunStateful(tc, machine, WithStatefulStepCount(budget))
-			if machine.steps < 1 || machine.steps > budget {
+			if machine.steps > budget {
 				tc.Fatalf("completed %d rules with budget %d", machine.steps, budget)
+			}
+			if machine.steps == budget {
+				full.Add(1)
 			}
 		}
 	}, WithDatabase(""), WithTestCases(10))
+	if full.Load() == 0 {
+		t.Fatal("no machine completed its full step budget")
+	}
 }

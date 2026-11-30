@@ -95,15 +95,17 @@ class StatefulTest {
     @HegelTest(database = Database.DISABLED)
     void alwaysRunInvariantsSeeEveryStep(TestCase tc) {
         // Sampled invariants may skip steps; an always-run one is checked on the initial state,
-        // after every rule, and again on the final state.
+        // at every join point (after every round, including one in which swarm testing handed
+        // out no rule), and again on the final state, so it observes every intermediate count.
         ObservedCounter machine = new ObservedCounter();
         Stateful.run(machine, tc);
-        List<Integer> expected = new ArrayList<>();
-        for (int i = 0; i <= machine.n; i++) {
-            expected.add(i);
+        List<Integer> seen = machine.seen;
+        assertEquals(0, seen.get(0));
+        assertEquals(machine.n, seen.get(seen.size() - 1));
+        for (int i = 1; i < seen.size(); i++) {
+            int step = seen.get(i) - seen.get(i - 1);
+            assertTrue(step == 0 || step == 1, "observed counts " + seen);
         }
-        expected.add(machine.n);
-        assertEquals(expected, machine.seen);
     }
 
     /** A counter whose fault-pausing invariant is checked like any other. */
@@ -126,10 +128,11 @@ class StatefulTest {
     @HegelTest(database = Database.DISABLED)
     void pauseFaultsInvariantsRunAgainstTheEngine(TestCase tc) {
         // Outside Antithesis pausing does nothing, but the live handle must accept the pair
-        // around every check: initial state, after every rule, final state.
+        // around every check: initial state, every join point (at least one per rule run,
+        // more when a round ran no rule), final state.
         PausedCounter machine = new PausedCounter();
         Stateful.run(machine, tc);
-        assertEquals(machine.n + 2, machine.checks);
+        assertTrue(machine.checks >= machine.n + 2, machine.checks + " checks for " + machine.n + " rules");
     }
 
     /** Two rules whose only job is to count, per test case, how often the engine picks each. */

@@ -664,29 +664,25 @@ function completedSteps(
 }
 
 describe("step budget", () => {
-  test("every test case runs at least one step", () => {
-    expect(completedSteps(100, undefined).every((c) => c >= 1)).toBe(true);
-  });
-
-  test("the default cap is 50 steps, reached most of the time", () => {
+  test("the default cap is 50 steps, reached when the swarm keeps the rule enabled", () => {
     expect(DEFAULT_STEP_COUNT).toBe(50);
     const counts = completedSteps(100, undefined);
     expect(counts.every((c) => c <= 50)).toBe(true);
-    expect(counts.filter((c) => c === 50).length).toBeGreaterThan(counts.length / 2);
+    expect(counts.some((c) => c === 50)).toBe(true);
   });
 
   test("stepCount replaces the default cap", () => {
     const counts = completedSteps(100, 7);
-    expect(counts.every((c) => c >= 1 && c <= 7)).toBe(true);
-    expect(counts.filter((c) => c === 7).length).toBeGreaterThan(counts.length / 2);
+    expect(counts.every((c) => c <= 7)).toBe(true);
+    expect(counts.some((c) => c === 7)).toBe(true);
   });
 
   test("rejected steps do not consume the budget", () => {
-    // The rule rejects every other attempt, yet most cases still complete
-    // the full budget of successful steps.
+    // The rule rejects every other attempt, yet a case whose rule stays
+    // enabled still completes the full budget of successful steps.
     const counts = completedSteps(100, 10, (attempt) => attempt % 2 === 1);
     expect(counts.every((c) => c <= 10)).toBe(true);
-    expect(counts.filter((c) => c === 10).length).toBeGreaterThan(counts.length / 2);
+    expect(counts.some((c) => c === 10)).toBe(true);
   });
 });
 

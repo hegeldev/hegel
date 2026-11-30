@@ -940,7 +940,7 @@ impl<M: StateMachine> Machine<M> {
     ///
     /// A sequential machine is the special case of the engine's concurrent
     /// state-machine protocol with a single group and concurrency 1: the engine
-    /// hands out exactly one rule per round, so the join points where sampled
+    /// hands out at most one rule per round, so the join points where sampled
     /// invariant checks may run fall after each rule. Invariants run in full on
     /// the machine's initial and final state; in between, each invariant runs at
     /// a join point only when the engine's sampling draw (probability
@@ -952,8 +952,8 @@ impl<M: StateMachine> Machine<M> {
     /// a violated assumption (rules are expected to reject before mutating the
     /// model, and nothing restores model state on rejection anyway).
     ///
-    /// Each test case runs at least one rule and at most this machine's step
-    /// count ([`Self::steps`]).
+    /// Each test case runs at most this machine's step count
+    /// ([`Self::steps`]) of rules.
     pub fn run(self, tc: TestCase) {
         run_sequential(self.model, tc, self.step_count)
     }

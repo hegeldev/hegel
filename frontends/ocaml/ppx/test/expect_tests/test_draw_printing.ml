@@ -221,7 +221,7 @@ let%hegel_test stateful_print tc =
   let _x = Hegel.draw tc val_gen in
   Pusher.run tc ~init:() ~step_count:3
 [@@settings
-  { (Settings.create ~test_cases:1 ~seed:0 ()) with
+  { (Settings.create ~test_cases:3 ~seed:0 ()) with
     verbosity = Settings.Verbose
   ; phases = [ Settings.Generate ]
   }]
@@ -237,10 +237,10 @@ let%expect_test "verbose stateful tests print drawn values on passing runs" =
     _x = 42
     Step 1: push
       _n = 7
-    Step 2: push
-      _n = 7
-    Step 3: push
-      _n = 7
+    Running test case
+    _x = 42
+    Running test case
+    _x = 42
     Ending phase: Generate
     |}]
 ;;

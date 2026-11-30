@@ -254,7 +254,9 @@ public class StatefulTests
             var machine = new Observing();
             Stateful.Run(machine, tc, 10);
             var steps = machine.Seen[^1];
-            Assert.Equal(Enumerable.Range(0, steps + 1).Append(steps).ToList(), machine.Seen);
+            Assert.Equal(steps, machine.Seen[^2]);
+            Assert.Equal(Enumerable.Range(0, steps + 1), machine.Seen.Distinct());
+            Assert.All(machine.Seen.Zip(machine.Seen.Skip(1)), pair => Assert.InRange(pair.Second - pair.First, 0, 1));
         }, Quick);
         Assert.True(report.Passed);
     }
@@ -373,13 +375,14 @@ public class StatefulTests
     }
 
     [Fact]
-    public void SampledInvariantsRunAtMostOncePerStepPlusTheEnds()
+    public void SampledInvariantsRunAtMostOncePerRoundPlusTheEnds()
     {
         var report = Property.Test(tc =>
         {
             var machine = new Sampled();
             Stateful.Run(machine, tc);
-            Assert.InRange(machine.Checks, 2, machine.Steps + 2);
+            Assert.InRange(machine.Steps, 0, Stateful.DefaultStepCount);
+            Assert.InRange(machine.Checks, 2, Stateful.DefaultStepCount + 2);
         }, Quick);
         Assert.True(report.Passed);
     }
@@ -659,12 +662,15 @@ public class StatefulTests
     public void SequentialRunsStayOnTheCallingThread()
     {
         var driver = Environment.CurrentManagedThreadId;
+        var touched = false;
         Property.Test(tc =>
         {
             var probe = new Probe();
             Stateful.Run(probe, tc, 5);
-            Assert.Equal([driver], probe.Threads.Keys);
+            Assert.All(probe.Threads.Keys, thread => Assert.Equal(driver, thread));
+            touched |= probe.Threads.ContainsKey(driver);
         }, Quick);
+        Assert.True(touched);
     }
 
     private sealed class ConcurrentBoom

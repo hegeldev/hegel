@@ -648,25 +648,6 @@ mod stateful {
         );
     }
 
-    struct CountStepsMachine {
-        count: std::sync::Arc<std::sync::Mutex<i64>>,
-    }
-
-    impl StateMachine for CountStepsMachine {
-        fn rules(&self) -> Vec<Rule<Self>> {
-            vec![Rule::new(
-                "do_something",
-                1.0,
-                |m: &mut CountStepsMachine, _tc: TestCase| {
-                    *m.count.lock().unwrap() += 1;
-                },
-            )]
-        }
-        fn invariants(&self) -> Vec<Invariant<Self>> {
-            vec![]
-        }
-    }
-
     struct SampledInvariantMachine {
         rules_run: Arc<Mutex<i64>>,
         invariants_run: Arc<Mutex<i64>>,
@@ -1022,22 +1003,6 @@ mod stateful {
         assert!(count("paused") >= 10, "{checks:?}");
     }
 
-    #[test]
-    fn test_always_runs_at_least_one_step() {
-        Hegel::new(|tc: TestCase| {
-            let count = std::sync::Arc::new(std::sync::Mutex::new(0i64));
-            let count_check = std::sync::Arc::clone(&count);
-            let m = CountStepsMachine { count };
-            hegel::stateful::machine(m).run(tc);
-            assert!(
-                *count_check.lock().unwrap() > 0,
-                "at least one step must run before teardown"
-            );
-        })
-        .settings(Settings::new().test_cases(100).database(None))
-        .run();
-    }
-
     struct RequiresInit {
         threshold: i64,
     }
@@ -1300,16 +1265,17 @@ mod stateful {
     }
 
     /// The engine owns the step cap: `run` uses `DEFAULT_STEP_COUNT`, so no
-    /// test case runs more than 50 steps, and most run exactly 50.
+    /// test case runs more than 50 steps, and a case whose single rule
+    /// stays enabled under swarm testing runs exactly 50. A case whose
+    /// rule the swarm disables runs fewer, possibly none.
     #[test]
-    fn test_step_cap_is_50_most_of_the_time() {
+    fn test_step_cap_is_50() {
         assert_eq!(hegel::stateful::DEFAULT_STEP_COUNT, 50);
         let counts = run_step_recorder(false, None, 100);
         assert!(counts.iter().all(|&c| c <= 50));
-        let full = counts.iter().filter(|&&c| c == 50).count();
         assert!(
-            full > counts.len() / 2,
-            "expected most of {} test cases to run exactly 50 steps, got {full}",
+            counts.contains(&50),
+            "expected some of the {} test cases to run exactly 50 steps, got {counts:?}",
             counts.len()
         );
     }
@@ -1317,30 +1283,30 @@ mod stateful {
     /// Rejected rules don't count toward the step budget, but a machine
     /// whose rules never get past their assumptions is still bounded: the
     /// engine allows up to 1000 attempts while no rule has succeeded, then
-    /// stops rather than retrying indefinitely.
+    /// stops rather than retrying indefinitely. Rounds in which the swarm
+    /// has disabled the rule count as steps, so a case stops earlier once
+    /// a re-randomization disables it.
     #[test]
     fn test_hopeless_machine_attempts_are_bounded() {
-        let counts = run_step_recorder(true, None, 10);
+        let counts = run_step_recorder(true, None, 30);
         assert!(counts.iter().all(|&c| c <= 1000));
-        let full = counts.iter().filter(|&&c| c == 1000).count();
         assert!(
-            full > counts.len() / 2,
-            "expected most of {} test cases to attempt exactly 1000 rules, got {full}",
+            counts.iter().any(|&c| c > 50),
+            "expected some of the {} test cases to retry past the step count, got {counts:?}",
             counts.len()
         );
     }
 
     /// `Machine::steps` replaces the default cap: with a custom value, no
-    /// test case runs more than that many steps, and most run exactly that
-    /// many.
+    /// test case runs more than that many steps, and a case whose rule
+    /// stays enabled runs exactly that many.
     #[test]
     fn test_runner_steps_bounds_steps() {
         let counts = run_step_recorder(false, Some(7), 100);
-        assert!(counts.iter().all(|&c| (1..=7).contains(&c)));
-        let full = counts.iter().filter(|&&c| c == 7).count();
+        assert!(counts.iter().all(|&c| c <= 7));
         assert!(
-            full > counts.len() / 2,
-            "expected most of {} test cases to run exactly 7 steps, got {full}",
+            counts.contains(&7),
+            "expected some of the {} test cases to run exactly 7 steps, got {counts:?}",
             counts.len()
         );
     }
@@ -1410,7 +1376,8 @@ mod stateful {
 
     /// Rejected rules are reported to the engine and don't consume the step
     /// budget: a machine that rejects every other attempt still completes
-    /// the full budget of successful steps.
+    /// the full budget of successful steps whenever the swarm keeps its
+    /// rule enabled.
     #[test]
     fn test_rejected_rules_do_not_consume_the_step_budget() {
         let counts: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::new()));
@@ -1433,11 +1400,10 @@ mod stateful {
 
         let counts = counts.lock().unwrap();
         assert!(counts.iter().all(|&c| c <= 10));
-        let full = counts.iter().filter(|&&c| c == 10).count();
         assert!(
-            full > counts.len() / 2,
-            "expected most of {} test cases to complete exactly 10 successful \
-             steps despite rejections, got {full}",
+            counts.contains(&10),
+            "expected some of the {} test cases to complete exactly 10 successful \
+             steps despite rejections, got {counts:?}",
             counts.len()
         );
     }

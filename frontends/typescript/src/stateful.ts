@@ -180,9 +180,9 @@ export interface StateMachine<S> {
 export interface RunOptions {
   /**
    * The target number of steps per test case (default
-   * {@link DEFAULT_STEP_COUNT}): every test case runs at least one step and
-   * at most this many; most run exactly this many, and the shrinker is free
-   * to shorten a failing one. Must be at least 1.
+   * {@link DEFAULT_STEP_COUNT}): every test case runs at most this many
+   * steps; most run exactly this many, and the shrinker is free to shorten
+   * a failing one. Must be at least 1.
    */
   stepCount?: number;
 }

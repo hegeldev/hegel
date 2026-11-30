@@ -502,16 +502,19 @@ TEST(Stateful, BasicRun) {
 // neither the rest of the sequence nor the code after run() runs.
 TEST(Stateful, LoopEndingInsideARuleEndsTheCase) {
     int repetitions = 0;
-    bool returned = false;
+    int returned_after_looping = 0;
     hegel::test(
         [&](hegel::TestCase& tc) {
+            int before = repetitions;
             Looping machine(&repetitions);
             hegel::stateful::run(machine, tc);
-            returned = true;
+            if (repetitions > before) {
+                returned_after_looping++;
+            }
         },
-        hegel::Settings{.test_cases = 3,
+        hegel::Settings{.test_cases = 20,
                         .database = hegel::Database::disabled()});
-    EXPECT_FALSE(returned);
+    EXPECT_EQ(returned_after_looping, 0);
     EXPECT_GT(repetitions, 0);
 }
 
@@ -721,7 +724,7 @@ TEST(Stateful, VerboseNestsDrawsAndHidesStopDecision) {
         },
         hegel::Settings{.test_cases = 1,
                         .verbosity = hegel::Verbosity::Verbose,
-                        .seed = 1,
+                        .seed = 3,
                         .derandomize = false,
                         .database = hegel::Database::disabled()});
     std::string out = testing::internal::GetCapturedStderr();
@@ -950,15 +953,16 @@ namespace {
         }
     };
 
-    // Fails on its first rule call and once more in its thirtieth case: by
-    // then the engine has finished replaying the first failure and is
-    // generating again, so the second failure is found by a generation
+    // Fails on its first rule call and once more on the first rule call
+    // from its thirtieth case on (swarm testing may leave a case without
+    // any): by then the engine has finished replaying the first failure and
+    // is generating again, so the second failure is found by a generation
     // case.
     struct BoomTwice : hs::ConcurrentStateMachine<BoomTwice> {
         static inline std::atomic<int> cases{0};
         static inline std::atomic<bool> first_fired{false};
+        static inline std::atomic<bool> second_fired{false};
         int index = ++cases;
-        std::atomic<bool> fired{false};
         std::vector<hs::ConcurrentRule<BoomTwice>> rules() {
             return {hs::ConcurrentRule<BoomTwice>(
                 "boom twice", [](hegel::TestCase& tc, BoomTwice& machine) {
@@ -967,7 +971,7 @@ namespace {
                     if (!first_fired.exchange(true)) {
                         throw std::runtime_error("first call fails");
                     }
-                    if (machine.index == 30 && !machine.fired.exchange(true)) {
+                    if (machine.index >= 30 && !second_fired.exchange(true)) {
                         throw std::logic_error("thirtieth case fails");
                     }
                 })};
@@ -1052,16 +1056,19 @@ namespace {
 // passing: the code after run_concurrent() never runs.
 TEST(ConcurrentStateful, LoopEndingInAWorkerEndsTheCase) {
     std::atomic<int> repetitions{0};
-    bool returned = false;
+    int returned_after_looping = 0;
     hegel::test(
         [&](hegel::TestCase& tc) {
+            int before = repetitions.load();
             LoopingWorker machine(&repetitions);
             hs::run_concurrent(machine, tc, 1, 1);
-            returned = true;
+            if (repetitions.load() > before) {
+                returned_after_looping++;
+            }
         },
-        hegel::Settings{.test_cases = 3,
+        hegel::Settings{.test_cases = 20,
                         .database = hegel::Database::disabled()});
-    EXPECT_FALSE(returned);
+    EXPECT_EQ(returned_after_looping, 0);
     EXPECT_GT(repetitions.load(), 0);
 }
 
@@ -1340,6 +1347,7 @@ TEST(ConcurrentStateful, WorkerExceptionHasOriginAndBufferedOutput) {
 TEST(ConcurrentStateful, UnconfirmedFailuresAreReportedFromCapturedOutput) {
     BoomTwice::cases = 0;
     BoomTwice::first_fired = false;
+    BoomTwice::second_fired = false;
     testing::internal::CaptureStderr();
     std::string message;
     try {

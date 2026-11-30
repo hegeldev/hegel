@@ -225,8 +225,8 @@ class Machine:
 
     def steps(self, step_count: int) -> Machine:
         """Set the number of steps per test case (default 50): every test
-        case runs at least one and at most ``step_count``, most run them
-        all, and shrinking shortens a failing one. A step is one completed
+        case runs at most ``step_count``, most run them all, and shrinking
+        shortens a failing one. A step is one completed
         rule (one that rejects does not count) or, for a concurrent
         machine, one round. Returns the machine."""
         if not isinstance(step_count, int) or step_count < 1:
