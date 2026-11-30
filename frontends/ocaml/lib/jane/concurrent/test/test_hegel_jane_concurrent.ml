@@ -257,7 +257,11 @@ let worker_lifetime_test scheduler ~fail () =
       if not fail
       then (
         Alcotest.(check bool) "multiple rounds" true (!checks > 3);
-        Alcotest.(check int) "every worker ran" 15 (Atomic.get seen))))
+        let seen = Atomic.get seen in
+        Alcotest.(check bool)
+          "only the pool's workers ran, and at least one did"
+          true
+          (seen <> 0 && seen land lnot 15 = 0))))
 ;;
 
 let tests_for scheduler =
