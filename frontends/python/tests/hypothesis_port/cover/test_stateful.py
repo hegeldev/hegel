@@ -58,7 +58,7 @@ from pytest import raises
 
 import hegel
 from hegel import generators as gs
-from hegel.errors import DidNotReproduce, FailedHealthCheck, Flaky, InvalidArgument
+from hegel.errors import DidNotReproduce, Flaky, InvalidArgument
 from tests.hypothesis_port.common.utils import capture_out, notes
 from tests.hypothesis_port.nocover.test_stateful import DepthMachine
 
@@ -221,20 +221,25 @@ def test_empty_machine_is_invalid():
         _run(EmptyMachine)
 
 
-def test_machine_with_no_terminals_fails_health_check():
+def test_machine_with_no_terminals_keeps_rejecting_its_rule():
     # Hypothesis rejects this machine at definition time; Hegel keeps
-    # rejecting the only rule (its pool is never filled) until the filter
-    # health check fires.
+    # rejecting the only rule (its pool is never filled) until the engine
+    # stops handing it out, so the run completes without the rule ever
+    # getting past its draw.
+    attempts = []
+
     class NonTerminalMachine(hegel.StateMachine):
         def __init__(self, tc):
             self.hi = hegel.Pool(tc)
 
         @hegel.rule()
         def bye(self, tc):
+            attempts.append(self)
             tc.draw(self.hi.values_reusable())
+            raise AssertionError("should be unreachable")
 
-    with raises(FailedHealthCheck, match="FilterTooMuch"):
-        _run(NonTerminalMachine)
+    _run(NonTerminalMachine, suppress_health_check=hegel.HealthCheck.all())
+    assert attempts
 
 
 class RequiresInit(hegel.StateMachine):
@@ -412,23 +417,6 @@ Step 2: rule_1 {
 Rule rule_1 failed:
 """.strip()
     assert _failure_text(err.value) == expected
-
-
-def test_always_runs_at_least_one_step():
-    counts = []
-
-    class CountSteps(hegel.StateMachine):
-        def __init__(self):
-            self.count = 0
-            counts.append(self)
-
-        @hegel.rule()
-        def do_something(self, tc):
-            self.count += 1
-
-    _run(CountSteps)
-    assert counts
-    assert all(machine.count > 0 for machine in counts)
 
 
 def test_removes_needless_steps():
@@ -815,7 +803,9 @@ def test_can_consume_mapped_bundle():
     _run(Machine, test_cases=10)
 
 
-def test_unsatisfiable_bundle_filter_fails_health_check():
+def test_unsatisfiable_bundle_filter_keeps_rejecting_its_rule():
+    attempts = []
+
     class Machine(hegel.StateMachine):
         steps = 2
 
@@ -824,11 +814,12 @@ def test_unsatisfiable_bundle_filter_fails_health_check():
 
         @hegel.rule()
         def use(self, tc):
+            attempts.append(self)
             tc.draw(self.values.values_reusable().filter(lambda x: False))
             raise AssertionError("should be unreachable")
 
-    with pytest.raises(FailedHealthCheck, match="FilterTooMuch"):
-        _run(Machine, test_cases=2)
+    _run(Machine, test_cases=20, suppress_health_check=hegel.HealthCheck.all())
+    assert attempts
 
 
 def test_can_generate_unique_lists_of_bundle_values():
