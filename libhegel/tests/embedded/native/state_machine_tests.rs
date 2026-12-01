@@ -213,9 +213,9 @@ fn zero_p_disabled_enables_every_rule_without_entropy() {
     let mut ntc = replay(&prefix, 8);
     let mut sm = machine(&mut ntc, 3);
     assert_eq!(disabled_flags(&sm, 0), [false, false, false]);
-    for pos in 1..4 {
-        assert!(ntc.nodes[pos].was_forced);
-        assert_eq!(ntc.nodes[pos].value(), ChoiceValue::Boolean(false));
+    for node in &ntc.nodes[1..4] {
+        assert!(node.was_forced);
+        assert_eq!(node.value(), ChoiceValue::Boolean(false));
     }
     assert_eq!(ntc.spans.len(), 1);
     assert_eq!(
@@ -245,8 +245,8 @@ fn flags_at_a_positive_disabling_probability_are_free_draws() {
     let sm = machine(&mut ntc, 3);
     assert_eq!(disabled_flags(&sm, 0), [true, false, true]);
     assert_eq!(ntc.nodes.len(), 4);
-    for pos in 1..4 {
-        assert!(!ntc.nodes[pos].was_forced);
+    for node in &ntc.nodes[1..4] {
+        assert!(!node.was_forced);
     }
 }
 
