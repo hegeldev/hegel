@@ -148,6 +148,12 @@ jobs:
             website:
               - *shared
               - 'website/**'
+              - 'frontends/cpp/examples/sqlite_bank/**'
+              - 'frontends/go/examples/bank/**'
+              - 'frontends/java/examples/sqlite_bank/**'
+              - 'frontends/ocaml/examples/sqlite_bank/**'
+              - 'frontends/python/examples/sqlite_bank/**'
+              - 'frontends/rust/examples/sqlite/**'
 
   # Workspace-wide lints (formatting, clippy, the scripts/check-*.py lints),
   # the lints of each component the change touches (`just <component>::check-lint`,

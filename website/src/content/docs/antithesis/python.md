@@ -17,6 +17,7 @@ BUSY_TIMEOUT = 5.0
 
 INJECT_BUG = "BANK_INJECT_BUG" in os.environ
 
+
 @dataclass(frozen=True)
 class Config:
     accounts: int
@@ -31,8 +32,8 @@ class Workload:
     min_concurrency: int
     max_concurrency: int
 
-
 class Outcome(enum.Enum):
+
     COMMITTED = "Committed"
     INSUFFICIENT_FUNDS = "Insufficient_funds"
     UNKNOWN = "Unknown"
@@ -216,6 +217,7 @@ both read the old balance before either withdraws, the account can be overdrawn.
 
 ```python
 class Machine(hegel.StateMachine):
+
     def __init__(self, bank: Bank) -> None:
         self.bank = bank
 

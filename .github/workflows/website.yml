@@ -1,6 +1,5 @@
 # CI for hegel.dev (the Astro/Starlight site in website/). Called from ci.yml
-# when the site or the shared workspace changed. Vercel deploys the site
-# itself; this only checks that it builds.
+# when the site, bank examples, or the shared workspace changed.
 name: website
 
 on:
@@ -23,6 +22,8 @@ jobs:
       - uses: ./.github/actions/install-tools
         with:
           tools: just
+      - name: Check Antithesis workload excerpts
+        run: just website::check-workload-snippets
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"

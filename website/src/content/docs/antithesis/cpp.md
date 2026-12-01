@@ -297,9 +297,9 @@ transfers are executing, we never see a state in which the total amount of money
 
 void run(hegel::TestCase& tc, const Workload& workload) {
     Bank bank(workload.bank);
-    hegel::stateful::run_concurrent(
-        bank, tc, workload.min_concurrency, workload.max_concurrency,
-        {.step_count = std::numeric_limits<int64_t>::max()});
+    hegel::stateful::run_concurrent(bank, tc, workload.min_concurrency,
+                                    workload.max_concurrency,
+                                    {.step_count = std::numeric_limits<int64_t>::max()});
 }
 
 HEGEL_MAIN(workload)(hegel::TestCase& tc) { run(tc, workload(tc)); }
