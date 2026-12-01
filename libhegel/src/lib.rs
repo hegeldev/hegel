@@ -4646,16 +4646,19 @@ unsafe fn state_machine_ref<'a>(
 /// frontends typically use 50.
 ///
 /// The engine owns rule selection — including swarm testing, where each
-/// worker enables a random subset of rules (at least one per group) and
-/// selection draws only from that subset, with probability proportional
-/// to the rules' weights among the enabled rules of the current group. A
-/// rule's realized frequency therefore depends on which other rules its
-/// worker has enabled: the weights are a guide, not a guarantee. The
-/// caller drives execution in rounds: on the root test-case handle it asks
-/// `hegel_state_machine_next_group` whether another round should run, then
-/// each worker asks `hegel_state_machine_next_rule` which rule to run and
-/// applies it, until that call signals the join point. Rules in the same
-/// group may run concurrently; rules that share no group never overlap.
+/// worker enables a random subset of rules (at least one, possibly none
+/// of some groups) and selection draws only from that subset, with
+/// probability proportional to the rules' weights among the enabled rules
+/// of the current group. A rule's realized frequency therefore depends on
+/// which other rules its worker has enabled: the weights are a guide, not
+/// a guarantee. The caller drives execution in rounds: on the root
+/// test-case handle it asks `hegel_state_machine_next_group` whether
+/// another round should run, then each worker asks
+/// `hegel_state_machine_next_rule` which rule to run and applies it, until
+/// that call signals the join point. A round's group is always one that
+/// some active worker has an enabled rule in, and a worker with none sits
+/// that round out. Rules in the same group may run concurrently; rules
+/// that share no group never overlap.
 ///
 /// Concurrency alone does not mark the run nondeterministic: a properly
 /// serialized concurrent machine can fail deterministically, so the engine
@@ -4952,9 +4955,11 @@ pub unsafe extern "C" fn hegel_state_machine_next_group(
 /// round, letting the engine choose the rule sequence. The returned index
 /// is always a rule belonging to the current concurrency group (see
 /// `hegel_state_machine_next_group`). Swarm testing is applied per worker:
-/// a random subset of rules is enabled (at least one per group) on the
-/// worker's first selection and selection is restricted to that subset
-/// until the machine re-randomizes (see `hegel_state_machine_next_group`).
+/// a random subset of rules is enabled (at least one, with whole groups
+/// possibly disabled) when the machine starts, and selection is restricted
+/// to that subset until the machine re-randomizes (see
+/// `hegel_state_machine_next_group`). A worker with no enabled rule in the
+/// current group gets `HEGEL_STATE_MACHINE_DONE` without drawing anything.
 ///
 /// `tc` may be any handle of the machine's test-case family: the machine's
 /// state is family-wide, and the handle only determines which choice

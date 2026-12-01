@@ -118,6 +118,10 @@ fn int(v: i64) -> ChoiceValue {
     ChoiceValue::Integer(BigInt::from(v))
 }
 
+fn boolean(v: bool) -> ChoiceValue {
+    ChoiceValue::Boolean(v)
+}
+
 /// A keep-going round decision. The first round's decision is forced, so a
 /// prefix entry at its position is a placeholder that only keeps later
 /// entries aligned.
@@ -140,23 +144,37 @@ fn rerandomize() -> ChoiceValue {
     ChoiceValue::Boolean(true)
 }
 
+/// One worker's feature-flag block: the raw disabling probability, then
+/// one flag per rule, `true` disabling the rule. At `p_raw` 0 the flags
+/// are forced, so their entries are placeholders.
+fn flags(p_raw: i64, disabled: &[bool]) -> Vec<ChoiceValue> {
+    let mut block = vec![int(p_raw)];
+    block.extend(disabled.iter().map(|&d| boolean(d)));
+    block
+}
+
+/// A feature-flag block enabling every one of `num_rules` rules without
+/// consuming entropy.
+fn all_enabled(num_rules: usize) -> Vec<ChoiceValue> {
+    flags(0, &vec![false; num_rules])
+}
+
 /// A simplest-template test case whose prefix keeps a sequential machine
-/// with every rule enabled running for `rounds` rounds: the p_disabled
-/// draw, then per round the continue decision, the re-randomize decision
-/// (from the second round), the rule index, and the feature-flag
-/// placeholder. Draws past the prefix take the simplest value, so the
-/// machine stops at the next free round decision.
-fn sequential_rounds(rounds: usize, max_size: usize) -> NativeTestCase {
-    let mut prefix = vec![int(0)];
+/// of `num_rules` rules with every rule enabled running for `rounds`
+/// rounds: the flag block, then per round the continue decision, the
+/// re-randomize decision and the rule index. Draws past the prefix take
+/// the simplest value, so the machine stops at the next free round
+/// decision.
+fn sequential_rounds(num_rules: usize, rounds: usize, max_size: usize) -> NativeTestCase {
+    let mut prefix = all_enabled(num_rules);
     for _ in 0..rounds {
-        prefix.extend([go(), keep()]);
-        prefix.extend([int(0), ChoiceValue::Boolean(false)]);
+        prefix.extend([go(), keep(), int(0)]);
     }
     simplest_after(&prefix, max_size)
 }
 
-/// The node recording the rule index chosen by the enumeration fallback:
-/// forced, and in the same `[0, n-1]` domain as the rejection-sampling tries.
+/// The node recording an index chosen by the replay fallback: forced, and
+/// in the same `[0, n-1]` domain as the first draw.
 fn assert_forced_index_node(ntc: &NativeTestCase, pos: usize, n: i64, index: i64) {
     let node = &ntc.nodes[pos];
     assert!(node.was_forced);
@@ -173,36 +191,111 @@ fn count_draws_with_max(ntc: &NativeTestCase, max_value: i64) -> usize {
         .count()
 }
 
-#[test]
-fn first_round_decision_is_a_forced_keep_going_boolean() {
-    let mut ntc = replay(&[int(0), stop(), keep(), int(2)], 8);
-    let mut sm = machine(&mut ntc, 3);
-    assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    assert!(ntc.nodes[1].was_forced);
-    assert_eq!(ntc.nodes[1].value(), ChoiceValue::Boolean(true));
+fn disabled_flags(sm: &NativeStateMachine, worker: usize) -> Vec<bool> {
+    sm.workers[worker].flags.is_disabled.clone()
 }
 
 #[test]
-fn zero_p_disabled_enables_every_rule() {
-    let mut ntc = replay(&[int(0), go(), keep(), int(2)], 8);
+fn first_round_decision_is_a_forced_keep_going_boolean() {
+    let mut prefix = all_enabled(3);
+    prefix.extend([stop(), keep(), int(2)]);
+    let mut ntc = replay(&prefix, 8);
     let mut sm = machine(&mut ntc, 3);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    let rule = sm.next_rule(&mut ntc, 0).unwrap();
-    assert_eq!(rule, Some(2));
-    assert_eq!(ntc.nodes.len(), 5);
     assert!(ntc.nodes[4].was_forced);
-    assert_eq!(ntc.nodes[4].value(), ChoiceValue::Boolean(false));
-    assert_eq!(ntc.spans.len(), 2);
+    assert_eq!(ntc.nodes[4].value(), ChoiceValue::Boolean(true));
+}
+
+#[test]
+fn zero_p_disabled_enables_every_rule_without_entropy() {
+    let mut prefix = all_enabled(3);
+    prefix.extend([go(), keep(), int(2)]);
+    let mut ntc = replay(&prefix, 8);
+    let mut sm = machine(&mut ntc, 3);
+    assert_eq!(disabled_flags(&sm, 0), [false, false, false]);
+    for pos in 1..4 {
+        assert!(ntc.nodes[pos].was_forced);
+        assert_eq!(ntc.nodes[pos].value(), ChoiceValue::Boolean(false));
+    }
+    assert_eq!(ntc.spans.len(), 1);
     assert_eq!(
-        ntc.spans[1usize].label,
+        ntc.spans[0usize].label,
         crate::native::draws::LABEL_FEATURE_FLAG
     );
-    assert!(!ntc.spans[1usize].discarded);
+    assert_eq!(ntc.spans[0usize].start, 0);
+    assert_eq!(ntc.spans[0usize].end, 4);
+    assert!(!ntc.spans[0usize].discarded);
+    assert!(sm.next_group(&mut ntc).unwrap().is_some());
+    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(2));
+    assert_eq!(ntc.nodes.len(), 7);
+    assert!(!ntc.nodes[6].was_forced);
+}
+
+#[test]
+fn the_simplest_flags_enable_every_rule() {
+    let mut ntc = simplest_after(&[], 64);
+    let sm = machine(&mut ntc, 3);
+    assert_eq!(disabled_flags(&sm, 0), [false, false, false]);
+    assert_eq!(ntc.nodes.len(), 4);
+}
+
+#[test]
+fn flags_at_a_positive_disabling_probability_are_free_draws() {
+    let mut ntc = replay(&flags(254, &[true, false, true]), 8);
+    let sm = machine(&mut ntc, 3);
+    assert_eq!(disabled_flags(&sm, 0), [true, false, true]);
+    assert_eq!(ntc.nodes.len(), 4);
+    for pos in 1..4 {
+        assert!(!ntc.nodes[pos].was_forced);
+    }
+}
+
+#[test]
+fn a_block_disabling_every_rule_is_discarded_and_redrawn() {
+    let mut prefix = flags(254, &[true, true]);
+    prefix.extend(flags(200, &[true, true]));
+    prefix.extend(flags(100, &[false, true]));
+    prefix.extend([go(), keep()]);
+    let mut ntc = replay(&prefix, 16);
+    let mut sm = machine(&mut ntc, 2);
+    assert_eq!(disabled_flags(&sm, 0), [false, true]);
+    assert_eq!(ntc.nodes.len(), 9);
+    assert_eq!(count_draws_with_max(&ntc, 254), 3);
+    assert_eq!(ntc.spans.len(), 3);
+    for (i, discarded) in [true, true, false].into_iter().enumerate() {
+        let span = &ntc.spans[i];
+        assert_eq!(span.label, crate::native::draws::LABEL_FEATURE_FLAG);
+        assert_eq!(span.start, 3 * i);
+        assert_eq!(span.end, 3 * i + 3);
+        assert_eq!(span.discarded, discarded);
+    }
+    assert!(ntc.has_discards);
+    assert!(sm.next_group(&mut ntc).unwrap().is_some());
+    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(0));
+    assert_eq!(ntc.nodes.len(), 12);
+    assert_forced_index_node(&ntc, 11, 2, 0);
+}
+
+/// A one-rule machine fails each flag block with the drawn disabling
+/// probability, so a run of fresh draws takes a few attempts but always
+/// lands on a block that enables the rule.
+#[test]
+fn the_flag_block_is_redrawn_until_a_rule_survives() {
+    let mut attempts = 0;
+    for seed in 0..40 {
+        let mut ntc = NativeTestCase::new_random(EngineRng::seeded(seed)).unwrap();
+        let sm = machine(&mut ntc, 1);
+        assert_eq!(disabled_flags(&sm, 0), [false]);
+        let blocks = count_draws_with_max(&ntc, 254);
+        assert_eq!(ntc.nodes.len(), 2 * blocks);
+        attempts += blocks;
+    }
+    assert!(attempts > 40, "some seed needed a second block: {attempts}");
 }
 
 #[test]
 fn bounded_case_runs_at_most_step_count_rounds() {
-    let mut ntc = sequential_rounds(6, 4096);
+    let mut ntc = sequential_rounds(2, 6, 4096);
     let mut sm = machine_steps(&mut ntc, 2, 5);
     for _ in 0..5 {
         assert!(sm.next_group(&mut ntc).unwrap().is_some());
@@ -233,7 +326,7 @@ fn simplest_template_runs_exactly_one_round() {
         ntc.nodes.last().unwrap().value(),
         ChoiceValue::Boolean(false)
     );
-    assert_eq!(ntc.nodes.len(), 6);
+    assert_eq!(ntc.nodes.len(), 7);
 }
 
 #[test]
@@ -248,14 +341,8 @@ fn bounded_case_runs_at_least_one_round_even_with_step_count_one() {
 
 #[test]
 fn free_stop_decision_can_halt_before_the_step_count() {
-    let prefix = [
-        int(254),
-        go(),
-        keep(),
-        int(0),
-        ChoiceValue::Boolean(false),
-        stop(),
-    ];
+    let mut prefix = flags(254, &[false, false]);
+    prefix.extend([go(), keep(), int(0), stop()]);
     let mut ntc = replay(&prefix, 16);
     let mut sm = machine(&mut ntc, 2);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
@@ -266,7 +353,7 @@ fn free_stop_decision_can_halt_before_the_step_count() {
 
 #[test]
 fn sequential_machine_hands_out_exactly_one_rule_per_round() {
-    let mut ntc = sequential_rounds(2, 4096);
+    let mut ntc = sequential_rounds(2, 2, 4096);
     let mut sm = machine(&mut ntc, 2);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     assert!(sm.next_rule(&mut ntc, 0).unwrap().is_some());
@@ -278,8 +365,8 @@ fn sequential_machine_hands_out_exactly_one_rule_per_round() {
 }
 
 #[test]
-fn p_disabled_is_not_redrawn_while_the_settings_are_kept() {
-    let mut ntc = sequential_rounds(2, 64);
+fn flags_are_not_redrawn_while_the_settings_are_kept() {
+    let mut ntc = sequential_rounds(3, 2, 64);
     let mut sm = machine(&mut ntc, 3);
     assert_eq!(count_draws_with_max(&ntc, 254), 1);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
@@ -287,131 +374,42 @@ fn p_disabled_is_not_redrawn_while_the_settings_are_kept() {
     sm.next_group(&mut ntc).unwrap();
     sm.next_rule(&mut ntc, 0).unwrap();
     assert_eq!(count_draws_with_max(&ntc, 254), 1);
+    assert_eq!(ntc.spans.len(), 3, "one flag block, two re-randomize spans");
 }
 
 #[test]
-fn last_undecided_rule_is_forced_enabled() {
-    let prefix = [
-        int(254),
-        go(),
-        keep(),
-        int(0),
-        ChoiceValue::Boolean(true),
-        int(1),
-    ];
-    let mut ntc = replay(&prefix, 8);
-    let mut sm = machine(&mut ntc, 2);
+fn a_single_enabled_rule_is_drawn_forced() {
+    let mut prefix = flags(254, &[true, false, true]);
+    prefix.extend([go(), keep()]);
+    let mut ntc = replay(&prefix, 16);
+    let mut sm = machine(&mut ntc, 3);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    let rule = sm.next_rule(&mut ntc, 0).unwrap().unwrap();
-    assert_eq!(rule, 1);
+    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(1));
     assert_eq!(ntc.nodes.len(), 7);
-    assert!(ntc.nodes[6].was_forced);
-    assert_eq!(ntc.nodes[6].value(), ChoiceValue::Boolean(false));
+    assert_forced_index_node(&ntc, 6, 3, 1);
+}
+
+/// A three-rule machine with rule 1 disabled whose replayed rule index is
+/// 1: the fallback draws among rules 0 and 2 in `[0, 1]` and records the
+/// chosen index as a forced draw in the first draw's `[0, 3)` domain.
+fn fallback_prefix() -> Vec<ChoiceValue> {
+    let mut prefix = flags(254, &[false, true, false]);
+    prefix.extend([go(), keep(), int(1), int(1)]);
+    prefix
 }
 
 #[test]
-fn decided_flag_is_rewritten_as_forced_draw_on_later_queries() {
-    let prefix = [
-        int(254),
-        go(),
-        keep(),
-        int(0),
-        ChoiceValue::Boolean(false),
-        go(),
-        keep(),
-        int(0),
-    ];
-    let mut ntc = replay(&prefix, 16);
-    let mut sm = machine(&mut ntc, 2);
-    assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap().unwrap(), 0);
-    assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap().unwrap(), 0);
-    assert_eq!(ntc.nodes.len(), 9);
-    assert!(ntc.nodes[8].was_forced);
-    assert_eq!(ntc.nodes[8].value(), ChoiceValue::Boolean(false));
-}
-
-#[test]
-fn known_disabled_rule_is_skipped_without_redrawing_its_flag() {
-    let prefix = [
-        int(254),
-        go(),
-        keep(),
-        int(1),
-        ChoiceValue::Boolean(true),
-        int(1),
-        int(2),
-        ChoiceValue::Boolean(false),
-    ];
-    let mut ntc = replay(&prefix, 16);
-    let mut sm = machine(&mut ntc, 3);
-    assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    let rule = sm.next_rule(&mut ntc, 0).unwrap().unwrap();
-    assert_eq!(rule, 2);
-    assert_eq!(ntc.nodes.len(), 8);
-}
-
-/// Two tries land on disabled rules, leaving a single candidate: the third
-/// try is forced to it without consulting the prefix, and the candidate is
-/// then forced enabled as the group's last undecided rule.
-#[test]
-fn a_single_remaining_candidate_is_drawn_forced() {
-    let prefix = [
-        int(254),
-        go(),
-        keep(),
-        int(0),
-        ChoiceValue::Boolean(true),
-        int(1),
-        ChoiceValue::Boolean(true),
-    ];
-    let mut ntc = replay(&prefix, 16);
-    let mut sm = machine(&mut ntc, 3);
-    assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    let rule = sm.next_rule(&mut ntc, 0).unwrap().unwrap();
-    assert_eq!(rule, 2);
-    assert_eq!(ntc.nodes.len(), 9);
-    assert_forced_index_node(&ntc, 7, 3, 2);
-    assert!(ntc.nodes[8].was_forced);
-    assert_eq!(ntc.nodes[8].value(), ChoiceValue::Boolean(false));
-}
-
-/// A four-rule machine whose first two tries disable rules 0 and 1 and
-/// whose third try replays an already-disabled index, burning the try:
-/// the fallback then decides the flags of rules 2 and 3 (both enabled),
-/// draws among them in `[0, 1]`, and records the chosen index as a forced
-/// draw in the tries' `[0, n)` domain.
-fn fallback_prefix() -> [ChoiceValue; 11] {
-    [
-        int(254),
-        go(),
-        keep(),
-        int(0),
-        ChoiceValue::Boolean(true),
-        int(1),
-        ChoiceValue::Boolean(true),
-        int(0),
-        ChoiceValue::Boolean(false),
-        ChoiceValue::Boolean(false),
-        int(1),
-    ]
-}
-
-#[test]
-fn fallback_draws_among_every_enabled_remaining_candidate() {
+fn a_replayed_index_of_a_disabled_rule_is_redrawn_among_the_enabled() {
     let mut ntc = replay(&fallback_prefix(), 16);
-    let mut sm = machine(&mut ntc, 4);
+    let mut sm = machine(&mut ntc, 3);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    let rule = sm.next_rule(&mut ntc, 0).unwrap().unwrap();
-    assert_eq!(rule, 3);
-    assert_eq!(ntc.nodes.len(), 12);
-    assert!(!ntc.nodes[8].was_forced);
-    assert!(!ntc.nodes[9].was_forced);
+    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(2));
+    assert_eq!(ntc.nodes.len(), 9);
+    assert!(!ntc.nodes[6].was_forced);
     assert!(
-        matches!(&ntc.nodes[10].kind(), ChoiceKind::Integer(k) if k.max_value() == BigInt::from(1))
+        matches!(&ntc.nodes[7].kind(), ChoiceKind::Integer(k) if k.max_value() == BigInt::from(1))
     );
-    assert_forced_index_node(&ntc, 11, 4, 3);
+    assert_forced_index_node(&ntc, 8, 3, 2);
 }
 
 /// Count the rules worker 0 runs until the machine finishes or re-randomizes.
@@ -420,8 +418,8 @@ fn run_until_rerandomized(
     ntc: &mut NativeTestCase,
     counts: &mut [usize],
 ) {
-    let p_disabled = sm.workers[0].flags.p_disabled;
-    while sm.next_group(ntc).unwrap().is_some() && sm.workers[0].flags.p_disabled == p_disabled {
+    let blocks = count_draws_with_max(ntc, 254);
+    while sm.next_group(ntc).unwrap().is_some() && count_draws_with_max(ntc, 254) == blocks {
         while let Some(rule) = sm.next_rule(ntc, 0).unwrap() {
             counts[rule as usize] += 1;
         }
@@ -433,7 +431,8 @@ fn run_until_rerandomized(
 fn selection_follows_the_rule_weights_among_enabled_rules() {
     let mut counts = [0usize; 2];
     for seed in 0..40 {
-        let mut ntc = NativeTestCase::for_probe(&[int(0)], EngineRng::seeded(seed), 4096).unwrap();
+        let mut ntc =
+            NativeTestCase::for_probe(&all_enabled(2), EngineRng::seeded(seed), 4096).unwrap();
         let mut sm = build(&mut ntc, vec![0, 0], vec![1.0, 9.0], Vec::new(), 1, 1, 200).unwrap();
         run_until_rerandomized(&mut sm, &mut ntc, &mut counts);
     }
@@ -449,7 +448,7 @@ fn selection_follows_the_rule_weights_among_enabled_rules() {
 fn weights_are_conditioned_on_the_enabled_rules() {
     let mut counts = [0usize; 3];
     for seed in 0..40 {
-        let prefix = [int(1), go(), keep(), int(0), ChoiceValue::Boolean(true)]; // disable 100 weight rule
+        let prefix = flags(1, &[true, false, false]);
         let mut ntc = NativeTestCase::for_probe(&prefix, EngineRng::seeded(seed), 4096).unwrap();
         let mut sm = build(
             &mut ntc,
@@ -477,25 +476,25 @@ fn weights_are_conditioned_on_the_enabled_rules() {
 
 #[test]
 fn next_group_draws_and_returns_the_current_group_when_there_are_several() {
-    let prefix = [int(254), go(), keep(), int(1), int(0)];
+    let mut prefix = all_enabled(3);
+    prefix.extend([go(), keep(), int(1)]);
     let mut ntc = replay(&prefix, 8);
     let mut sm = grouped_machine(&mut ntc, &[0, 0, 1]);
     assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(1));
-    let rule = sm.next_rule(&mut ntc, 0).unwrap().unwrap();
-    assert_eq!(rule, 2);
-    assert_eq!(ntc.nodes.len(), 6);
-    assert!(ntc.nodes[5].was_forced);
-    assert_eq!(ntc.nodes[5].value(), ChoiceValue::Boolean(false));
+    assert!(!ntc.nodes[6].was_forced);
+    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(2));
+    assert_eq!(ntc.nodes.len(), 8);
+    assert_forced_index_node(&ntc, 7, 1, 0);
 }
 
 #[test]
 fn group_ids_are_arbitrary_and_deduplicated_by_first_appearance() {
-    let prefix = [int(254), go(), keep(), int(1), int(0)];
+    let mut prefix = all_enabled(3);
+    prefix.extend([go(), keep(), int(1)]);
     let mut ntc = replay(&prefix, 8);
     let mut sm = grouped_machine(&mut ntc, &[7, 7, -3]);
     assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(-3));
-    let rule = sm.next_rule(&mut ntc, 0).unwrap().unwrap();
-    assert_eq!(rule, 2);
+    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(2));
 }
 
 #[test]
@@ -517,50 +516,87 @@ fn selection_stays_in_the_current_group() {
 }
 
 #[test]
-fn at_least_one_rule_per_group_is_forced_enabled() {
-    let prefix = [
-        int(254),
-        go(),
-        keep(),
-        int(0),
-        int(0),
-        ChoiceValue::Boolean(true),
-        int(1),
-    ];
+fn a_group_the_swarm_fully_disabled_is_never_chosen() {
+    let mut prefix = flags(254, &[false, true, true]);
+    prefix.extend([go(), keep()]);
     let mut ntc = replay(&prefix, 16);
     let mut sm = grouped_machine(&mut ntc, &[0, 0, 1]);
     assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(0));
-    let rule = sm.next_rule(&mut ntc, 0).unwrap().unwrap();
-    assert_eq!(rule, 1);
-    assert_eq!(ntc.nodes.len(), 8);
-    assert!(ntc.nodes[7].was_forced);
-    assert_eq!(ntc.nodes[7].value(), ChoiceValue::Boolean(false));
+    assert_eq!(ntc.nodes.len(), 7);
+    assert_forced_index_node(&ntc, 6, 2, 0);
+    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(0));
+    assert_forced_index_node(&ntc, 7, 2, 0);
+}
+
+#[test]
+fn a_replayed_index_of_a_disabled_group_is_redrawn_among_the_live() {
+    let mut prefix = flags(254, &[false, true, false]);
+    prefix.extend([go(), keep(), int(1), int(1)]);
+    let mut ntc = replay(&prefix, 16);
+    let mut sm = grouped_machine(&mut ntc, &[0, 1, 2]);
+    assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(2));
+    assert_eq!(ntc.nodes.len(), 9);
+    assert!(!ntc.nodes[6].was_forced);
+    assert!(
+        matches!(&ntc.nodes[7].kind(), ChoiceKind::Integer(k) if k.max_value() == BigInt::from(1))
+    );
+    assert_forced_index_node(&ntc, 8, 3, 2);
+}
+
+/// Over many random cases, every group is sometimes left without an
+/// enabled rule, and a round of such a group never runs.
+#[test]
+fn whole_groups_are_sometimes_disabled_and_then_skipped() {
+    let mut dead_seen = [false; 2];
+    for seed in 0..60 {
+        let mut ntc = NativeTestCase::new_random(EngineRng::seeded(seed)).unwrap();
+        let mut sm = grouped_machine(&mut ntc, &[0, 0, 1, 1]);
+        let disabled = disabled_flags(&sm, 0);
+        let dead = [disabled[0] && disabled[1], disabled[2] && disabled[3]];
+        for group in 0..2 {
+            dead_seen[group] |= dead[group];
+        }
+        let blocks = count_draws_with_max(&ntc, 254);
+        for _ in 0..30 {
+            let Some(group) = sm.next_group(&mut ntc).unwrap() else {
+                break;
+            };
+            if count_draws_with_max(&ntc, 254) != blocks {
+                break;
+            }
+            assert!(!dead[group as usize], "seed {seed} ran dead group {group}");
+            assert!(sm.next_rule(&mut ntc, 0).unwrap().is_some());
+        }
+    }
+    assert_eq!(dead_seen, [true, true]);
+}
+
+/// The flag blocks of `workers` workers with the same `disabled` flags,
+/// free draws when any rule is disabled and forced otherwise.
+fn same_flags(workers: usize, disabled: &[bool]) -> Vec<ChoiceValue> {
+    let p_raw = if disabled.contains(&true) { 254 } else { 0 };
+    (0..workers).flat_map(|_| flags(p_raw, disabled)).collect()
 }
 
 #[test]
 fn concurrent_workers_have_their_own_flags_and_round_budgets() {
-    let prefix = [
-        int(0),
-        int(0),
+    let mut prefix = same_flags(2, &[false, false]);
+    prefix.extend([
         go(),
         keep(),
-        ChoiceValue::Boolean(true),
+        boolean(true),
         int(0),
-        ChoiceValue::Boolean(false),
-        ChoiceValue::Boolean(false),
-        ChoiceValue::Boolean(true),
+        boolean(false),
+        boolean(true),
         int(0),
-        ChoiceValue::Boolean(false),
-        ChoiceValue::Boolean(false),
+        boolean(false),
         go(),
         keep(),
-        ChoiceValue::Boolean(true),
+        boolean(true),
         int(0),
-        ChoiceValue::Boolean(false),
-        ChoiceValue::Boolean(true),
+        boolean(true),
         int(0),
-        ChoiceValue::Boolean(false),
-    ];
+    ]);
     let mut ntc = replay(&prefix, 32);
     let mut sm = machine_concurrent(&mut ntc, 2, 2);
     assert_eq!(count_draws_with_max(&ntc, 254), 2);
@@ -575,22 +611,30 @@ fn concurrent_workers_have_their_own_flags_and_round_budgets() {
 }
 
 #[test]
+fn a_worker_with_no_enabled_rule_in_the_current_group_sits_the_round_out() {
+    let mut prefix = flags(254, &[false, true]);
+    prefix.extend(flags(254, &[true, false]));
+    prefix.extend([go(), keep(), int(1), boolean(true)]);
+    let mut ntc = replay(&prefix, 16);
+    let mut sm = build(&mut ntc, vec![0, 1], vec![1.0, 1.0], Vec::new(), 2, 2, 50).unwrap();
+    assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(1));
+    assert!(!ntc.nodes[8].was_forced, "both groups are live");
+    assert_eq!(ntc.nodes.len(), 9);
+    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), None);
+    assert_eq!(ntc.nodes.len(), 9, "sitting out draws nothing");
+    assert!(matches!(
+        sm.rule_rejected(0),
+        Err(EngineError::InvalidArgument(_))
+    ));
+    assert_eq!(sm.next_rule(&mut ntc, 1).unwrap(), Some(1));
+    assert_eq!(ntc.nodes.len(), 11);
+}
+
+#[test]
 fn simplest_template_runs_no_rules() {
-    let mut ntc = simplest_after(
-        &[
-            int(0),
-            int(0),
-            int(0),
-            go(),
-            keep(),
-            stop(),
-            stop(),
-            stop(),
-            go(),
-            keep(),
-        ],
-        4096,
-    );
+    let mut prefix = same_flags(3, &[false, false]);
+    prefix.extend([go(), keep(), stop(), stop(), stop(), go(), keep()]);
+    let mut ntc = simplest_after(&prefix, 4096);
     let mut sm = machine_concurrent_steps(&mut ntc, 2, 3, 2);
     for _ in 0..2 {
         assert!(sm.next_group(&mut ntc).unwrap().is_some());
@@ -603,19 +647,16 @@ fn simplest_template_runs_no_rules() {
 
 #[test]
 fn concurrent_worker_continue_decision_is_a_recorded_hazard_boolean() {
-    let prefix = [
-        int(0),
-        int(0),
+    let mut prefix = same_flags(2, &[false, false]);
+    prefix.extend([
         go(),
         keep(),
-        ChoiceValue::Boolean(true),
+        boolean(true),
         int(0),
-        ChoiceValue::Boolean(false),
-        ChoiceValue::Boolean(true),
+        boolean(true),
         int(0),
-        ChoiceValue::Boolean(false),
-        ChoiceValue::Boolean(false),
-    ];
+        boolean(false),
+    ]);
     let mut ntc = replay(&prefix, 16);
     let mut sm = machine_concurrent(&mut ntc, 2, 2);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
@@ -623,37 +664,24 @@ fn concurrent_worker_continue_decision_is_a_recorded_hazard_boolean() {
     assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(0));
     assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), None);
     assert!(
-        !ntc.nodes[4].was_forced,
+        !ntc.nodes[8].was_forced,
         "the first continue is a free draw: a worker can run zero rules"
     );
-    assert_eq!(ntc.nodes[4].value(), ChoiceValue::Boolean(true));
+    assert_eq!(ntc.nodes[8].value(), ChoiceValue::Boolean(true));
     assert!(
-        !ntc.nodes[7].was_forced,
+        !ntc.nodes[10].was_forced,
         "mid-round continues are free draws"
     );
-    assert_eq!(ntc.nodes[7].value(), ChoiceValue::Boolean(true));
-    assert!(!ntc.nodes[10].was_forced, "the stop is the simplest value");
-    assert_eq!(ntc.nodes[10].value(), ChoiceValue::Boolean(false));
+    assert_eq!(ntc.nodes[10].value(), ChoiceValue::Boolean(true));
+    assert!(!ntc.nodes[12].was_forced, "the stop is the simplest value");
+    assert_eq!(ntc.nodes[12].value(), ChoiceValue::Boolean(false));
 }
 
 #[test]
 fn concurrent_rounds_stop_at_the_step_count() {
-    let mut ntc = simplest_after(
-        &[
-            int(0),
-            int(0),
-            int(0),
-            go(),
-            keep(),
-            go(),
-            keep(),
-            go(),
-            keep(),
-            go(),
-            keep(),
-        ],
-        4096,
-    );
+    let mut prefix = same_flags(3, &[false, false]);
+    prefix.extend([go(), keep(), go(), keep(), go(), keep(), go(), keep()]);
+    let mut ntc = simplest_after(&prefix, 4096);
     let mut sm = machine_concurrent_steps(&mut ntc, 2, 3, 4);
     for _ in 0..4 {
         assert!(sm.next_group(&mut ntc).unwrap().is_some());
@@ -661,12 +689,17 @@ fn concurrent_rounds_stop_at_the_step_count() {
     assert!(sm.next_group(&mut ntc).unwrap().is_none());
 }
 
+/// Two workers with every rule enabled, at the first round, with worker
+/// 0's first continue decision drawn as a keep-going.
+fn two_workers_continuing() -> Vec<ChoiceValue> {
+    let mut prefix = same_flags(2, &[false, false]);
+    prefix.extend([go(), keep(), boolean(true)]);
+    prefix
+}
+
 #[test]
 fn concurrent_rejections_refund_the_worker_round_budget() {
-    let mut ntc = simplest_after(
-        &[int(0), int(0), go(), keep(), ChoiceValue::Boolean(true)],
-        4096,
-    );
+    let mut ntc = simplest_after(&two_workers_continuing(), 4096);
     let mut sm = machine_concurrent(&mut ntc, 2, 2);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     for _ in 0..10 {
@@ -679,10 +712,7 @@ fn concurrent_rejections_refund_the_worker_round_budget() {
 
 #[test]
 fn concurrent_worker_attempts_are_capped_per_round() {
-    let mut ntc = simplest_after(
-        &[int(0), int(0), go(), keep(), ChoiceValue::Boolean(true)],
-        4096,
-    );
+    let mut ntc = simplest_after(&two_workers_continuing(), 4096);
     let mut sm = machine_concurrent(&mut ntc, 2, 2);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     for _ in 0..(MAX_ROUND_RULES * ATTEMPT_MULTIPLIER) {
@@ -694,7 +724,7 @@ fn concurrent_worker_attempts_are_capped_per_round() {
 
 #[test]
 fn rejected_rounds_do_not_count_toward_the_round_budget() {
-    let mut ntc = sequential_rounds(9, 4096);
+    let mut ntc = sequential_rounds(2, 9, 4096);
     let mut sm = machine_steps(&mut ntc, 2, 3);
     for _ in 0..5 {
         assert!(sm.next_group(&mut ntc).unwrap().is_some());
@@ -711,7 +741,7 @@ fn rejected_rounds_do_not_count_toward_the_round_budget() {
 
 #[test]
 fn round_attempts_stop_at_ten_times_the_step_count_once_a_round_has_succeeded() {
-    let mut ntc = sequential_rounds(21, 4096);
+    let mut ntc = sequential_rounds(2, 21, 4096);
     let mut sm = machine_steps(&mut ntc, 2, 2);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(0));
@@ -725,7 +755,7 @@ fn round_attempts_stop_at_ten_times_the_step_count_once_a_round_has_succeeded() 
 
 #[test]
 fn a_machine_with_no_successful_rounds_gets_a_thousand_attempts() {
-    let mut ntc = sequential_rounds(1001, 16384);
+    let mut ntc = sequential_rounds(2, 1001, 16384);
     let mut sm = machine_steps(&mut ntc, 2, 2);
     for _ in 0..1000 {
         assert!(sm.next_group(&mut ntc).unwrap().is_some());
@@ -737,7 +767,7 @@ fn a_machine_with_no_successful_rounds_gets_a_thousand_attempts() {
 
 #[test]
 fn rule_rejected_without_an_outstanding_rule_is_an_error() {
-    let mut ntc = sequential_rounds(2, 64);
+    let mut ntc = sequential_rounds(2, 2, 64);
     let mut sm = machine_steps(&mut ntc, 2, 5);
     assert!(matches!(
         sm.rule_rejected(0),
@@ -757,10 +787,7 @@ fn rule_rejected_without_an_outstanding_rule_is_an_error() {
 
 #[test]
 fn rule_rejected_for_an_out_of_range_worker_is_an_error() {
-    let mut ntc = simplest_after(
-        &[int(0), int(0), go(), keep(), ChoiceValue::Boolean(true)],
-        64,
-    );
+    let mut ntc = simplest_after(&two_workers_continuing(), 64);
     let mut sm = machine_concurrent(&mut ntc, 2, 2);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(0));
@@ -776,7 +803,7 @@ fn rule_rejected_for_an_out_of_range_worker_is_an_error() {
 
 #[test]
 fn a_rule_outstanding_at_the_join_point_is_not_rejectable_next_round() {
-    let mut ntc = sequential_rounds(2, 64);
+    let mut ntc = sequential_rounds(2, 2, 64);
     let mut sm = machine(&mut ntc, 2);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(0));
@@ -796,17 +823,18 @@ fn unstarted(min_concurrency: i64, max_concurrency: i64) -> NativeStateMachine {
 
 #[test]
 fn fixed_concurrency_bounds_consume_no_entropy() {
-    let mut ntc = replay(&[int(0), int(0), int(0)], 8);
+    let mut ntc = replay(&same_flags(3, &[false]), 8);
     let mut sm = unstarted(3, 3);
     assert_eq!(sm.start(&mut ntc).unwrap(), 3);
     assert_eq!(sm.concurrency(), 3);
-    assert_eq!(ntc.nodes.len(), 3);
+    assert_eq!(ntc.nodes.len(), 6, "three flag blocks and nothing else");
 }
 
 #[test]
 fn concurrency_draw_is_max_when_the_weighted_choice_hits() {
-    let prefix = [ChoiceValue::Boolean(true), int(0), int(0), int(0), int(0)];
-    let mut ntc = replay(&prefix, 8);
+    let mut prefix = vec![boolean(true)];
+    prefix.extend(same_flags(4, &[false]));
+    let mut ntc = replay(&prefix, 16);
     let mut sm = unstarted(1, 4);
     assert_eq!(sm.start(&mut ntc).unwrap(), 4);
     assert_eq!(sm.concurrency(), 4);
@@ -818,7 +846,7 @@ fn concurrency_draw_is_max_when_the_weighted_choice_hits() {
 
 #[test]
 fn concurrency_draw_falls_back_to_a_uniform_level() {
-    let prefix = [ChoiceValue::Boolean(false), int(2)];
+    let prefix = [boolean(false), int(2)];
     let mut ntc = simplest_after(&prefix, 16);
     let mut sm = unstarted(1, 4);
     assert_eq!(sm.start(&mut ntc).unwrap(), 4, "every worker is spawned");
@@ -934,29 +962,13 @@ fn a_rule_in_several_groups_is_handed_out_in_each() {
     assert_eq!(seen, [[true, false], [true, true], [false, true]]);
 }
 
-/// Rules 0 `{0, 1}`, 1 `{0, 2}`, 2 `{2}`, 3 `{1}`. A round of group 2
-/// disables rule 1, which leaves rule 0 the last candidate of group 0 even
-/// though no round of group 0 has run. Rule 0 is then queried during a
-/// round of group 1, where rule 3 is still undecided — and is forced
-/// enabled anyway, because group 0 would otherwise be left without a
-/// rule.
+/// Rules 0 `{0, 1}`, 1 `{0, 2}`, 2 `{2}`, 3 `{1}`, with only rule 1
+/// enabled: it keeps groups 0 and 2 live, group 1 is dead, and it is the
+/// rule handed out in a round of either live group.
 #[test]
-fn a_rules_last_candidate_status_in_any_of_its_groups_forces_it_enabled() {
-    let prefix = [
-        int(254),
-        go(),
-        keep(),
-        int(2),
-        int(0),
-        ChoiceValue::Boolean(true),
-        int(1),
-        ChoiceValue::Boolean(false),
-        go(),
-        keep(),
-        int(1),
-        int(0),
-        ChoiceValue::Boolean(false),
-    ];
+fn a_rule_in_several_groups_keeps_each_of_them_live() {
+    let mut prefix = flags(254, &[true, false, true, true]);
+    prefix.extend([go(), keep(), int(2), int(0), go(), keep(), int(0)]);
     let mut ntc = replay(&prefix, 16);
     let mut sm = build_multi(
         &mut ntc,
@@ -969,54 +981,13 @@ fn a_rules_last_candidate_status_in_any_of_its_groups_forces_it_enabled() {
     )
     .unwrap();
     assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(2));
-    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(2));
-    assert_eq!(ntc.nodes.len(), 8);
-    assert!(ntc.nodes[7].was_forced);
-    assert_eq!(ntc.nodes[7].value(), ChoiceValue::Boolean(false));
-    assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(1));
-    assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(0));
-    assert_eq!(ntc.nodes.len(), 13);
-    assert!(ntc.nodes[12].was_forced);
-    assert_eq!(ntc.nodes[12].value(), ChoiceValue::Boolean(false));
-}
-
-/// Enabling a rule satisfies the guarantee of every group it belongs to:
-/// once rule 1 (in both groups) is enabled, rule 0 and rule 2 are free to
-/// be disabled.
-#[test]
-fn an_enabled_rule_releases_every_group_it_belongs_to() {
-    let prefix = [
-        int(254),
-        go(),
-        keep(),
-        int(1),
-        int(0),
-        ChoiceValue::Boolean(false),
-        go(),
-        keep(),
-        int(0),
-        int(0),
-        ChoiceValue::Boolean(true),
-        int(1),
-    ];
-    let mut ntc = replay(&prefix, 16);
-    let mut sm = build_multi(
-        &mut ntc,
-        vec![vec![0], vec![0, 1], vec![1]],
-        vec![1.0; 3],
-        Vec::new(),
-        1,
-        1,
-        50,
-    )
-    .unwrap();
-    assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(1));
+    assert!(!ntc.nodes[7].was_forced, "two groups are live");
     assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(1));
+    assert_forced_index_node(&ntc, 8, 2, 0);
     assert_eq!(sm.next_group(&mut ntc).unwrap(), Some(0));
     assert_eq!(sm.next_rule(&mut ntc, 0).unwrap(), Some(1));
+    assert_forced_index_node(&ntc, 12, 2, 1);
     assert_eq!(ntc.nodes.len(), 13);
-    assert!(!ntc.nodes[10].was_forced, "rule 0 was free to be disabled");
-    assert!(ntc.nodes[12].was_forced, "rule 1 is already decided");
 }
 
 #[test]
@@ -1069,15 +1040,46 @@ fn overrun_while_drawing_p_disabled_at_creation_propagates() {
 }
 
 #[test]
+fn overrun_while_drawing_a_flag_closes_the_block_undiscarded() {
+    let mut ntc = replay(&[int(254)], 1);
+    assert!(matches!(
+        try_machine(&mut ntc, 2),
+        Err(EngineError::Overrun)
+    ));
+    assert_eq!(ntc.status(), Some(Status::EarlyStop));
+    ntc.freeze();
+    assert_eq!(ntc.spans.len(), 1);
+    assert_eq!(
+        ntc.spans[0usize].label,
+        crate::native::draws::LABEL_FEATURE_FLAG
+    );
+    assert_eq!(ntc.spans[0usize].start, 0);
+    assert_eq!(ntc.spans[0usize].end, 1);
+    assert!(!ntc.spans[0usize].discarded);
+}
+
+#[test]
+fn overrun_while_redrawing_a_rejected_block_propagates() {
+    let mut ntc = replay(&flags(254, &[true, true]), 3);
+    assert!(matches!(
+        try_machine(&mut ntc, 2),
+        Err(EngineError::Overrun)
+    ));
+    assert!(ntc.spans[0usize].discarded);
+}
+
+#[test]
 fn overrun_while_drawing_the_round_decision_propagates() {
-    let mut ntc = replay(&[int(0)], 1);
+    let mut ntc = replay(&all_enabled(2), 3);
     let mut sm = machine(&mut ntc, 2);
     assert!(matches!(sm.next_group(&mut ntc), Err(EngineError::Overrun)));
 }
 
 #[test]
-fn overrun_while_drawing_a_try_index_propagates() {
-    let mut ntc = replay(&[int(0), go(), keep()], 2);
+fn overrun_while_drawing_the_rule_index_propagates() {
+    let mut prefix = all_enabled(2);
+    prefix.extend([go(), keep()]);
+    let mut ntc = replay(&prefix, 5);
     let mut sm = machine(&mut ntc, 2);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     assert!(matches!(
@@ -1088,16 +1090,17 @@ fn overrun_while_drawing_a_try_index_propagates() {
 
 #[test]
 fn overrun_while_drawing_a_group_index_propagates() {
-    let prefix = [int(254), go(), keep()];
-    let mut ntc = replay(&prefix, 2);
+    let mut prefix = all_enabled(2);
+    prefix.extend([go(), keep()]);
+    let mut ntc = replay(&prefix, 5);
     let mut sm = grouped_machine(&mut ntc, &[0, 1]);
     assert!(matches!(sm.next_group(&mut ntc), Err(EngineError::Overrun)));
 }
 
 #[test]
 fn overrun_while_drawing_the_fallback_index_propagates() {
-    let mut ntc = replay(&fallback_prefix(), 9);
-    let mut sm = machine(&mut ntc, 4);
+    let mut ntc = replay(&fallback_prefix(), 7);
+    let mut sm = machine(&mut ntc, 3);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     assert!(matches!(
         sm.next_rule(&mut ntc, 0),
@@ -1107,33 +1110,13 @@ fn overrun_while_drawing_the_fallback_index_propagates() {
 
 #[test]
 fn overrun_while_recording_the_fallback_forced_index_propagates() {
-    let mut ntc = replay(&fallback_prefix(), 10);
-    let mut sm = machine(&mut ntc, 4);
+    let mut ntc = replay(&fallback_prefix(), 8);
+    let mut sm = machine(&mut ntc, 3);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     assert!(matches!(
         sm.next_rule(&mut ntc, 0),
         Err(EngineError::Overrun)
     ));
-}
-
-#[test]
-fn overrun_inside_is_enabled_leaves_the_span_open_until_freeze() {
-    let mut ntc = replay(&[int(254), go(), keep(), int(0)], 4);
-    let mut sm = machine(&mut ntc, 2);
-    assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    assert!(matches!(
-        sm.next_rule(&mut ntc, 0),
-        Err(EngineError::Overrun)
-    ));
-    assert_eq!(ntc.status(), Some(Status::EarlyStop));
-    ntc.freeze();
-    assert_eq!(ntc.spans.len(), 2);
-    assert_eq!(
-        ntc.spans[1usize].label,
-        crate::native::draws::LABEL_FEATURE_FLAG
-    );
-    assert_eq!(ntc.spans[1usize].start, 4);
-    assert_eq!(ntc.spans[1usize].end, 4);
 }
 
 #[test]
@@ -1155,7 +1138,7 @@ fn all_selected_rules_are_in_range() {
 
 #[test]
 fn simplest_template_always_selects_rule_zero() {
-    let mut ntc = sequential_rounds(5, 64);
+    let mut ntc = sequential_rounds(3, 5, 64);
     let mut sm = machine(&mut ntc, 3);
     for _ in 0..5 {
         assert!(sm.next_group(&mut ntc).unwrap().is_some());
@@ -1285,25 +1268,14 @@ fn always_check_invariants_are_checked_without_consuming_entropy() {
 
 /// Three workers starting at level 2 (workers 2 and 0) with every rule
 /// enabled, then a first round, then a second round that re-randomizes to
-/// level 3 with every worker's disabling probability at 254.
+/// level 3 with every worker's disabling probability at 254 and only
+/// rule 0 enabled.
 fn rerandomizing_prefix() -> Vec<ChoiceValue> {
-    vec![
-        ChoiceValue::Boolean(false),
-        int(2),
-        int(2),
-        int(0),
-        int(0),
-        int(0),
-        int(0),
-        go(),
-        keep(),
-        go(),
-        rerandomize(),
-        ChoiceValue::Boolean(true),
-        int(254),
-        int(254),
-        int(254),
-    ]
+    let mut prefix = vec![boolean(false), int(2), int(2), int(0)];
+    prefix.extend(same_flags(3, &[false, false]));
+    prefix.extend([go(), keep(), go(), rerandomize(), boolean(true)]);
+    prefix.extend(same_flags(3, &[false, true]));
+    prefix
 }
 
 fn rerandomizing_machine(ntc: &mut NativeTestCase) -> NativeStateMachine {
@@ -1312,26 +1284,27 @@ fn rerandomizing_machine(ntc: &mut NativeTestCase) -> NativeStateMachine {
 
 #[test]
 fn a_round_can_rerandomize_the_concurrency_level_and_every_workers_flags() {
-    let mut ntc = replay(&rerandomizing_prefix(), 16);
+    let mut ntc = replay(&rerandomizing_prefix(), 32);
     let mut sm = rerandomizing_machine(&mut ntc);
     assert_eq!(sm.concurrency(), 2);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     assert_eq!(
         ntc.nodes.len(),
-        9,
+        15,
         "the first round makes a re-randomize decision too"
     );
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    assert_eq!(ntc.nodes.len(), 15);
+    assert_eq!(ntc.nodes.len(), 27);
     assert_eq!(sm.concurrency(), 3);
-    for worker in &sm.workers {
-        assert_eq!(worker.flags.p_disabled, 254.0 / 255.0);
-        assert!(worker.active);
+    for worker in 0..3 {
+        assert_eq!(disabled_flags(&sm, worker), [false, true]);
+        assert!(sm.workers[worker].active);
     }
+    assert_eq!(count_draws_with_max(&ntc, 254), 6);
     assert!(
         ntc.spans
             .iter()
-            .any(|span| span.label == crate::native::draws::LABEL_RERANDOMIZE && span.start == 10)
+            .any(|span| span.label == crate::native::draws::LABEL_RERANDOMIZE && span.start == 16)
     );
     assert_eq!(
         ntc.generation_parameters(),
@@ -1353,7 +1326,10 @@ fn rerandomizing_redraws_the_value_weights() {
 
 #[test]
 fn a_worker_outside_the_active_set_sits_the_round_out_without_drawing() {
-    let mut ntc = replay(&rerandomizing_prefix(), 16);
+    let mut prefix = rerandomizing_prefix();
+    prefix.truncate(15);
+    prefix.extend([boolean(true), int(0)]);
+    let mut ntc = replay(&prefix, 32);
     let mut sm = rerandomizing_machine(&mut ntc);
     let active: Vec<bool> = sm.workers.iter().map(|w| w.active).collect();
     assert_eq!(active, [true, false, true]);
@@ -1365,5 +1341,5 @@ fn a_worker_outside_the_active_set_sits_the_round_out_without_drawing() {
         sm.rule_rejected(1),
         Err(EngineError::InvalidArgument(_))
     ));
-    assert!(sm.next_rule(&mut ntc, 2).unwrap().is_some());
+    assert_eq!(sm.next_rule(&mut ntc, 2).unwrap(), Some(0));
 }

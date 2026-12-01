@@ -1,0 +1,3 @@
+RELEASE_TYPE: patch
+
+This patch lets swarm testing disable every rule of a concurrency group. Previously each worker of a stateful test kept at least one rule of every group enabled, so a group's rules were never all absent from a test case at once. Now a worker's swarm subset is any non-empty subset of the rules, redrawn until it is non-empty, and whole groups are sometimes left out: a round is only ever run on a group some active worker has an enabled rule in, and a worker with no enabled rule in the round's group sits that round out without drawing anything. Each worker's rule flags are now all decided when the machine starts (and when it re-randomizes) rather than on first use, so a test case's choice sequence holds them in one block per worker.
