@@ -50,7 +50,7 @@ func transaction(tc hegel.TestCase, db *sql.DB, opts *sql.TxOptions, fn func(*sq
 }
 ```
 
-`transaction` begins a transaction, runs a callback against it, and commits if the callback succeeds. It defaults to serializable isolation when `opts` is `nil`. The deferred rollback cleans up an open transaction when the callback fails or the test case aborts.
+`transaction` begins a transaction, runs a callback against it, and commits if the callback succeeds. It defaults to serializable isolation when `opts` is `nil`. The deferred rollback cleans up an open transaction when the callback fails or the test case aborts. Importantly, errors are not fatal. Otherwise, the workload would likely exit early when fault injection is enabled, which prevents the Antithesis fuzzer from exploring deeper parts of the state space.
 
 ## Setup
 
@@ -123,7 +123,15 @@ func (m *bank) RuleTransfer(tc hegel.TestCase) {
 		return nil
 	})
 }
+```
 
+We can now define our workload.
+
+We are required to define actions on the state, which are called rules in Hegel. The `Rule` prefix identifies a rule method to Hegel. 
+
+`RuleTransfer` runs one transaction. `lockPair` draws two distinct account IDs and locks the corresponding rows in ID order. When both accounts are available and the source has money, the rule draws an amount up to the source balance, withdraws that amount from the source account, and deposits it in the destination account. 
+
+```go
 func (m *bank) RuleAdd(tc hegel.TestCase) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -147,7 +155,11 @@ func (m *bank) RuleMerge(tc hegel.TestCase) {
 		return nil
 	})
 }
+```
 
+`RuleAdd` creates a zero-balance account, and `RuleMerge` moves an account's balance then deletes it in one transaction.
+
+```go
 func (m *bank) InvariantQuery(tc hegel.TestCase) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -162,12 +174,6 @@ func (m *bank) InvariantQuery(tc hegel.TestCase) {
 	checkBank(tc, total, minimum, count, distinct)
 }
 ```
-
-We can now define our workload.
-
-We are required to define actions on the state, which are called rules in Hegel. The `Rule` prefix identifies a rule method to Hegel. 
-
-`RuleTransfer` runs one transaction. `lockPair` draws two distinct account IDs and locks the corresponding rows in ID order. When both accounts are available and the source has money, the rule draws an amount up to the source balance, withdraws that amount from the source account, and deposits it in the destination account. `RuleAdd` creates a zero-balance account, and `RuleMerge` moves an account's balance then deletes it in one transaction.
 
 We can optionally define statements about the system that should always be true, which are called invariants. By default, invariants are sampled for performance. The `Invariant` prefix identifies an invariant method to Hegel. `InvariantQuery` calls `checkBank` to check all [invariants](#properties) in one query. 
 
