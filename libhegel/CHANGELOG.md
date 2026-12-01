@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.53.3 - 2026-12-01
+
+This patch fixes a wrong bounds check in `hegel_generate_float` which failed with an internal error on the range `[0.0,-0.0]`. It is now rejected with `HEGEL_E_INVALID_ARG`.
+
 ## 0.53.2 - 2026-11-24
 
 This patch makes shrinking run the test function much less often. The mutation shrink pass now gives up on a candidate after five of its random continuations in a row run out of data.
