@@ -194,7 +194,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-          cache: maven
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: needs.changes.outputs.java == 'true'
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('frontends/java/**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-${{ github.job }}-
       # The C# frontend's lints (dotnet format, the analyzers with warnings
       # as errors) need the .NET SDK.
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0

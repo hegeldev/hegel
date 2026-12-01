@@ -50,9 +50,12 @@ runs:
         esac
         opam --version
 
-    - name: Cache opam
+    # Only main saves: a merge-queue ref can restore only main's caches, and
+    # when every PR and queue ref saved its own switches they pushed main's
+    # out of the repository's cache quota. PRs restore main's instead.
+    - name: Restore opam
       id: cache-opam
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: |
           ~/.opam
@@ -114,3 +117,15 @@ runs:
         if [ -n "$PACKAGES" ]; then
           opam install $PACKAGES --confirm-level=unsafe-yes
         fi
+
+    - name: Save opam
+      if: github.ref == 'refs/heads/main' && steps.cache-opam.outputs.cache-hit != 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: |
+          ~/.opam
+          !~/.opam/**/.opam-switch/build
+          !~/.opam/**/.opam-switch/sources
+          !~/.opam/download-cache
+          !~/.opam/log
+        key: ${{ steps.cache-opam.outputs.cache-primary-key }}
