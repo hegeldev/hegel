@@ -1345,6 +1345,33 @@ fn collecting_settings() -> (Settings, Arc<crate::sys::sync::Mutex<Vec<String>>>
     (settings, lines)
 }
 
+#[test]
+fn deterministic_failure_statistics_omit_nondeterministic_handling() {
+    let (settings, lines) = collecting_settings();
+    let settings = settings
+        .seed(Some(42))
+        .test_cases(100)
+        .show_statistics(true)
+        .nondeterminism_strictness(NondeterminismStrictness::Error);
+    let (result, _) = single_case_run(&settings, None, |ds| match rint(ds, 0, 100) {
+        Ok(n) if n >= 50 => boom("n >= 50"),
+        Ok(_) => TestCaseResult::Valid,
+        Err(()) => TestCaseResult::Overrun,
+    });
+    let result = result.unwrap();
+    assert_eq!(result.failures.len(), 1);
+    assert!(result.failures[0].caveat.is_none());
+    let lines = lines.lock();
+    assert!(lines.iter().any(|line| line.starts_with("Statistics (")));
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("nondeterministic handling")),
+        "{:?}",
+        &*lines
+    );
+}
+
 /// The blob replay's did-not-reproduce line, naming the divergence.
 fn divergence_line(
     lines: &crate::sys::sync::Mutex<Vec<String>>,
@@ -6991,7 +7018,7 @@ fn measurement_replays_are_counted_in_the_run_statistics() {
             .unwrap();
             assert!(
                 !ctx.statistics
-                    .render()
+                    .render(ctx.nd_handling())
                     .iter()
                     .any(|l| l.contains("measurement"))
             );
@@ -7001,7 +7028,7 @@ fn measurement_replays_are_counted_in_the_run_statistics() {
                 .unwrap();
             assert!(
                 ctx.statistics
-                    .render()
+                    .render(ctx.nd_handling())
                     .iter()
                     .any(|l| l.contains("nondeterministic handling: measurement replays")),
                 "the statistics block reports the measurement replays"

@@ -56,7 +56,7 @@ impl RunStatistics {
     }
 
     /// Render the end-of-run statistics block.
-    pub(crate) fn render(&self) -> Vec<String> {
+    pub(crate) fn render(&self, nondeterministic: bool) -> Vec<String> {
         let mut lines = Vec::new();
         if self.counts.is_empty() && self.values.is_empty() {
             lines.push(format!(
@@ -64,7 +64,7 @@ impl RunStatistics {
                  record them with tc.event(..) or tc.event_value(..)",
                 self.cases
             ));
-            self.render_measurement(&mut lines);
+            self.render_measurement(&mut lines, nondeterministic);
             return lines;
         }
         lines.push(format!("Statistics (over {} test cases):", self.cases));
@@ -90,12 +90,12 @@ impl RunStatistics {
                  mean {mean:.2}, p90 {p90}, max {max}"
             ));
         }
-        self.render_measurement(&mut lines);
+        self.render_measurement(&mut lines, nondeterministic);
         lines
     }
 
-    fn render_measurement(&self, lines: &mut Vec<String>) {
-        if self.measurement_calls > 0 {
+    fn render_measurement(&self, lines: &mut Vec<String>, nondeterministic: bool) {
+        if nondeterministic && self.measurement_calls > 0 {
             lines.push(format!(
                 "  * nondeterministic handling: measurement replays {}, failing {}",
                 self.measurement_calls, self.measurement_fails

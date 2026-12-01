@@ -15,7 +15,7 @@ fn no_events_renders_a_pointer_at_the_recording_api() {
     let mut stats = RunStatistics::default();
     stats.record_case(&[]);
     stats.record_case(&[]);
-    let lines = stats.render();
+    let lines = stats.render(false);
     assert_eq!(lines.len(), 1);
     assert!(lines[0].contains("over 2 test cases"));
     assert!(lines[0].contains("no events were recorded"));
@@ -28,7 +28,7 @@ fn bare_events_report_the_fraction_of_cases_deduplicated_within_a_case() {
     stats.record_case(&[event("hit")]);
     stats.record_case(&[]);
     stats.record_case(&[]);
-    let lines = stats.render();
+    let lines = stats.render(false);
     assert_eq!(lines[0], "Statistics (over 4 test cases):");
     assert_eq!(lines[1], "  * hit: 50.0% of test cases");
     assert_eq!(lines[2], "  * other: 25.0% of test cases");
@@ -39,7 +39,7 @@ fn numeric_observations_report_a_distribution_summary() {
     let mut stats = RunStatistics::default();
     stats.record_case(&[value("size", 1.0), value("size", 3.0)]);
     stats.record_case(&[value("size", 2.0), value("size", 10.0)]);
-    let lines = stats.render();
+    let lines = stats.render(false);
     assert_eq!(lines.len(), 2);
     assert_eq!(
         lines[1],
@@ -51,7 +51,7 @@ fn numeric_observations_report_a_distribution_summary() {
 fn odd_count_median_is_the_middle_observation() {
     let mut stats = RunStatistics::default();
     stats.record_case(&[value("n", 5.0), value("n", 1.0), value("n", 2.0)]);
-    let lines = stats.render();
+    let lines = stats.render(false);
     assert_eq!(
         lines[1],
         "  * n: count 3, min 1, median 2, mean 2.67, p90 5, max 5"
@@ -62,7 +62,7 @@ fn odd_count_median_is_the_middle_observation() {
 fn bare_and_numeric_events_render_in_label_order() {
     let mut stats = RunStatistics::default();
     stats.record_case(&[value("a-value", 7.0), event("z-event"), event("a-event")]);
-    let lines = stats.render();
+    let lines = stats.render(false);
     assert_eq!(
         lines,
         vec![
@@ -82,7 +82,7 @@ fn p90_is_the_nearest_rank_below_an_outlying_maximum() {
         .chain([value("n", 100.0)])
         .collect();
     stats.record_case(&observations);
-    let lines = stats.render();
+    let lines = stats.render(false);
     assert_eq!(
         lines[1],
         "  * n: count 10, min 1, median 5.5, mean 14.50, p90 9, max 100"
@@ -95,13 +95,13 @@ fn measurement_replays_render_one_statistics_line() {
     stats.record_measurement(true);
     stats.record_measurement(false);
     stats.record_measurement(true);
-    let lines = stats.render();
+    let lines = stats.render(true);
     assert_eq!(
         lines.last().unwrap(),
         "  * nondeterministic handling: measurement replays 3, failing 2"
     );
     stats.record_case(&[value("n", 1.0)]);
-    let lines = stats.render();
+    let lines = stats.render(true);
     assert_eq!(
         lines.last().unwrap(),
         "  * nondeterministic handling: measurement replays 3, failing 2"
@@ -111,5 +111,5 @@ fn measurement_replays_render_one_statistics_line() {
 #[test]
 fn a_run_without_measurement_replays_renders_no_measurement_line() {
     let stats = RunStatistics::default();
-    assert!(!stats.render().iter().any(|l| l.contains("measurement")));
+    assert!(!stats.render(true).iter().any(|l| l.contains("measurement")));
 }
