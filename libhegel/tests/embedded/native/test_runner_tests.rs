@@ -1368,7 +1368,7 @@ fn deterministic_failure_statistics_omit_nondeterministic_handling() {
             .iter()
             .any(|line| line.contains("nondeterministic handling")),
         "{:?}",
-        &*lines
+        *lines
     );
 }
 
