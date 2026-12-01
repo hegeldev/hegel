@@ -40,7 +40,7 @@ runs:
         archive="just-${JUST_VERSION}-${arch}-unknown-linux-musl.tar.gz"
         dir="$RUNNER_TEMP/just-${JUST_VERSION}"
         mkdir -p "$dir"
-        curl -sSfL --retry 5 --retry-delay 10 -o "$dir/$archive" \
+        curl -sSfL --retry 5 --retry-delay 10 --retry-all-errors -o "$dir/$archive" \
           "https://github.com/casey/just/releases/download/${JUST_VERSION}/$archive"
         echo "$sha  $dir/$archive" | sha256sum -c -
         tar -xzf "$dir/$archive" -C "$dir" just
@@ -58,9 +58,11 @@ runs:
         $dir = Join-Path $env:RUNNER_TEMP "just-${env:JUST_VERSION}"
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         $zip = Join-Path $dir $archive
-        Invoke-WebRequest `
-          -Uri "https://github.com/casey/just/releases/download/${env:JUST_VERSION}/$archive" `
-          -OutFile $zip -MaximumRetryCount 5 -RetryIntervalSec 10
+        # Not Invoke-WebRequest: its -MaximumRetryCount reuses the request on
+        # retry and throws "The request message was already sent".
+        curl.exe -sSfL --retry 5 --retry-delay 10 --retry-all-errors -o $zip `
+          "https://github.com/casey/just/releases/download/${env:JUST_VERSION}/$archive"
+        if ($LASTEXITCODE -ne 0) { throw "downloading $archive failed: curl exited $LASTEXITCODE" }
         $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
         if ($actual -ne ${env:JUST_SHA256}) {
           throw "SHA256 mismatch for ${archive}: expected ${env:JUST_SHA256}, got $actual"

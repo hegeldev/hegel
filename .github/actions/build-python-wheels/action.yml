@@ -54,8 +54,21 @@ runs:
           args="$args --interpreter python$v"
         done
         echo "args=$args" >> "$GITHUB_OUTPUT"
+    # Retried once: inside the container maturin-action installs maturin with
+    # `curl -L <url> | tar -xz`, no retry and no -f, so one bad response from
+    # GitHub's release download fails the build ("not in gzip format").
     - name: Build manylinux wheels
+      id: manylinux-build
       if: runner.os == 'Linux'
+      continue-on-error: true
+      uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+      with:
+        working-directory: frontends/python
+        target: ${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}
+        manylinux: auto
+        args: --release --out dist ${{ steps.manylinux.outputs.args }}
+    - name: Build manylinux wheels (retry)
+      if: runner.os == 'Linux' && steps.manylinux-build.outcome == 'failure'
       uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
       with:
         working-directory: frontends/python

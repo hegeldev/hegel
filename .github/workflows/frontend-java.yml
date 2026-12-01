@@ -32,7 +32,16 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java-version }}
-          cache: maven
+      # One Maven cache per job, not setup-java's `cache: maven`: that key is
+      # shared by every job, so whichever finished first (often docs, which
+      # runs no tests) saved it, every later job hit it and never saved, and
+      # the test jobs fetched surefire from Maven Central on every run, where
+      # it got rate-limited (429).
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('frontends/java/**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-${{ github.job }}-
       - name: Test with 100% coverage enforcement
         run: just java::check-test
       - name: Report uncovered lines
@@ -59,7 +68,11 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java-version }}
-          cache: maven
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('frontends/java/**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-${{ github.job }}-
       - name: Test hegel-jna with 100% coverage enforcement
         run: just java::check-test-jna
       - name: Report uncovered lines
@@ -86,7 +99,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-          cache: maven
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('frontends/java/**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-${{ github.job }}-
       - name: Test
         run: just java::test
 
@@ -108,7 +125,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-          cache: maven
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('frontends/java/**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-${{ github.job }}-
       - name: Build Javadoc
         run: just java::check-docs
 
@@ -129,6 +150,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-          cache: maven
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('frontends/java/**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-${{ github.job }}-
       - name: Build from the source archive
         run: just check-source-archive java

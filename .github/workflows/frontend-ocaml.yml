@@ -186,9 +186,13 @@ jobs:
             -o /usr/local/bin/opam
           chmod +x /usr/local/bin/opam
           opam --version
-      - name: Cache opam
+      # Only main saves this 2.7 GB switch. A merge-queue ref can
+      # restore only main's caches, and when every PR and queue ref saved
+      # its own copy they pushed main's out of the repository's cache quota,
+      # so every queue run rebuilt the switch from scratch.
+      - name: Restore opam
         id: cache-opam
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.opam
@@ -211,12 +215,23 @@ jobs:
           if [ ! -d "$HOME/.opam" ]; then
             opam init --bare --disable-sandboxing --yes
           fi
-          if ! opam switch list --short 2>/dev/null | grep -q '^oxcaml$'; then
-            opam switch create oxcaml \
+          # Retried: the compiler fetches menhir from gitlab.inria.fr, which
+          # now and then serves a page that fails opam's checksum check.
+          for attempt in 1 2 3; do
+            if opam switch list --short 2>/dev/null | grep -q '^oxcaml$'; then
+              break
+            fi
+            if opam switch create oxcaml \
               --packages "ocaml-variants.5.2.0+ox" \
               --repos "oxcaml=git+https://github.com/oxcaml/opam-repository.git,default" \
-              --yes
-          fi
+              --yes; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then
+              exit 1
+            fi
+            sleep 60
+          done
       - name: Set opam environment
         run: | # zizmor: ignore[github-env] static PATH/switch values, no untrusted input
           echo "$HOME/.opam/oxcaml/bin" >> $GITHUB_PATH
@@ -237,6 +252,17 @@ jobs:
           # picked uutf 1.0.3+ox for textutils, and the test build failed.
           opam install ./*.opam ../../.github/ocaml/oxcaml-ci.opam \
             --deps-only --with-test --yes --solver=builtin-0install
+      - name: Save opam
+        if: github.ref == 'refs/heads/main' && steps.cache-opam.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.opam
+            !~/.opam/**/.opam-switch/build
+            !~/.opam/**/.opam-switch/sources
+            !~/.opam/download-cache
+            !~/.opam/log
+          key: ${{ steps.cache-opam.outputs.cache-primary-key }}
       - name: Build libhegel
         run: just ocaml::build-libhegel
       - name: Run tests

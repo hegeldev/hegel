@@ -33,7 +33,11 @@ runs:
         for t in $TARGETS; do args+=(-t "$t"); done
         "${args[@]}"
         rustup default "$TOOLCHAIN"
+    # Only main saves, as in setup-opam: PR and merge-queue caches pushed
+    # main's out of the cache quota, and a queue ref can restore only main's.
     - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
     - uses: ./.github/actions/install-tools
       with:
         tools: ${{ inputs.tools }}
