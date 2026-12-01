@@ -814,9 +814,9 @@ pub struct HegelSettings {
     /// `hegel_settings_set_database` so the getter can hand out a borrowed
     /// pointer.
     database_c: Option<StoredString>,
-    /// Where the test under these settings lives, for reporting its verdict
-    /// to Antithesis. Like the database key, per-test identity rather than
-    /// a setting: not part of `Settings` and not snapshotted into profiles.
+    /// Where the test under these settings lives. Like the database key,
+    /// per-test identity rather than a setting: not part of `Settings` and
+    /// not snapshotted into profiles.
     test_location: Option<TestLocation>,
 }
 
@@ -1927,10 +1927,10 @@ pub unsafe extern "C" fn hegel_settings_set_database_key(
 /// with them, as one `always` assertion in the SDK format Antithesis
 /// collects — identified as `<class_name>::<function> passes properties` and
 /// located at `file:begin_line` — so the property is listed alongside the
-/// assertions in the system under test and flagged when it fails. Outside
-/// Antithesis the location is unused. Without a location nothing is
-/// reported. Like the database key, the location is per-test identity rather
-/// than a setting: `hegel_settings_register_profile` does not snapshot it.
+/// assertions in the system under test and flagged when it fails. The
+/// function name also appears in unsatisfiable run errors. Like the database
+/// key, the location is per-test identity rather than a setting:
+/// `hegel_settings_register_profile` does not snapshot it.
 /// Each call replaces the previous location.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hegel_settings_set_test_location(
@@ -2719,13 +2719,23 @@ pub unsafe extern "C" fn hegel_run_start(
         .clone()
         .output(output_from_callback(callback, user_data));
     let database_key = handle.database_key.clone();
+    let test_name = handle
+        .test_location
+        .as_ref()
+        .map(|location| location.function.clone());
     let reporter = handle.reporter(&settings.output);
     let output = RunOutputPolicy::new(&settings);
 
     let exchange = Arc::new(CaseExchange::new());
     let engine_exchange = Arc::clone(&exchange);
     let engine: EngineFuture = Box::pin(async move {
-        run_native_async(&settings, database_key.as_deref(), &engine_exchange).await
+        let result = run_native_async(&settings, database_key.as_deref(), &engine_exchange).await;
+        match (result, test_name) {
+            (Err(RunError::Unsatisfiable(message)), Some(name)) if !name.is_empty() => Err(
+                RunError::Unsatisfiable(format!("{message} The test was {name:?}.")),
+            ),
+            (result, _) => result,
+        }
     });
 
     let run = Box::into_raw(Box::new(HegelRun {

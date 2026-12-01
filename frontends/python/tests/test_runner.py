@@ -442,13 +442,14 @@ def test_health_check_can_be_suppressed():
 
 
 def test_rejecting_every_case_is_unsatisfiable_even_with_health_checks_suppressed():
-    def body(tc):
+    @hegel.test(test_cases=5, database="", suppress_health_check=hegel.HealthCheck.all())
+    def rejects_every_input(tc):
         tc.draw(gs.integers(0, 10**6).filter(lambda x: x < 0))
 
-    error = failing(
-        body, hegel.Unsatisfiable, test_cases=5, suppress_health_check=hegel.HealthCheck.all()
-    )
-    assert "No valid input was generated" in str(error)
+    with pytest.raises(hegel.Unsatisfiable) as error:
+        rejects_every_input()
+    assert "No valid input was generated" in str(error.value)
+    assert "rejects_every_input" in str(error.value)
 
 
 def test_multiple_failures(output):

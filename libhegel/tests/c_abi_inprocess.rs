@@ -294,18 +294,41 @@ fn failed_health_checks_report_their_kind_and_check() {
 /// A run that never produces a valid case is `HEGEL_RUN_ERROR_UNSATISFIABLE`,
 /// with no health check named.
 #[test]
-fn an_unsatisfiable_run_reports_its_kind() {
+fn an_unsatisfiable_run_reports_its_kind_and_test_name_when_available() {
     let ctx = hegel_context_new();
     unsafe {
         let s = make_settings_no_db(ctx);
-        let run = start(ctx, s);
-        let (kind, check, message) = drive_to_error(ctx, run, |_| {
-            (hegel_status_t::HEGEL_STATUS_INVALID, ptr::null())
-        });
-        assert_eq!(kind, hegel_run_error_kind_t::HEGEL_RUN_ERROR_UNSATISFIABLE);
-        assert_eq!(check, 0);
-        assert!(message.contains("Unsatisfiable"), "{message}");
-        ok(hegel_run_free(ctx, run));
+        for name in [None, Some(""), Some("rejects_every_input")] {
+            if let Some(name) = name {
+                ok(hegel_settings_set_test_location(
+                    ctx,
+                    s,
+                    "tests.rs".into(),
+                    42,
+                    "test_runner".into(),
+                    name.into(),
+                ));
+            }
+            let run = start(ctx, s);
+            let (kind, check, message) = drive_to_error(ctx, run, |_| {
+                (hegel_status_t::HEGEL_STATUS_INVALID, ptr::null())
+            });
+            assert_eq!(kind, hegel_run_error_kind_t::HEGEL_RUN_ERROR_UNSATISFIABLE);
+            assert_eq!(check, 0);
+            assert!(message.starts_with("Unsatisfiable"), "{message}");
+            assert!(
+                message.contains("its only possible input was rejected"),
+                "{message}"
+            );
+            assert_eq!(
+                message.contains("The test was"),
+                name == Some("rejects_every_input")
+            );
+            if name == Some("rejects_every_input") {
+                assert!(message.ends_with("\"rejects_every_input\"."), "{message}");
+            }
+            ok(hegel_run_free(ctx, run));
+        }
         ok(hegel_settings_free(ctx, s));
         ok(hegel_context_free(ctx));
     }
