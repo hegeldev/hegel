@@ -198,6 +198,7 @@ fn observations_include_notes_features_status_and_run_statistics() {
         let infos: Vec<_> = rows.iter().filter(|r| r["type"] == "info").collect();
         assert_eq!(infos.len(), 1);
         let info = infos[0];
+        assert_eq!(rows.last(), Some(info));
         let cases: Vec<_> = rows.iter().filter(|r| r["type"] == "test_case").collect();
         assert!(!cases.is_empty());
         assert_eq!(info["title"], "Hypothesis Statistics");
@@ -311,6 +312,10 @@ fn observations_include_notes_features_status_and_run_statistics() {
     - 0 passing, 2 failing, and 9 invalid test cases
     - Tried 11 shrinks of which 0 were successful
 
+  - during final replay phase ([elapsed] seconds):
+    - Typical runtimes: [runtime], of which ~ 3ms in data generation
+    - 0 passing, 1 failing, and 0 invalid test cases
+
   - Highest target scores:
                   -1  (label='')
                    4  (label='length')
@@ -324,7 +329,6 @@ fn observations_include_notes_features_status_and_run_statistics() {
         if matches!(status, HEGEL_STATUS_INTERESTING) {
             let final_case = cases.last().unwrap();
             assert_eq!(final_case["how_generated"], "minimal failing test case");
-            assert_eq!(rows.last(), Some(*final_case));
             assert_eq!(final_case["metadata"].get("phase"), Some(&Value::Null));
             assert_eq!(
                 cases
@@ -338,10 +342,19 @@ fn observations_include_notes_features_status_and_run_statistics() {
 }
 
 #[test]
-fn statistics_report_a_flaky_replay() {
+fn statistics_include_a_passing_final_replay_and_report_its_flaky_verdict() {
     unsafe {
         let ctx = hegel_context_new();
         let settings = make_settings_no_db(ctx);
+        ok(hegel_settings_set_test_cases(ctx, settings, 1));
+        ok(hegel_settings_set_phases(
+            ctx,
+            settings,
+            hegel_phase_t::HEGEL_PHASE_GENERATE as u32,
+        ));
+        ok(hegel_settings_set_stop_on_first_failure(
+            ctx, settings, false,
+        ));
         ok(hegel_settings_set_nondeterminism_strictness(
             ctx,
             settings,
@@ -353,7 +366,7 @@ fn statistics_report_a_flaky_replay() {
         ok(hegel_run_set_observability_callback(
             ctx, run, callback, data,
         ));
-        let mut first = true;
+        let mut failures_before_replay = 5;
         loop {
             let tc = next_case(ctx, run);
             if tc.is_null() {
@@ -368,12 +381,12 @@ fn statistics_report_a_flaky_replay() {
             ok(hegel_generate_boolean(
                 ctx, tc, 0.5, false, false, &mut value,
             ));
-            let status = if first {
+            let status = if failures_before_replay > 0 {
+                failures_before_replay -= 1;
                 HEGEL_STATUS_INTERESTING
             } else {
                 HEGEL_STATUS_VALID
             };
-            first = false;
             ok(common::complete_case(ctx, tc, status as u32, &"bug".into()));
             ok(hegel_test_case_free(ctx, tc));
         }
@@ -383,8 +396,12 @@ fn statistics_report_a_flaky_replay() {
             normalize_wall_clock(row["content"].as_str().unwrap()),
             r#"  - during generate phase ([elapsed] seconds):
     - Typical runtimes: [runtime], of which < 1ms in data generation
-    - 1 passing, 1 failing, and 0 invalid test cases
+    - 0 passing, 5 failing, and 0 invalid test cases
     - Found 1 distinct error in this phase
+
+  - during final replay phase ([elapsed] seconds):
+    - Typical runtimes: [runtime], of which < 1ms in data generation
+    - 1 passing, 0 failing, and 0 invalid test cases
 
   - Stopped because test was flaky"#
         );

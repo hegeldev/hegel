@@ -17,6 +17,7 @@ struct Phase {
     failed: usize,
     invalid: usize,
     discoveries: usize,
+    shrinks: usize,
     events: BTreeMap<String, usize>,
 }
 
@@ -54,12 +55,17 @@ impl Statistics {
     }
 
     pub fn enter(&mut self, phase: &'static str, now: Option<Instant>) {
-        if let (Some(started), Some(now)) = (self.started, now) {
-            self.phases.entry(self.phase).or_default().seconds +=
-                now.duration_since(started).as_secs_f64();
-        }
+        self.finish_phase(now);
         self.started = now;
         self.phase = Self::report_phase(phase);
+    }
+
+    fn finish_phase(&mut self, now: Option<Instant>) {
+        let phase = self.phases.entry(self.phase).or_default();
+        if let (Some(started), Some(now)) = (self.started, now) {
+            phase.seconds += now.duration_since(started).as_secs_f64();
+        }
+        phase.shrinks = self.shrinks;
     }
 
     pub fn record(
@@ -101,14 +107,19 @@ impl Statistics {
     }
 
     pub fn describe(mut self, error: Option<&str>, end: Option<Instant>) -> String {
-        self.enter("final", end);
+        self.finish_phase(end);
         let mut report = String::new();
         let mut previous_errors = 0;
-        for name in ["reproduce", "reuse", "generate", "shrink"] {
+        for name in ["reproduce", "reuse", "generate", "shrink", "final"] {
             let Some(phase) = self.phases.get_mut(name).filter(|p| !p.runtimes.is_empty()) else {
                 continue;
             };
             let total = phase.runtimes.len();
+            let name = if name == "final" {
+                "final replay"
+            } else {
+                name
+            };
             let _ = writeln!(
                 report,
                 "  - during {name} phase ({:.2} seconds):",
@@ -151,17 +162,13 @@ impl Statistics {
                 let _ = writeln!(
                     report,
                     "    - Tried {total} shrinks of which {} were successful",
-                    self.shrinks
+                    phase.shrinks
                 );
             }
             report.push('\n');
         }
         let mut targets: Vec<_> = self.targets.iter().collect();
-        targets.sort_by(|(a, x), (b, y)| {
-            x.partial_cmp(y)
-                .unwrap_or(core::cmp::Ordering::Equal)
-                .then_with(|| a.cmp(b))
-        });
+        targets.sort_by(|(_, x), (_, y)| x.partial_cmp(y).unwrap_or(core::cmp::Ordering::Equal));
         if targets.len() > 1 {
             report.push_str("  - Highest target scores:\n");
         }
@@ -175,12 +182,13 @@ impl Statistics {
             }
         }
         report.push_str("  - Stopped because ");
-        report.push_str(
-            self.stop_reason
-                .as_deref()
-                .or(error)
-                .unwrap_or("nothing left to do"),
-        );
+        let search_stop = self.stop_reason.as_deref();
+        let reason = if self.phase == "final" {
+            error.or(search_stop)
+        } else {
+            search_stop.or(error)
+        };
+        report.push_str(reason.unwrap_or("nothing left to do"));
         report
     }
 }

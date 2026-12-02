@@ -152,8 +152,12 @@ fn report_groups_phase_outcomes_and_counts_each_event_once_per_case() {
     stats.enter("shrink", at(2000));
     stats.record(Status::Interesting, Some("third"), 0.001, 0., &[], &targets);
     stats.shrinks = 1;
+    stats.enter("final", at(2500));
+    stats.record(Status::Valid, None, 0.002, 0., &[], &targets);
+    stats.record(Status::Interesting, Some("third"), 0.002, 0., &[], &targets);
+    stats.shrinks += 1;
     assert_eq!(
-        stats.describe(None, at(2500)),
+        stats.describe(None, at(3250)),
         r#"  - during reuse phase (0.25 seconds):
     - Typical runtimes: ~ 3ms, of which ~ 2ms in data generation
     - 0 passing, 1 failing, and 0 invalid test cases
@@ -170,6 +174,10 @@ fn report_groups_phase_outcomes_and_counts_each_event_once_per_case() {
     - Typical runtimes: ~ 1ms, of which < 1ms in data generation
     - 0 passing, 1 failing, and 0 invalid test cases
     - Tried 1 shrinks of which 1 were successful
+
+  - during final replay phase (0.75 seconds):
+    - Typical runtimes: ~ 2ms, of which < 1ms in data generation
+    - 1 passing, 1 failing, and 0 invalid test cases
 
   - Stopped because nothing left to do"#
     );
@@ -228,6 +236,7 @@ fn report_orders_multiple_targets_and_reports_the_shrink_limit() {
     let mut targets = HashMap::default();
     targets.insert("a'\"\\\n\r\t\u{7f}".into(), 123456.);
     targets.insert("zero".into(), -0.);
+    targets.insert("also zero".into(), 0.);
     stats.record(Status::Valid, None, 0., 0., &[], &targets);
     stats.shrinker_finished(0, 0);
     assert_eq!(
@@ -238,6 +247,7 @@ fn report_orders_multiple_targets_and_reports_the_shrink_limit() {
     - Tried 1 shrinks of which 0 were successful
 
   - Highest target scores:
+                   0  (label='also zero')
                   -0  (label='zero')
               123456  (label='a\'"\\\n\r\t\x7f')
   - Stopped because shrunk test case 0 times"#

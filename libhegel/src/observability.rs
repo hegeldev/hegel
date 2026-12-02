@@ -95,7 +95,7 @@ fn collect_coverage() -> bool {
 fn integer(value: &BigInt) -> Value {
     match i64::try_from(value) {
         Ok(n) if n != i64::MIN => n.into(),
-        _ => json!(["integer", value.to_string()]),
+        _ => json!(("integer", value.to_string())),
     }
 }
 
@@ -103,7 +103,7 @@ fn float(value: f64) -> Value {
     if value.is_finite() {
         value.into()
     } else {
-        json!(["float", value.to_bits()])
+        json!(("float", value.to_bits()))
     }
 }
 
@@ -134,7 +134,7 @@ fn node_json(node: &ChoiceNode) -> Value {
         ),
         ChoiceData::Bytes(c, v) => (
             "bytes",
-            json!(["bytes", crate::native::base64::base64_encode(v)]),
+            json!(("bytes", crate::native::base64::base64_encode(v))),
             json!({"min_size": c.min_size, "max_size": c.max_size}),
         ),
         ChoiceData::String(c, v) => {
@@ -144,7 +144,7 @@ fn node_json(node: &ChoiceNode) -> Value {
                 .collect::<Option<String>>();
             (
                 "string",
-                value.map_or_else(|| json!(["codepoints", v]), Value::from),
+                value.map_or_else(|| json!(("codepoints", v)), Value::from),
                 json!({"min_size": c.min_size, "max_size": c.max_size, "intervals": c.intervals.intervals}),
             )
         }
@@ -160,7 +160,7 @@ fn node_json(node: &ChoiceNode) -> Value {
 fn spans_json(spans: &[Span]) -> Value {
     spans
         .iter()
-        .map(|s| json!([s.label.to_string(), s.start, s.end, s.discarded]))
+        .map(|s| json!((s.label.to_string(), s.start, s.end, s.discarded)))
         .collect()
 }
 
@@ -409,7 +409,6 @@ pub(crate) struct Observations {
     pub callback: Output,
     property: String,
     start: f64,
-    pub reported_statistics: bool,
     file: bool,
     pub choices: bool,
 }
@@ -432,7 +431,6 @@ impl Observations {
             callback: Output::none(),
             property,
             start: crate::sys::unix_seconds(),
-            reported_statistics: false,
             choices: crate::sys::env_var("HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES").is_some(),
             file: file_enabled(),
         }
@@ -447,8 +445,7 @@ impl Observations {
     }
 
     pub fn finish(&mut self, exchange: &CaseExchange, error: Option<&str>) {
-        if !self.reported_statistics && self.enabled() {
-            self.reported_statistics = true;
+        if self.enabled() {
             let stats = exchange.statistics.lock().take();
             if let Some(stats) = stats {
                 let record = json!({"type":"info","title":"Hypothesis Statistics","content":stats.describe(error, crate::sys::Instant::now())});
