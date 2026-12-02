@@ -31,13 +31,24 @@ pub(crate) type BoxedDataSource = Box<dyn DataSource + Send + Sync>;
 
 /// One engine-to-driver handoff slot. See the module docs for the protocol.
 pub(crate) struct CaseExchange {
+    pub(crate) phase: Mutex<&'static str>,
+    pub(crate) statistics: Mutex<Option<crate::observability::statistics::Statistics>>,
     slot: Mutex<Option<BoxedDataSource>>,
 }
 
 impl CaseExchange {
     pub(crate) fn new() -> Self {
         CaseExchange {
+            phase: Mutex::new("generate"),
+            statistics: Mutex::new(None),
             slot: Mutex::new(None),
+        }
+    }
+
+    pub fn set_phase(&self, phase: &'static str) {
+        *self.phase.lock() = phase;
+        if let Some(stats) = self.statistics.lock().as_mut() {
+            stats.enter(phase, crate::sys::Instant::now());
         }
     }
 

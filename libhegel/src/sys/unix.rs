@@ -471,3 +471,12 @@ pub(super) fn abort_process() -> ! {
     // SAFETY: `abort` has no preconditions.
     unsafe { abort() }
 }
+
+pub(crate) fn unix_seconds() -> f64 {
+    let ts = rustix::time::clock_gettime(rustix::time::ClockId::Realtime);
+    ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+}
+
+pub(crate) fn thread_id() -> u64 {
+    unsafe { libc::pthread_self() as usize as u64 }
+}

@@ -1,3 +1,4 @@
+mod common;
 mod string_helpers;
 
 use string_helpers::test_string;
@@ -514,6 +515,44 @@ impl Api<'_> {
         };
         tc
     }
+}
+
+#[test]
+fn observations_share_the_timestamp_of_the_loaded_library() {
+    let lib = unsafe { load() };
+    let loaded_by = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let a = unsafe { bind(&lib) };
+    type SetCallback = unsafe extern "C" fn(
+        *mut u8,
+        *mut u8,
+        hegel_c::hegel_output_callback_t,
+        *mut std::ffi::c_void,
+    ) -> c_int;
+    let observe: Symbol<SetCallback> =
+        unsafe { lib.get(b"hegel_run_set_observability_callback\0") }.unwrap();
+    let mut timestamps = Vec::new();
+    unsafe {
+        let ctx = (a.context_new)();
+        let settings = a.settings_new(ctx);
+        for _ in 0..2 {
+            let run = a.run_start(ctx, settings);
+            let printed = common::Printed::default();
+            let (callback, data) = printed.sink();
+            assert_eq!(observe(ctx, run, callback, data), HEGEL_OK);
+            let tc = a.next_test_case(ctx, run);
+            a.complete_and_free(ctx, tc, CStatus::Valid, ptr::null());
+            a.run_free(ctx, run);
+            let row: serde_json::Value = serde_json::from_str(&printed.take()).unwrap();
+            timestamps.push(row["metadata"]["imported_at"].as_f64().unwrap());
+        }
+        a.settings_free(ctx, settings);
+        (a.context_free)(ctx);
+    }
+    assert_eq!(timestamps[0], timestamps[1]);
+    assert!(timestamps[0] > 0.0 && timestamps[0] <= loaded_by);
 }
 
 #[test]

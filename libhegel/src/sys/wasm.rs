@@ -88,3 +88,11 @@ pub(super) fn stderr_write(bytes: &[u8]) {
 pub(super) fn park(_word: &AtomicU32, _expected: u32) {}
 
 pub(super) fn unpark(_word: &AtomicU32) {}
+
+pub(crate) fn unix_seconds() -> f64 {
+    monotonic_nanos().unwrap_or_default() as f64 * 1e-9
+}
+
+pub(crate) fn thread_id() -> u64 {
+    1
+}

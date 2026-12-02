@@ -254,6 +254,7 @@ pub(crate) async fn reproduce_blob(
     blob: crate::native::blob::DecodedBlob,
     exchange: &CaseExchange,
 ) -> Result<TestRunResult, RunError> {
+    exchange.set_phase("reproduce");
     match blob {
         crate::native::blob::DecodedBlob::Choices(choices) => {
             let mut failures = Vec::new();
@@ -405,6 +406,7 @@ impl<'a> Engine<'a> {
 
         if settings.phases.contains(&Phase::Reuse) {
             if let (Some(_), Some(key)) = (self.db(), database_key) {
+                self.exchange.set_phase("reuse");
                 log_phase("Reuse", "Start");
                 let key_bytes = key.as_bytes().to_vec();
                 let secondary_key = crate::native::database::sub_key(&key_bytes, b"secondary");
@@ -552,6 +554,7 @@ impl<'a> Engine<'a> {
         if actually_generate {
             log_phase("Generate", "Start");
         }
+        self.exchange.set_phase("generate");
         self.collect_statistics = true;
 
         if settings.phases.contains(&Phase::Generate)
@@ -677,6 +680,7 @@ impl<'a> Engine<'a> {
                     && target_schedule.should_fire(self.valid_test_cases, self.targeting.version())
                 {
                     let start_valid = self.valid_test_cases;
+                    self.exchange.set_phase("target");
                     let improved = if self.nd_active {
                         self.optimise_targets_nd().await?
                     } else {
@@ -687,6 +691,7 @@ impl<'a> Engine<'a> {
                         };
                         optimiser.optimise_targets().await?
                     };
+                    self.exchange.set_phase("generate");
                     target_schedule.pass_finished(
                         self.valid_test_cases,
                         self.valid_test_cases - start_valid,
@@ -704,6 +709,16 @@ impl<'a> Engine<'a> {
 
                 self.first_check_sweep().await?;
                 self.nd_discovery_sweep(verbosity, &output).await?;
+            }
+        }
+
+        if let Some(stats) = self.exchange.statistics.lock().as_mut() {
+            if self.budget_used() >= max_test_cases {
+                stats.stop_reason = Some(format!("settings.max_examples={max_test_cases}"));
+            } else if !self.within_invalid_budget(invalid_budget) {
+                stats.stop_reason = Some(format!(
+                    "settings.max_examples={max_test_cases}, but < 1% of test cases satisfied assumptions"
+                ));
             }
         }
 
@@ -743,6 +758,7 @@ impl<'a> Engine<'a> {
 
         let mut shrink_deadline: Option<crate::sys::Instant> = None;
         if self.origins.any_live() && !replay_aligned && shrink_phase {
+            self.exchange.set_phase("shrink");
             log_phase("Shrink", "Start");
             if verbosity == Verbosity::Debug {
                 let total: usize = self.origins.live().map(|(_, n)| n.len()).sum();
@@ -837,6 +853,11 @@ impl<'a> Engine<'a> {
                     .await?;
             }
 
+            if shrink_timed_out {
+                if let Some(stats) = self.exchange.statistics.lock().as_mut() {
+                    stats.stop_reason = Some("shrinking was very slow".into());
+                }
+            }
             if shrink_timed_out && verbosity != Verbosity::Quiet {
                 output.line(&slow_shrink_warning());
             }
@@ -856,6 +877,7 @@ impl<'a> Engine<'a> {
 
         let final_deadline =
             shrink_deadline.or_else(|| crate::sys::Instant::now().map(|now| now + shrink_budget));
+        self.exchange.set_phase("final");
         self.final_replay(verbosity, &output, final_deadline, shrink_phase)
             .await?;
 
@@ -1572,6 +1594,8 @@ pub(crate) struct Engine<'a> {
     /// over and over and would swamp the reported distributions.
     pub(crate) collect_statistics: bool,
     pub(crate) calls: u64,
+    replay_executions: usize,
+    misaligned_replays: usize,
     pub(crate) valid_test_cases: u64,
     pub(crate) invalid_test_cases: u64,
     pub(crate) overrun_test_cases: u64,
@@ -1647,6 +1671,8 @@ impl<'a> Engine<'a> {
             statistics: crate::native::events::RunStatistics::default(),
             collect_statistics: false,
             calls: 0,
+            replay_executions: 0,
+            misaligned_replays: 0,
             valid_test_cases: 0,
             invalid_test_cases: 0,
             overrun_test_cases: 0,
@@ -1950,6 +1976,7 @@ impl<'a> Engine<'a> {
             shrunk_origins.insert(origin);
             shrinker.timed_out
         } else {
+            let exchange = self.exchange;
             let (shrunk, shrunk_spans, timed_out) = {
                 let probe = EngineShrinkProbe {
                     engine: &mut *self,
@@ -1964,6 +1991,9 @@ impl<'a> Engine<'a> {
                     shrinker.set_debug(move |msg| output.line(msg));
                 }
                 shrinker.shrink().await?;
+                if let Some(stats) = exchange.statistics.lock().as_mut() {
+                    stats.shrinker_finished(shrinker.improvements, shrinker.max_improvements);
+                }
                 (
                     core::mem::take(&mut shrinker.current_nodes),
                     core::mem::take(&mut shrinker.current_spans).into_vec(),
@@ -3144,7 +3174,13 @@ impl<'a> Engine<'a> {
                 if !measurement || self.reuse_replays {
                     self.persister.record(&origin, &run.nodes)?;
                     let counterexample = self.origins.entry(&origin);
+                    let existing = counterexample.incumbent().is_some();
                     let accept = counterexample.adopt(run.nodes.clone(), run.spans.clone());
+                    if existing && accept {
+                        if let Some(stats) = self.exchange.statistics.lock().as_mut() {
+                            stats.shrinks += 1;
+                        }
+                    }
                     counterexample.record_sighting(&run.nodes, &run.spans, accept)?;
                 }
             } else if self.origins.incumbent(&origin).is_none() {
@@ -3309,12 +3345,32 @@ impl<'a> Engine<'a> {
             let budget = crate::native::core::flattened_values_len(choices).saturating_add(extend);
             NativeTestCase::for_probe(choices, self.rng_spawn(), budget)?
         };
+        self.replay_executions += 1;
         let (run, mismatch) = self.test_function(ntc).await?;
+        if self.settings.verbosity == Verbosity::Debug && misaligned_replay(choices, &run.nodes) {
+            self.misaligned_replays += 1;
+        }
         if let Some(err) = mismatch {
             return Err(err);
         }
         Ok(run)
     }
+}
+
+fn misaligned_replay(prefix: &[ChoiceValue], nodes: &[ChoiceNode]) -> bool {
+    use crate::native::core::ChoiceData;
+    prefix
+        .iter()
+        .zip(nodes)
+        .any(|(value, node)| match (&node.data, value) {
+            (ChoiceData::Clone(stream), ChoiceValue::Clone(record)) => {
+                misaligned_replay(&record.owned_values(), stream.nodes())
+            }
+            (ChoiceData::Boolean(kind, _), ChoiceValue::Boolean(value)) => {
+                (kind.p == 0.0 && *value) || (kind.p == 1.0 && !*value)
+            }
+            _ => node.data.value_ref() != *value && node.data.with_value(value).is_none(),
+        })
 }
 
 /// The realized values of a run.
@@ -3362,6 +3418,13 @@ struct EngineShrinkProbe<'e, 'a> {
 /// discarded when the origin is requeued for the gauntleted shrink, and
 /// the shrink deadline they would spend is the one that requeue inherits.
 impl ShrinkProbe for EngineShrinkProbe<'_, '_> {
+    fn execution_counts(&self) -> Option<(usize, usize)> {
+        Some((
+            self.engine.replay_executions,
+            self.engine.misaligned_replays,
+        ))
+    }
+
     fn run<'s>(&'s mut self, req: ShrinkRun<'s>) -> crate::native::shrinker::ProbeFuture<'s> {
         Box::pin(async move {
             if self.engine.nd_active {
@@ -3442,6 +3505,9 @@ impl GraphProbe for EngineGraphProbe<'_, '_> {
                 self.origin,
                 graph.edge_count()
             ));
+        }
+        if let Some(stats) = self.engine.exchange.statistics.lock().as_mut() {
+            stats.shrinks += 1;
         }
         self.engine.origins.entry(&self.origin).install(
             graph.clone(),

@@ -412,3 +412,16 @@ pub(super) fn abort_process() -> ! {
     unsafe { TerminateProcess(GetCurrentProcess(), 3) };
     loop {}
 }
+
+pub(crate) fn unix_seconds() -> f64 {
+    let mut filetime = windows_sys::Win32::Foundation::FILETIME::default();
+    unsafe {
+        windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut filetime)
+    };
+    let ticks = (u64::from(filetime.dwHighDateTime) << 32) | u64::from(filetime.dwLowDateTime);
+    ticks.saturating_sub(116444736000000000) as f64 * 1e-7
+}
+
+pub(crate) fn thread_id() -> u64 {
+    u64::from(unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() })
+}

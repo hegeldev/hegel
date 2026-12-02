@@ -443,6 +443,10 @@ pub trait DataSource: Send + Sync {
     /// diagnostic — the material for the failure report.
     fn should_capture(&self) -> bool;
 
+    fn enable_draw_timing(&mut self);
+
+    fn observation(&self, choices: bool) -> crate::observability::EngineObservation;
+
     /// Signal that the test case is complete and report its outcome.
     ///
     /// Called exactly once per test case, after the test body has finished
