@@ -29,6 +29,39 @@ use core::time::Duration;
 #[cfg(all(feature = "runtime", not(feature = "std"), not(test)))]
 mod runtime;
 pub mod sync;
+pub(crate) use imp::{thread_id, unix_seconds};
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn imported_at() -> f64 {
+    use core::sync::atomic::{AtomicU64, Ordering};
+
+    static LOADED: AtomicU64 = AtomicU64::new(0);
+
+    #[used]
+    #[cfg_attr(
+        target_vendor = "apple",
+        unsafe(link_section = "__DATA,__mod_init_func")
+    )]
+    #[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
+    #[cfg_attr(
+        all(unix, not(target_vendor = "apple")),
+        unsafe(link_section = ".init_array")
+    )]
+    static INITIALIZER: extern "C" fn() = {
+        extern "C" fn initialize() {
+            LOADED.store(unix_seconds().to_bits(), Ordering::Relaxed);
+        }
+        initialize
+    };
+
+    f64::from_bits(LOADED.load(Ordering::Relaxed))
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn imported_at() -> f64 {
+    static FIRST_OBSERVATION: sync::Lazy<f64> = sync::Lazy::new(unix_seconds);
+    *FIRST_OBSERVATION
+}
 
 #[cfg(unix)]
 #[path = "unix.rs"]

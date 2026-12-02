@@ -25,6 +25,8 @@ name = "hegel_c"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1.0.61", default-features = false, features = ["alloc", "float_roundtrip"] }
 rand = { version = "0.10", default-features = false }
 dashu-int = { version = "0.6.1", default-features = false }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
@@ -35,6 +37,7 @@ once_cell = { version = "1.21", default-features = false, features = ["alloc"] }
 toml = { version = "1.1.6", default-features = false, features = ["parse"] }
 
 [target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }
 rustix = { version = "1.1", default-features = false, features = ["alloc", "fs", "time", "rand", "stdio", "process", "thread"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -48,6 +51,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_IO",
     "Win32_System_Memory",
     "Win32_System_Performance",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }
 
@@ -92,7 +96,6 @@ is-terminal = "0.4.13"
 libloading = "0.8"
 tempfile = "3"
 regex = "1.0"
-serde_json = "1.0.61"
 insta = "1.47.2"
 ctor = "0.2"
 # The oracle the bundled time zone table is tested against: the same IANA

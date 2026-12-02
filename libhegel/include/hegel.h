@@ -67,7 +67,7 @@
  * to keep, so you may free or reuse the memory as soon as the call returns.
  * Run results own their data and are independent of the run they came from.
  *
- * There are two exceptions where libhegel keeps a callback and its
+ * The following functions are exceptions where libhegel keeps a callback and its
  * user_data after the call returns:
  *
  * - Output callbacks: hegel_run_start and hegel_run_start_blob keep their
@@ -75,6 +75,10 @@
  *   complete an in-flight test case and emit output);
  *   hegel_test_case_from_blob keeps them until the test case completes.
  *   See hegel_run_start and hegel_test_case_from_blob.
+ * - Observation callbacks: hegel_run_set_observability_callback keeps the
+ *   callback and user_data until replaced or the run is freed. A listener
+ *   registered with hegel_add_observability_callback retains its data
+ *   through removal and any outstanding deliveries.
  * - Zone loaders: a zone source keeps the loader and user_data given to
  *   hegel_zone_source_set_loader for as long as the source keeps the
  *   loader, and hands them back through the release callback once when it
@@ -1279,6 +1283,18 @@ typedef struct {
 } hegel_string_t;
 
 /*
+ Receives a borrowed observation and the identity of its delivery thread.
+ */
+typedef void (*hegel_observability_callback_t)(void *user_data,
+                                               hegel_string_t record,
+                                               uint64_t thread_id);
+
+/*
+ Releases the data of one registration after its last delivery finishes.
+ */
+typedef void (*hegel_observability_release_t)(void *user_data);
+
+/*
  An engine-allocated byte buffer returned by `hegel_generate_bytes`.
 
  The caller owns the buffer and must release it with
@@ -2058,9 +2074,9 @@ hegel_result_t hegel_settings_set_database_key(hegel_context_t *ctx,
  with them, as one `always` assertion in the SDK format Antithesis
  collects — identified as `<class_name>::<function> passes properties` and
  located at `file:begin_line` — so the property is listed alongside the
- assertions in the system under test and flagged when it fails. Outside
- Antithesis the location is unused. Without a location nothing is
- reported. Like the database key, the location is per-test identity rather
+ assertions in the system under test and flagged when it fails. The location
+ also identifies the property in observations. Like the database key,
+ the location is per-test identity rather
  than a setting: `hegel_settings_register_profile` does not snapshot it.
  Each call replaces the previous location.
  */
@@ -2431,6 +2447,50 @@ hegel_result_t hegel_run_start_blob(hegel_context_t *ctx,
                                     hegel_run_t **out_run);
 
 /*
+ Register a listener for observations on this thread, or on every thread
+ when `all_threads` is true. Multiple registrations receive independent
+ deliveries, in registration order within each scope. Thread-local listeners
+ run first. The callback and release function must support concurrent use
+ on their delivery threads. Without a release function, the caller keeps
+ user_data valid through removal and any in-flight deliveries.
+ Callbacks must not re-enter or free the run or case delivering the record.
+ */
+hegel_result_t hegel_add_observability_callback(hegel_context_t *ctx,
+                                                hegel_observability_callback_t callback,
+                                                void *user_data,
+                                                bool all_threads,
+                                                hegel_observability_release_t release);
+
+/*
+ Remove the first matching callback and data pair in each of the current
+ thread and all-thread scopes. Removing an absent listener has no effect.
+ A delivery already in progress may finish after removal.
+ */
+hegel_result_t hegel_remove_observability_callback(hegel_context_t *ctx,
+                                                   hegel_observability_callback_t callback,
+                                                   void *user_data);
+
+/*
+ Whether any thread has registered a listener or file observations are enabled.
+ A run's private observation callback is local to that run.
+ */
+bool hegel_observability_enabled(void);
+
+/*
+ Register a run-scoped JSON observation callback before requesting the first
+ case. Pass NULL to clear it. Records are delivered during
+ `hegel_next_test_case`, or when freeing a run after completing a case,
+ on the calling thread. Each record is UTF-8 JSON
+ borrowed for the duration of the callback. Keep user_data valid until
+ the run is freed or the callback is replaced. Do not re-enter the run.
+ File delivery through HEGEL_EXPERIMENTAL_OBSERVABILITY is independent.
+ */
+hegel_result_t hegel_run_set_observability_callback(hegel_context_t *ctx,
+                                                    hegel_run_t *run,
+                                                    hegel_output_callback_t callback,
+                                                    void *user_data);
+
+/*
  Parameters:
  `out_test_case`: Receives a handle for the next test case, or NULL
    once the run is finished.
@@ -2543,7 +2603,8 @@ hegel_result_t hegel_test_case_free(hegel_context_t *ctx, hegel_test_case_t *tc)
  is false, printing draws and notes is wasted work, and so is rendering
  a failure's diagnostic. Read it once at case start.
 
- A quiet run prints and keeps nothing, but a test case it stamps still
+ Observability requests output for every case. Otherwise a quiet run
+ prints and keeps nothing, but a test case it stamps still
  reports true: it is the execution the failure report represents.
 
  The engine guarantees that each failure it reports is the last test case
@@ -2565,9 +2626,8 @@ hegel_result_t hegel_test_case_wants_output(hegel_context_t *ctx,
  printed after the test case's output, and for a test case stamped for
  capture it is kept for the failure report (`hegel_failure_diagnostic`).
  It is true for every test case of a debug run, and in a normal or
- verbose run for the test cases stamped for capture; never in a quiet
- run, nor when the run has no output destination and the case is not
- stamped. When it is true, a failing test case must pass a `detail` to
+ verbose run for the test cases stamped for capture. An observed run
+ also requests the diagnostic for each case. When it is true, a failing test case must pass a `detail` to
  `hegel_mark_complete`; when it is false, rendering one (a stack trace, a
  backtrace) is wasted work. True implies `hegel_test_case_wants_output`.
  Read it once at case start.
@@ -4098,6 +4158,28 @@ hegel_result_t hegel_target(hegel_context_t *ctx,
                             hegel_test_case_t *tc,
                             double value,
                             hegel_string_t label);
+
+/*
+ Supply frontend-owned data for the current test case's observation.
+ `arguments` is a JSON object mapping argument or draw names to values.
+ `coverage` is an optional JSON object mapping filenames to arrays of
+ executed line numbers. Replaces previously supplied values for this case.
+ With observability disabled, returns success without parsing either object.
+ */
+hegel_result_t hegel_test_case_set_observation_data(hegel_context_t *ctx,
+                                                    hegel_test_case_t *tc,
+                                                    hegel_string_t arguments,
+                                                    const hegel_string_t *coverage);
+
+/*
+ Supply optional JSON fields known to the caller for the current observation.
+ Supported fields are representation, status_reason, status_reason_location,
+ timing, predicates, backend, sys.argv and imported_at.
+ Each successful call replaces the previous fields together.
+ */
+hegel_result_t hegel_test_case_set_observation_metadata(hegel_context_t *ctx,
+                                                        hegel_test_case_t *tc,
+                                                        hegel_string_t metadata);
 
 /*
  Record an event for the current test case, for the end-of-run

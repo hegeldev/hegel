@@ -17,6 +17,21 @@ fn exhausted_source() -> (NativeDataSource, NativeTestCaseHandle) {
 }
 
 #[test]
+fn observed_draw_time_excludes_idle_time_between_draws() {
+    let (mut ds, _) = random_source();
+    ds.enable_draw_timing();
+    ds.with_ntc(|_| {
+        std::thread::sleep(core::time::Duration::from_millis(3));
+        Ok(())
+    })
+    .unwrap();
+    let after_draw = ds.observation(false).drawtime;
+    assert!(after_draw >= 0.003);
+    std::thread::sleep(core::time::Duration::from_millis(3));
+    assert_eq!(ds.observation(false).drawtime, after_draw);
+}
+
+#[test]
 fn take_nodes_and_take_spans_return_recorded_data() {
     let (ds, handle) = random_source();
     ds.generate_integer(&BigInt::from(0), &BigInt::from(10))

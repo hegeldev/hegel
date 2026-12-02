@@ -37,6 +37,10 @@ struct NestedCloneProbe<'p, 'a> {
 }
 
 impl ShrinkProbe for NestedCloneProbe<'_, '_> {
+    fn execution_counts(&self) -> Option<(usize, usize)> {
+        self.test_fn.execution_counts()
+    }
+
     fn set_sweep_mode(&mut self, mode: SweepMode) -> Option<SweepMode> {
         self.test_fn.set_sweep_mode(mode)
     }
