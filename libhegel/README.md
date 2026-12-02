@@ -55,8 +55,9 @@ supplies the imports and Wasm memory handling.
 Set `HEGEL_EXPERIMENTAL_OBSERVABILITY=1` when running a property test to
 write one JSON object per completed test case to
 `.hegel/observed/YYYY-MM-DD_testcases.jsonl` under the working directory.
-A finished run writes a statistics report to `YYYY-MM-DD_info.jsonl`. Its
-`content` describes the time and outcomes for each phase, event frequencies
+After the last case, the run writes a statistics report to `YYYY-MM-DD_info.jsonl`.
+Final replay executions appear in their own phase when they occur. The
+report describes the time and outcomes for each phase, event frequencies
 during generation, successful shrinks, highest target scores, and why the run
 stopped. Dates use UTC. Files more than eight days old are removed on the next
 write. Records include printed values and failure

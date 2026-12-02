@@ -2987,7 +2987,7 @@ pub unsafe extern "C" fn hegel_next_test_case(
         return HEGEL_OK;
     };
 
-    if !run.observations.reported_statistics && run.observations.enabled() {
+    if run.observations.enabled() {
         run.exchange.statistics.lock().get_or_insert_with(|| {
             observability::statistics::Statistics::new(
                 *run.exchange.phase.lock(),
@@ -3000,9 +3000,6 @@ pub unsafe extern "C" fn hegel_next_test_case(
             Ok(ds) => {
                 let mut output = run.output.case(ds.should_capture());
                 if run.observations.enabled() {
-                    if *run.exchange.phase.lock() == "final" {
-                        run.observations.finish(&run.exchange, None);
-                    }
                     output.observation = Some(Box::new(Mutex::new(observability::Case::new(
                         *run.exchange.phase.lock(),
                         &run.observations,
