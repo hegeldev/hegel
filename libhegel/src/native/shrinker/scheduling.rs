@@ -178,21 +178,25 @@ impl<'a> Shrinker<'a> {
                         self.max_stall = target;
                     }
 
-                    if self.debug.is_some() {
+                    let profile = self.debug.is_some().then(|| {
                         let name = passes[idx].name;
                         self.debug_msg(&format!("Trying shrink pass: {name}"));
-                    }
-                    let (calls, misaligned) = self.execution_counts();
-                    let old_size = crate::native::core::flattened_len(&self.current_nodes);
+                        (
+                            self.execution_counts(),
+                            crate::native::core::flattened_len(&self.current_nodes),
+                        )
+                    });
                     let epoch_before_iter = self.improvements;
                     let initial_calls = self.calls;
                     let result = (passes[idx].run)(self).await;
-                    let (new_calls, new_misaligned) = self.execution_counts();
-                    passes[idx].calls += new_calls - calls;
-                    passes[idx].misaligned += new_misaligned - misaligned;
-                    passes[idx].shrinks += self.improvements - epoch_before_iter;
-                    passes[idx].deletions +=
-                        old_size - crate::native::core::flattened_len(&self.current_nodes);
+                    if let Some(((calls, misaligned), old_size)) = profile {
+                        let (new_calls, new_misaligned) = self.execution_counts();
+                        passes[idx].calls += new_calls - calls;
+                        passes[idx].misaligned += new_misaligned - misaligned;
+                        passes[idx].shrinks += self.improvements - epoch_before_iter;
+                        passes[idx].deletions +=
+                            old_size - crate::native::core::flattened_len(&self.current_nodes);
+                    }
                     result?;
                     if self.improvements > epoch_before_iter {
                         any_ran = true;

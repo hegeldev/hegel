@@ -49,38 +49,3 @@ stable C symbols `hegel_host_entropy_fill` and `hegel_host_monotonic_nanos` for
 the same hooks. Filesystem persistence and concurrent state machines are
 unavailable in this single-threaded build; a browser or other host binding
 supplies the imports and Wasm memory handling.
-
-## Observability
-
-Set `HEGEL_EXPERIMENTAL_OBSERVABILITY=1` when running a property test to
-write one JSON object per completed test case to
-`.hegel/observed/YYYY-MM-DD_testcases.jsonl` under the working directory.
-After the last case, the run writes a statistics report to `YYYY-MM-DD_info.jsonl`.
-Final replay executions appear in their own phase when they occur. The
-report describes the time and outcomes for each phase, event frequencies
-during generation, successful shrinks, highest target scores, and why the run
-stopped. Dates use UTC. Files more than eight days old are removed on the next
-write. Records include printed values and failure
-diagnostics from the test.
-
-Use `property` and `run_start` to group records. Each case records its
-status (`passed`, `failed`, or `gave_up`), phase, elapsed seconds,
-notes, events, and target scores. Failed recorded cases also include a
-`metadata.reproduction_blob` for `hegel_run_start_blob`.
-Set `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES=1` to include the engine's
-choice nodes and spans in observed cases.
-
-Hosts can supply their argument vector as the `sys.argv` field of
-`hegel_test_case_set_observation_metadata`. Each case records the strings
-in order, including empty arguments. The default is an empty array.
-On native builds, `metadata.imported_at` defaults to the Unix timestamp
-when the library initialized. For an executable that embeds the engine,
-this happens during program startup. For an extension that embeds it,
-this happens when the extension loads. Every run from that load shares
-the timestamp.
-
-Clients can register `hegel_run_set_observability_callback` before the
-first case to receive JSON records in memory. The callback belongs to its
-run. Frontends can supply named arguments and line coverage using
-`hegel_test_case_set_observation_data`. Browser builds support
-callback delivery and use the host monotonic clock for `run_start`.

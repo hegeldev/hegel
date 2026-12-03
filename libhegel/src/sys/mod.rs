@@ -37,6 +37,7 @@ pub(crate) fn imported_at() -> f64 {
 
     static LOADED: AtomicU64 = AtomicU64::new(0);
 
+    // Capture library initialization time even when the first observed test runs much later.
     #[used]
     #[cfg_attr(
         target_vendor = "apple",
@@ -309,6 +310,14 @@ pub fn fuzz_source(path: &str, symbol: &str) -> Option<FuzzSource> {
 /// if unset.
 pub fn env_var(name: &str) -> Option<String> {
     imp::env_var(name)
+}
+
+#[cfg(unix)]
+pub(crate) use imp::env_var_is_set;
+
+#[cfg(not(unix))]
+pub(crate) fn env_var_is_set(name: &core::ffi::CStr) -> bool {
+    imp::env_var(&name.to_string_lossy()).is_some()
 }
 
 /// The current working directory, decoded lossily. `None` if the OS cannot

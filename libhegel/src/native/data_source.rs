@@ -144,14 +144,16 @@ impl NativeDataSource {
             return Err(self.aborted_error());
         }
         let mut ntc = self.inner.lock();
-        let start = self
-            .draw_nanos
-            .as_ref()
-            .and_then(|_| crate::sys::Instant::now());
-        let result = f(&mut ntc);
-        if let (Some(start), Some(total)) = (start, &self.draw_nanos) {
-            total.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
-        }
+        let result = if let Some(total) = &self.draw_nanos {
+            let start = crate::sys::Instant::now();
+            let result = f(&mut ntc);
+            if let Some(start) = start {
+                total.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            }
+            result
+        } else {
+            f(&mut ntc)
+        };
         result.map_err(|e| match e {
             EngineError::Overrun => {
                 self.aborted.store(true, Ordering::Relaxed);

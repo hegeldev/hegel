@@ -58,6 +58,7 @@ fn fixate_shrink_passes_records_deletion_stat_when_pass_shortens() {
         initial,
         Spans::new(),
     );
+    shrinker.set_debug(|_| {});
     let mut passes = vec![ShrinkPass::new(
         "delete_chunks",
         Box::new(|sh| Box::pin(sh.delete_chunks())),
@@ -232,6 +233,7 @@ fn fixate_passes_does_full_run_even_when_stalled() {
         Spans::new(),
     );
     shrinker.max_stall = 5;
+    shrinker.set_debug(|_| {});
     let mut passes: Vec<ShrinkPass> = (1..=5)
         .map(|i| {
             ShrinkPass::new(
@@ -585,6 +587,7 @@ fn fixate_hands_an_improving_stochastic_pass_over_to_the_deterministic_passes() 
         vec![int_node(10)],
         Spans::new(),
     );
+    shrinker.set_debug(|_| {});
     let mut passes = vec![
         ShrinkPass::new(
             "decrement",
@@ -891,6 +894,7 @@ fn interrupted_pass_records_every_completed_execution_and_improvement() {
         vec![int_node(5); 4],
         Spans::new(),
     );
+    shrinker.set_debug(|_| {});
     let mut passes = vec![ShrinkPass::new(
         "reduce",
         Box::new(|s| {

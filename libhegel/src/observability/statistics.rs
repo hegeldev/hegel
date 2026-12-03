@@ -1,3 +1,4 @@
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -32,8 +33,8 @@ pub(crate) struct Statistics {
 }
 
 impl Statistics {
-    pub fn new(phase: &'static str, started: Option<Instant>) -> Self {
-        Self {
+    pub fn new(phase: &'static str, started: Option<Instant>) -> Box<Self> {
+        Box::new(Self {
             phase: Self::report_phase(phase),
             started,
             phases: BTreeMap::new(),
@@ -41,9 +42,10 @@ impl Statistics {
             targets: BTreeMap::new(),
             shrinks: 0,
             stop_reason: None,
-        }
+        })
     }
 
+    // Targeted cases keep their own phase label but count toward generation totals.
     fn report_phase(phase: &'static str) -> &'static str {
         if phase == "target" { "generate" } else { phase }
     }
@@ -95,6 +97,7 @@ impl Statistics {
             }
         }
         if self.phase == "generate" {
+            // Event percentages count cases. A repeated label contributes only its last value.
             let by_label: BTreeMap<_, _> = events.iter().map(|(k, v)| (k, v)).collect();
             for (label, value) in by_label {
                 let event = match value {
@@ -183,6 +186,7 @@ impl Statistics {
         }
         report.push_str("  - Stopped because ");
         let search_stop = self.stop_reason.as_deref();
+        // A final replay can reveal flakiness after the search has already hit its budget.
         let reason = if self.phase == "final" {
             error.or(search_stop)
         } else {
@@ -196,6 +200,7 @@ impl Statistics {
 fn format_ms(samples: &mut [f64]) -> String {
     samples.sort_by(f64::total_cmp);
     let last = samples.len() - 1;
+    // Trim about 5% from each end so outliers do not dominate the typical range.
     let lower = (samples[last / 20] * 1000.0) as u64;
     let upper = (samples[last - last / 20] * 1000.0) as u64;
     if upper == 0 {
@@ -208,6 +213,7 @@ fn format_ms(samples: &mut [f64]) -> String {
 }
 
 fn general_format(value: f64) -> String {
+    // Display target scores with six significant digits, switching notation at exponents -5 and 6.
     let scientific = format!("{value:.5e}");
     let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
     let exponent: i32 = exponent.parse().unwrap_or_default();

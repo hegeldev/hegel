@@ -3345,10 +3345,13 @@ impl<'a> Engine<'a> {
             let budget = crate::native::core::flattened_values_len(choices).saturating_add(extend);
             NativeTestCase::for_probe(choices, self.rng_spawn(), budget)?
         };
-        self.replay_executions += 1;
+        let profiling = self.settings.verbosity == Verbosity::Debug;
+        if profiling {
+            self.replay_executions += 1;
+        }
         let (run, mismatch) = self.test_function(ntc).await?;
-        if self.settings.verbosity == Verbosity::Debug && misaligned_replay(choices, &run.nodes) {
-            self.misaligned_replays += 1;
+        if profiling {
+            self.misaligned_replays += usize::from(misaligned_replay(choices, &run.nodes));
         }
         if let Some(err) = mismatch {
             return Err(err);
