@@ -90,13 +90,25 @@ pub(super) fn notify_listeners(line: &str) {
     }
 }
 
-pub(super) fn file_enabled() -> bool {
-    !cfg!(target_family = "wasm")
-        && (crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY") || !collect_coverage())
+struct Environment {
+    file: bool,
+    choices: bool,
+    coverage: bool,
 }
 
-fn collect_coverage() -> bool {
-    !crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER")
+// The environment configures the process. Listener registrations can change between cases.
+static ENVIRONMENT: crate::sys::sync::Lazy<Environment> = crate::sys::sync::Lazy::new(|| {
+    let coverage = !crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER");
+    Environment {
+        file: !cfg!(target_family = "wasm")
+            && (!coverage || crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY")),
+        choices: crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES"),
+        coverage,
+    }
+});
+
+pub(super) fn file_enabled() -> bool {
+    ENVIRONMENT.file
 }
 
 fn integer(value: &BigInt) -> Value {
@@ -291,7 +303,7 @@ impl Case {
             host: HostData::default(),
             property: observations.property().into(),
             run_start: observations.start,
-            choices: observations.choices,
+            choices: ENVIRONMENT.choices,
             arguments: Map::new(),
             coverage: None,
             notes: Vec::new(),
@@ -341,7 +353,7 @@ impl Case {
         );
         let minimal = self.phase == "final" && record["status"] == "failed";
         let host = core::mem::take(&mut self.host);
-        record["coverage"] = if minimal || !collect_coverage() {
+        record["coverage"] = if minimal || !ENVIRONMENT.coverage {
             Value::Null
         } else {
             json!(self.coverage.take())
@@ -420,7 +432,6 @@ pub(crate) struct Observations {
     property: Option<String>,
     start: f64,
     file: bool,
-    pub choices: bool,
 }
 
 impl Observations {
@@ -440,7 +451,6 @@ impl Observations {
             callback: Output::none(),
             property,
             start: crate::sys::unix_seconds(),
-            choices: crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES"),
             file: file_enabled(),
         }
     }
