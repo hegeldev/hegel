@@ -286,6 +286,10 @@ pub(super) fn env_var(name: &str) -> Option<String> {
     Some(String::from_utf8_lossy(bytes).into_owned())
 }
 
+pub(crate) fn env_var_is_set(name: &core::ffi::CStr) -> bool {
+    !unsafe { getenv(name.as_ptr()) }.is_null()
+}
+
 /// The current process id.
 pub(super) fn pid() -> u32 {
     rustix::process::getpid().as_raw_nonzero().get() as u32

@@ -2897,6 +2897,15 @@ pub unsafe extern "C" fn hegel_remove_observability_callback(
 
 /// Whether any thread has registered a listener or file observations are enabled.
 /// A run's private observation callback is local to that run.
+///
+/// On native builds, setting `HEGEL_EXPERIMENTAL_OBSERVABILITY` appends one
+/// JSON object per line to `.hegel/observed/YYYY-MM-DD_testcases.jsonl`
+/// and run statistics to `YYYY-MM-DD_info.jsonl` in the same directory.
+/// Dates use UTC. The first write each day removes files more than eight days
+/// old. Setting `HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER` also enables
+/// file output and omits line coverage. Set
+/// `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES` to include choice nodes and
+/// spans in observed cases. Browser builds deliver records through callbacks.
 #[unsafe(no_mangle)]
 pub extern "C" fn hegel_observability_enabled() -> bool {
     observability::listeners_enabled() || observability::file_enabled()
@@ -2908,7 +2917,16 @@ pub extern "C" fn hegel_observability_enabled() -> bool {
 /// on the calling thread. Each record is UTF-8 JSON
 /// borrowed for the duration of the callback. Keep user_data valid until
 /// the run is freed or the callback is replaced. Do not re-enter the run.
-/// File delivery through HEGEL_EXPERIMENTAL_OBSERVABILITY is independent.
+/// Listeners and file output receive the same record format. Group records
+/// by `property` and `run_start`. The latter is measured in seconds since
+/// the Unix epoch on native builds and by the host monotonic clock in browsers.
+/// Each `test_case` record includes a status (`passed`, `failed`, or
+/// `gave_up`), timing in seconds, phase, printed values, notes, events,
+/// and target scores. Failures can include diagnostics and a
+/// `metadata.reproduction_blob` accepted by `hegel_run_start_blob`.
+/// After the last case, an `info` record summarizes phase durations and
+/// outcomes, including final replay, generation event frequencies,
+/// successful shrinks, best target scores, and the reason the run stopped.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hegel_run_set_observability_callback(
     ctx: *mut HegelContext,
@@ -7449,7 +7467,9 @@ pub unsafe extern "C" fn hegel_target(
 /// Supply frontend-owned data for the current test case's observation.
 /// `arguments` is a JSON object mapping argument or draw names to values.
 /// `coverage` is an optional JSON object mapping filenames to arrays of
-/// executed line numbers. Replaces previously supplied values for this case.
+/// distinct positive line numbers executed in each file. Pass NULL to omit
+/// coverage. Call before marking the case complete. Each call replaces
+/// previously supplied values for this case.
 /// With observability disabled, returns success without parsing either object.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hegel_test_case_set_observation_data(
@@ -7502,9 +7522,19 @@ pub unsafe extern "C" fn hegel_test_case_set_observation_data(
 }
 
 /// Supply optional JSON fields known to the caller for the current observation.
-/// Supported fields are representation, status_reason, status_reason_location,
-/// timing, predicates, backend, sys.argv and imported_at.
-/// Each successful call replaces the previous fields together.
+/// Supply `sys.argv` as the host's ordered array of argument strings,
+/// including empty arguments. It defaults to an empty array. On native builds,
+/// `imported_at` defaults to the Unix timestamp in seconds when the library
+/// initialized, at process startup or when its containing module loaded.
+///
+/// `representation`, `status_reason`, and `status_reason_location` are
+/// strings. `timing` maps labels to nonnegative seconds. Use `generate:<name>`
+/// for a draw and `execute:test` for time spent in the test body.
+/// `predicates` maps labels to objects with unsigned `satisfied` and
+/// `unsatisfied` counts. `backend` is a JSON object.
+/// Call before marking the case complete. Each successful call replaces the
+/// previous metadata. Observed cases reject unknown fields. When observability
+/// is disabled, the engine skips parsing the object.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hegel_test_case_set_observation_metadata(
     ctx: *mut HegelContext,

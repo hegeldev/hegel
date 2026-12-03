@@ -6,6 +6,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{Map, Value, json};
 
 use crate::native::bignum::BigInt;
@@ -36,6 +37,8 @@ impl Drop for Registration {
 
 static LISTENERS: crate::sys::sync::Mutex<Vec<alloc::sync::Arc<Registration>>> =
     crate::sys::sync::Mutex::new(Vec::new());
+// Update under the registry lock so disabled runs can check without contending across threads.
+static HAS_LISTENERS: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn add(
     listener: Listener,
@@ -43,12 +46,14 @@ pub(super) fn add(
     release: crate::hegel_observability_release_t,
     all_threads: bool,
 ) {
-    LISTENERS.lock().push(alloc::sync::Arc::new(Registration {
+    let mut listeners = LISTENERS.lock();
+    listeners.push(alloc::sync::Arc::new(Registration {
         listener,
         data,
         release,
         thread: (!all_threads).then(crate::sys::thread_id),
     }));
+    HAS_LISTENERS.store(true, Ordering::Release);
 }
 
 pub(super) fn remove(listener: Listener, data: *mut core::ffi::c_void) {
@@ -62,16 +67,19 @@ pub(super) fn remove(listener: Listener, data: *mut core::ffi::c_void) {
     };
     let global = take(None);
     let local = take(Some(thread));
+    HAS_LISTENERS.store(!listeners.is_empty(), Ordering::Release);
+    // Dropping the last registration calls host code, which may register another listener.
     drop(listeners);
     drop((global, local));
 }
 
 pub(super) fn listeners_enabled() -> bool {
-    !LISTENERS.lock().is_empty()
+    HAS_LISTENERS.load(Ordering::Acquire)
 }
 
 pub(super) fn notify_listeners(line: &str) {
     let thread = crate::sys::thread_id();
+    // A callback can remove itself. Keep its data alive until delivery finishes.
     let listeners = LISTENERS.lock().clone();
     for listener in listeners
         .iter()
@@ -84,15 +92,15 @@ pub(super) fn notify_listeners(line: &str) {
 
 pub(super) fn file_enabled() -> bool {
     !cfg!(target_family = "wasm")
-        && (crate::sys::env_var("HEGEL_EXPERIMENTAL_OBSERVABILITY").is_some()
-            || !collect_coverage())
+        && (crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY") || !collect_coverage())
 }
 
 fn collect_coverage() -> bool {
-    crate::sys::env_var("HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER").is_none()
+    !crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER")
 }
 
 fn integer(value: &BigInt) -> Value {
+    // The wire format tags magnitudes of 2^63 and above, including the smallest signed 64-bit value.
     match i64::try_from(value) {
         Ok(n) if n != i64::MIN => n.into(),
         _ => json!(("integer", value.to_string())),
@@ -103,6 +111,7 @@ fn float(value: f64) -> Value {
     if value.is_finite() {
         value.into()
     } else {
+        // A bit pattern preserves infinities and the payload of each NaN in JSON.
         json!(("float", value.to_bits()))
     }
 }
@@ -280,7 +289,7 @@ impl Case {
         Self {
             phase,
             host: HostData::default(),
-            property: observations.property.clone(),
+            property: observations.property().into(),
             run_start: observations.start,
             choices: observations.choices,
             arguments: Map::new(),
@@ -304,6 +313,7 @@ impl Case {
                 other_time += seconds;
             }
         }
+        // Host generation timings already include the engine draws they invoke.
         let drawtime = host_drawtime.unwrap_or(observed.drawtime);
         if let Some(exchange) = &self.exchange {
             if let Some(stats) = exchange.statistics.lock().as_mut() {
@@ -407,7 +417,7 @@ impl Case {
 
 pub(crate) struct Observations {
     pub callback: Output,
-    property: String,
+    property: Option<String>,
     start: f64,
     file: bool,
     pub choices: bool,
@@ -425,19 +435,22 @@ impl Observations {
                     format!("{}::{}", loc.class, loc.function)
                 }
             })
-            .or_else(|| settings.database_key.clone())
-            .unwrap_or_else(|| "<unknown>".into());
+            .or_else(|| settings.database_key.clone());
         Self {
             callback: Output::none(),
             property,
             start: crate::sys::unix_seconds(),
-            choices: crate::sys::env_var("HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES").is_some(),
+            choices: crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES"),
             file: file_enabled(),
         }
     }
 
     pub fn enabled(&self) -> bool {
         self.file || self.callback.has_destination() || listeners_enabled()
+    }
+
+    fn property(&self) -> &str {
+        self.property.as_deref().unwrap_or("<unknown>")
     }
 
     pub fn deliver_case(&mut self, record: Value) {
@@ -456,9 +469,10 @@ impl Observations {
 
     fn deliver(&mut self, mut record: Value, _kind: &str) {
         record["run_start"] = self.start.into();
-        record["property"] = json!(self.property);
+        record["property"] = json!(self.property());
         let line = record.to_string();
         self.callback.line(&line);
+        // Case listeners run at submission so thread-local listeners see their own cases.
         if record["type"] != "test_case" {
             notify_listeners(&line);
         }

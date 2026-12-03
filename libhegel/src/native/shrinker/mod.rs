@@ -113,6 +113,8 @@ pub enum SweepMode {
 /// driver. Synchronous probes (the shape every shrinker unit test uses)
 /// get this for free through the blanket [`FnMut`] impl.
 pub trait ShrinkProbe {
+    /// A single probe can replay a candidate several times to check for nondeterminism.
+    /// Returning the replay and misalignment counts lets the profiler charge all of them to the pass.
     fn execution_counts(&self) -> Option<(usize, usize)> {
         None
     }
@@ -333,8 +335,8 @@ impl<'a> Shrinker<'a> {
         initial_spans: Spans,
     ) -> Self {
         Shrinker {
-            initial_counts: test_fn.execution_counts().unwrap_or_default(),
-            initial_size: crate::native::core::flattened_len(&initial_nodes),
+            initial_counts: (0, 0),
+            initial_size: 0,
             probe_runs: 0,
             test_fn,
             last_checkpoint_nodes: initial_nodes.clone(),
@@ -375,6 +377,8 @@ impl<'a> Shrinker<'a> {
     /// or one line of the end-of-shrink profiling report.  Wired by the
     /// test runner at `Verbosity::Debug`.
     pub fn set_debug<F: FnMut(&str) + Send + 'a>(&mut self, f: F) {
+        self.initial_counts = self.execution_counts();
+        self.initial_size = crate::native::core::flattened_len(&self.current_nodes);
         self.debug = Some(Box::new(f));
     }
 
@@ -492,7 +496,7 @@ impl<'a> Shrinker<'a> {
         if self.past_deadline() {
             return Err(ShrinkHalt::Stop);
         }
-        self.probe_runs += 1;
+        self.probe_runs += usize::from(self.debug.is_some());
         self.test_fn.run(run).await
     }
 

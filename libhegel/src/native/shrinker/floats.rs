@@ -142,6 +142,7 @@ impl<'a> Shrinker<'a> {
                         } = self.run_test_fn(ShrinkRun::Full(&attempt)).await?;
                         self.calls += 1;
                         if is_interesting {
+                            // Changing the NaN bits alone is a tie, but replay can also consume fewer choices.
                             let ordering =
                                 sort_key(&actual_nodes).cmp(&sort_key(&self.current_nodes));
                             if ordering.is_lt() {
