@@ -2905,7 +2905,9 @@ pub unsafe extern "C" fn hegel_remove_observability_callback(
 /// old. Setting `HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER` also enables
 /// file output and omits line coverage. Set
 /// `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES` to include choice nodes and
-/// spans in observed cases. Browser builds deliver records through callbacks.
+/// spans in observed cases. Set these environment variables before the first
+/// run, standalone replay, or observability query. The engine caches them for the process.
+/// Browser builds deliver records through callbacks.
 #[unsafe(no_mangle)]
 pub extern "C" fn hegel_observability_enabled() -> bool {
     observability::listeners_enabled() || observability::file_enabled()

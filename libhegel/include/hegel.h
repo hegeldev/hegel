@@ -2481,7 +2481,9 @@ hegel_result_t hegel_remove_observability_callback(hegel_context_t *ctx,
  old. Setting `HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER` also enables
  file output and omits line coverage. Set
  `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES` to include choice nodes and
- spans in observed cases. Browser builds deliver records through callbacks.
+ spans in observed cases. Set these environment variables before the first
+ run, standalone replay, or observability query. The engine caches them for the process.
+ Browser builds deliver records through callbacks.
  */
 bool hegel_observability_enabled(void);
 
