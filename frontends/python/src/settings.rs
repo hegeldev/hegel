@@ -100,6 +100,12 @@ impl Settings {
         with_ctx(|ctx| check(unsafe { c::hegel_settings_set_phases(ctx, self.raw.0, value) }))
     }
 
+    fn set_observability_phases(&self, value: u32) -> PyResult<()> {
+        with_ctx(|ctx| {
+            check(unsafe { c::hegel_settings_set_observability_phases(ctx, self.raw.0, value) })
+        })
+    }
+
     fn set_suppress_health_check(&self, value: u32) -> PyResult<()> {
         with_ctx(|ctx| {
             check(unsafe { c::hegel_settings_set_suppress_health_check(ctx, self.raw.0, value) })
@@ -126,6 +132,16 @@ impl Settings {
         let s = database.map(hstr);
         let p = s.as_ref().map_or(ptr::null(), |s| s as *const _);
         with_ctx(|ctx| check(unsafe { c::hegel_settings_set_database(ctx, self.raw.0, p) }))
+    }
+
+    /// `None` writes no observability files, `""` writes them to the
+    /// engine's default directory, and any other string is used as the
+    /// directory.
+    #[pyo3(signature = (observability))]
+    fn set_observability(&self, observability: Option<&str>) -> PyResult<()> {
+        let s = observability.map(hstr);
+        let p = s.as_ref().map_or(ptr::null(), |s| s as *const _);
+        with_ctx(|ctx| check(unsafe { c::hegel_settings_set_observability(ctx, self.raw.0, p) }))
     }
 
     #[pyo3(signature = (key))]
@@ -178,6 +194,14 @@ impl Settings {
         let mut out: bool = false;
         with_ctx(|ctx| {
             check(unsafe { c::hegel_settings_get_derandomize(ctx, self.raw.0, &mut out) })
+        })?;
+        Ok(out)
+    }
+
+    fn get_observability_phases(&self) -> PyResult<u32> {
+        let mut out: u32 = 0;
+        with_ctx(|ctx| {
+            check(unsafe { c::hegel_settings_get_observability_phases(ctx, self.raw.0, &mut out) })
         })?;
         Ok(out)
     }
@@ -274,6 +298,14 @@ impl Settings {
     fn get_database(&self) -> PyResult<Option<String>> {
         let mut p: *const c::hegel_string_t = ptr::null();
         with_ctx(|ctx| check(unsafe { c::hegel_settings_get_database(ctx, self.raw.0, &mut p) }))?;
+        Ok(opt_string_from(p))
+    }
+
+    fn get_observability(&self) -> PyResult<Option<String>> {
+        let mut p: *const c::hegel_string_t = ptr::null();
+        with_ctx(|ctx| {
+            check(unsafe { c::hegel_settings_get_observability(ctx, self.raw.0, &mut p) })
+        })?;
         Ok(opt_string_from(p))
     }
 }
