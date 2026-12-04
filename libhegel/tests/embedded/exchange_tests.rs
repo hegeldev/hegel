@@ -94,3 +94,79 @@ fn a_replay_has_no_observed_phase_until_its_scope_ends() {
     drop(shrink);
     assert_eq!(exchange.observed_phase(), Some(Phase::Generate));
 }
+
+#[test]
+fn pass_invocations_number_their_candidates_and_nest() {
+    use crate::native::shrinker::SweepMode;
+    let exchange = CaseExchange::new();
+    exchange.observe();
+    exchange.next_candidate(false);
+    assert_eq!(exchange.shrink_step(), None);
+    let outer = exchange.enter_pass("outer", SweepMode::Fast);
+    exchange.next_candidate(false);
+    let inner = exchange.enter_pass("inner", SweepMode::Confirm);
+    exchange.next_candidate(false);
+    exchange.next_candidate(false);
+    let step = exchange.shrink_step().unwrap();
+    assert_eq!(
+        (step.pass, step.invocation, step.candidate),
+        ("inner", 2, 2)
+    );
+    assert_eq!(step.sweep.name(), "confirm");
+    exchange.leave_pass(inner);
+    let step = exchange.shrink_step().unwrap();
+    assert_eq!(
+        (step.pass, step.invocation, step.candidate),
+        ("outer", 1, 1)
+    );
+    assert_eq!(step.sweep.name(), "fast");
+    exchange.leave_pass(outer);
+    assert_eq!(exchange.shrink_step(), None);
+}
+
+#[test]
+fn shrink_bookkeeping_is_off_unless_observing() {
+    use crate::native::shrinker::SweepMode;
+    let exchange = CaseExchange::new();
+    assert_eq!(exchange.enter_pass("pass", SweepMode::Fast), None);
+    exchange.next_candidate(true);
+    exchange.executed(|| unreachable!());
+    exchange.adopted();
+    exchange.leave_pass(None);
+    assert_eq!(exchange.shrink_step(), None);
+    assert_eq!(exchange.take_verdict(), None);
+}
+
+#[test]
+fn an_adoption_marks_only_the_candidate_that_executed() {
+    use crate::native::shrinker::SweepMode;
+    let exchange = CaseExchange::new();
+    exchange.observe();
+    exchange.next_candidate(false);
+    exchange.executed(|| unreachable!());
+    assert_eq!(exchange.take_verdict(), None);
+    let previous = exchange.enter_pass("pass", SweepMode::Fast);
+    exchange.next_candidate(true);
+    exchange.executed(|| true);
+    exchange.adopted();
+    let verdict = exchange.take_verdict().unwrap();
+    assert_eq!(
+        (
+            verdict.invocation,
+            verdict.candidate,
+            verdict.misaligned,
+            verdict.accepted
+        ),
+        (1, 1, true, true)
+    );
+    exchange.next_candidate(false);
+    exchange.executed(|| false);
+    exchange.next_candidate(false);
+    exchange.adopted();
+    let verdict = exchange.take_verdict().unwrap();
+    assert_eq!((verdict.candidate, verdict.accepted), (2, false));
+    exchange.adopted();
+    exchange.leave_pass(previous);
+    exchange.adopted();
+    assert_eq!(exchange.take_verdict(), None);
+}

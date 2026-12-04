@@ -911,3 +911,87 @@ fn interrupted_pass_records_every_completed_execution_and_improvement() {
         (2, 2, 3)
     );
 }
+
+struct PassRecordingProbe {
+    passes: Arc<Mutex<Vec<&'static str>>>,
+    current: Option<&'static str>,
+}
+
+impl ShrinkProbe for PassRecordingProbe {
+    fn enter_pass(
+        &mut self,
+        pass: &'static str,
+        sweep: SweepMode,
+    ) -> Option<crate::exchange::ShrinkStep> {
+        self.current = Some(pass);
+        Some(crate::exchange::ShrinkStep {
+            pass,
+            sweep,
+            invocation: 0,
+            candidate: 0,
+            probe: false,
+        })
+    }
+
+    fn leave_pass(&mut self, _previous: Option<crate::exchange::ShrinkStep>) {
+        self.current = None;
+    }
+
+    fn run<'s>(&'s mut self, req: ShrinkRun<'s>) -> ProbeFuture<'s> {
+        self.passes
+            .lock()
+            .unwrap()
+            .push(self.current.unwrap_or("none"));
+        let nodes = match req {
+            ShrinkRun::Full(nodes) => nodes.to_vec(),
+            ShrinkRun::Probe { .. } => Vec::new(),
+        };
+        Box::pin(core::future::ready(Ok((true, nodes, Spans::new()).into())))
+    }
+}
+
+#[test]
+fn removing_discarded_spans_between_passes_is_a_remove_discarded_invocation() {
+    let passes: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let mut spans = Spans::new();
+    spans.push(crate::native::core::Span {
+        start: 1,
+        end: 2,
+        label: 1,
+        depth: 0,
+        parent: None,
+        discarded: true,
+    });
+    let mut shrinker = Shrinker::with_probe(
+        Box::new(PassRecordingProbe {
+            passes: Arc::clone(&passes),
+            current: None,
+        }),
+        vec![int_node(10), int_node(20)],
+        spans,
+    );
+    let mut pass_list = vec![ShrinkPass::new(
+        "idle",
+        Box::new(|_| Box::pin(core::future::ready(Ok(())))),
+    )];
+    drive_no_yield(shrinker.fixate_shrink_passes(&mut pass_list)).unwrap();
+    assert_eq!(*passes.lock().unwrap(), ["remove_discarded"]);
+    assert_eq!(shrinker.current_nodes.len(), 1);
+}
+
+#[test]
+fn the_initial_coarse_reduction_is_a_reduce_each_alternative_invocation() {
+    let passes: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let mut shrinker = Shrinker::with_probe(
+        Box::new(PassRecordingProbe {
+            passes: Arc::clone(&passes),
+            current: None,
+        }),
+        vec![int_node(3), int_node(20)],
+        Spans::new(),
+    );
+    drive_no_yield(shrinker.initial_coarse_reduction()).unwrap();
+    let passes = passes.lock().unwrap();
+    assert!(!passes.is_empty());
+    assert!(passes.iter().all(|&p| p == "reduce_each_alternative"));
+}

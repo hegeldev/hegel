@@ -273,6 +273,8 @@ pub(crate) struct Case {
     /// Whether this case's phase is recorded. The statistics count every
     /// search case either way.
     pub recorded: bool,
+    /// The shrink pass invocation that ran a shrink-phase case.
+    shrink: Option<crate::exchange::ShrinkStep>,
     choices: bool,
     pub arguments: Map<String, Value>,
     pub notes: Vec<String>,
@@ -289,6 +291,10 @@ impl Case {
         Self {
             phase,
             recorded: phase.is_some_and(|p| observations.phases.contains(&p)),
+            shrink: exchange
+                .as_ref()
+                .and_then(|exchange| exchange.shrink_step())
+                .filter(|_| phase == Some(Phase::Shrink)),
             host: HostData::default(),
             property: observations.property().into(),
             run_start: observations.start,
@@ -391,6 +397,15 @@ impl Case {
                 .and_then(|f| f.detail.as_deref())
         );
         record["metadata"]["phase"] = phase.name().into();
+        if let Some(step) = self.shrink {
+            record["metadata"]["shrink"] = json!({
+                "pass": step.pass,
+                "invocation": step.invocation,
+                "sweep": step.sweep.name(),
+                "candidate": step.candidate,
+                "kind": if step.probe { "probe" } else { "full" },
+            });
+        }
         record["how_generated"] = format!("during {} phase", phase.name()).into();
         record["representation"] = host
             .representation
@@ -456,9 +471,24 @@ impl Observations {
         self.property.as_deref().unwrap_or("<unknown>")
     }
 
-    pub fn deliver_case(&mut self, record: Value) {
+    /// `verdict` is the shrinker's judgment of the latest shrink execution,
+    /// added to the record if the record is that execution's.
+    pub fn deliver_case(
+        &mut self,
+        mut record: Value,
+        verdict: Option<crate::exchange::ShrinkVerdict>,
+    ) {
         if record.is_null() {
             return;
+        }
+        let step = record
+            .get_mut("metadata")
+            .and_then(|metadata| metadata.get_mut("shrink"));
+        if let (Some(step), Some(verdict)) = (step, verdict) {
+            if step["invocation"] == verdict.invocation && step["candidate"] == verdict.candidate {
+                step["misaligned"] = verdict.misaligned.into();
+                step["accepted"] = verdict.accepted.into();
+            }
         }
         self.deliver(record, "testcases");
     }

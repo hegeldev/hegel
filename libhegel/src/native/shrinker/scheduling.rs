@@ -144,6 +144,15 @@ impl<'a> Shrinker<'a> {
         }
     }
 
+    /// Observability attributes the executions to an invocation of the
+    /// `remove_discarded` pass.
+    async fn remove_discarded_between_passes(&mut self) -> ShrinkResult<bool> {
+        let previous = self.test_fn.enter_pass("remove_discarded", self.sweep);
+        let result = self.remove_discarded().await;
+        self.test_fn.leave_pass(previous);
+        result
+    }
+
     /// One outer iteration of [`Shrinker::fixate_shrink_passes`]: step every
     /// pass under its retry budget, then re-sort the pass list. Returns
     /// whether any pass improved the shrink target.
@@ -152,13 +161,13 @@ impl<'a> Shrinker<'a> {
         let mut any_ran = false;
         {
             self.calls_at_last_shrink = self.calls;
-            let mut can_discard = self.remove_discarded().await?;
+            let mut can_discard = self.remove_discarded_between_passes().await?;
             let calls_at_loop_start = self.calls;
             let mut max_calls_per_failing_step: usize = 1;
             let mut reorder_keys: Vec<i32> = vec![0; passes.len()];
             for idx in 0..passes.len() {
                 if can_discard {
-                    can_discard = self.remove_discarded().await?;
+                    can_discard = self.remove_discarded_between_passes().await?;
                 }
                 let before_nodes_len = self.current_nodes.len();
                 let epoch_before_pass = self.improvements;
@@ -188,7 +197,9 @@ impl<'a> Shrinker<'a> {
                     });
                     let epoch_before_iter = self.improvements;
                     let initial_calls = self.calls;
+                    let previous = self.test_fn.enter_pass(passes[idx].name, self.sweep);
                     let result = (passes[idx].run)(self).await;
+                    self.test_fn.leave_pass(previous);
                     if let Some(((calls, misaligned), old_size)) = profile {
                         let (new_calls, new_misaligned) = self.execution_counts();
                         passes[idx].calls += new_calls - calls;
