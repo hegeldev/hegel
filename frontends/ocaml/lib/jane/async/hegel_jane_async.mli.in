@@ -4,6 +4,7 @@
 
 val run_hegel_test
   :  ?settings:Hegel.Settings.t
+  -> ?on_observation:(string -> unit)
   -> ?test_location:Hegel.test_location
   -> ?database_key:string
   -> ?failure_blobs:string list
@@ -23,6 +24,7 @@ end
     targets it. *)
 val run_hegel_test_ppx
   :  ?settings:Hegel.Settings.t
+  -> ?on_observation:(string -> unit)
   -> ?test_location:Hegel.test_location
   -> ?database_key:string
   -> ?failure_blobs:string list

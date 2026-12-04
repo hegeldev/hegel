@@ -151,10 +151,17 @@ let settings_term ~default_settings =
            "Replay a failure from the blob instead of generating a test case."))
 ;;
 
-let main ?(settings = Settings.default) ?test_location ?database_key test_fn =
+let main
+      ?(settings = Settings.default)
+      ?on_observation
+      ?test_location
+      ?database_key
+      test_fn
+  =
   let run (settings, failure_blob) =
     Internal.run_test
       ~settings:(single_test_case settings)
+      ?on_observation
       ?test_location
       ~rerun_hint:Command_line
       ~on_failure:(fun () -> exit 1)

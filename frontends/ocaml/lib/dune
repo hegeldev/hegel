@@ -6,6 +6,7 @@
   hegel_ffi
   ipaddr
   sexplib0
+  yojson
   threads.posix
   unix
   ; Locked: mutex-guarded shared data. Under OxCaml (where capsule0 is

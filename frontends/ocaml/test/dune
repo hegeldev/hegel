@@ -5,6 +5,7 @@
   test_hegel
   test_helpers
   test_client
+  test_observability
   test_cli
   test_clone
   test_concurrency
@@ -20,6 +21,7 @@
  (libraries
   hegel
   hegel_ffi
+  yojson
   alcotest
   cmdliner
   core

@@ -1,6 +1,7 @@
 /target/
 # The C++ frontend's CMake build trees
 /frontends/cpp/build/
+/frontends/ocaml/_build/
 **/*.rs.bk
 .idea/
 .vscode/

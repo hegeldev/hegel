@@ -419,6 +419,22 @@ val test_case_wants_output : context -> test_case -> bool
     {!test_case_wants_output}. *)
 val test_case_wants_detail : context -> test_case -> bool
 
+(** [test_case_wants_observation ctx tc] reports whether libhegel records an
+    observation of [tc], so its draw arguments and timings are worth
+    collecting. *)
+val test_case_wants_observation : context -> test_case -> bool
+
+type observation_sink
+
+val add_listener : context -> all_threads:bool -> observation_sink -> unit
+val remove_listener : context -> observation_sink -> unit
+val next_listener_record : observation_sink -> (int64 * string) option
+val observation_sink : bool -> observation_sink
+val observe_run : context -> run -> observation_sink -> unit
+val deliver_observations : observation_sink -> (string -> unit) -> unit
+val observation_data : context -> test_case -> string -> unit
+val observation_metadata : context -> test_case -> string -> unit
+
 (** {2 Per-test-case primitives} *)
 
 (** [generate_boolean ctx tc p forced] draws a boolean that is [true] with

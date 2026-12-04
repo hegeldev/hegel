@@ -384,6 +384,27 @@ end
 
 module Settings = Settings
 
+module Observability : sig
+  (** Replace the automatically collected draw arguments with a JSON object. *)
+  val set_data : test_case -> arguments:string -> unit
+
+  (** Replace the host metadata with a JSON object before completing the case.
+      The default supplies [sys.argv]. *)
+  val set_metadata : test_case -> string -> unit
+
+  (** [with_listener ~on_observation body] collects records from the calling
+      thread for the duration of [body]. Pass [~all_threads:true] to include
+      other threads. [body drain] can call [drain ()] to consume pending
+      records. On scope exit the remaining records are delivered on the
+      calling thread, with the original emitter's [thread_id]. Keep the scope
+      on its registering thread. *)
+  val with_listener
+    :  ?all_threads:bool
+    -> on_observation:(thread_id:int64 -> string -> unit)
+    -> ((unit -> unit) MODE(local) -> 'a) MODE(local)
+    -> 'a
+end
+
 (** {3 Running tests} *)
 
 (** A source location identifying a single test. It creates the test's key in
@@ -422,6 +443,17 @@ type test_location = Internal.test_location =
     [file:function_name]) so each [let%hegel_test] gets a stable, distinct
     key; pass an explicit key to override. When both are absent, the run has
     no database key, so failures are neither stored nor replayed.
+    @param on_observation
+      receives one JSON string for each completed case and a statistics record
+      at completion. Printable top-level draws appear under their display names
+      in [arguments], rendered as strings. During generation, [timing] records
+      wall seconds for each top-level draw under [generate:<name>], including
+      time spent in GC. Repeated draws with the same name accumulate. Cases
+      spent confirming a failure, verifying it before shrinking, shrinking,
+      backtracking, or replaying it for the final report have one timing label:
+      [confirmation], [verify], [shrink], [backtrack], or [final replay].
+      The host supplies [Sys.argv].
+      A [let%hegel_test] or [let%hegel_main] binding accepts [[@@on_observation callback]].
     @param failure_blobs
     a list of base64 encoded strings (blobs), where each string encodes the choices
     made in a failing test run. Only the first blob is used. If no replay fails, the
@@ -429,6 +461,7 @@ type test_location = Internal.test_location =
     to reproduce a failure within the same version of Hegel. *)
 val run_hegel_test
   :  ?settings:Settings.t
+  -> ?on_observation:(string -> unit)
   -> ?test_location:test_location
   -> ?database_key:string
   -> ?failure_blobs:string list
@@ -443,6 +476,7 @@ val run_hegel_test
     direct use. *)
 val run_hegel_test_ppx
   :  ?settings:Settings.t
+  -> ?on_observation:(string -> unit)
   -> ?test_location:test_location
   -> ?database_key:string
   -> ?failure_blobs:string list
@@ -476,6 +510,7 @@ val run_hegel_test_ppx
     and [--help]. *)
 val main
   :  ?settings:(unit -> Settings.t)
+  -> ?on_observation:(string -> unit)
   -> ?test_location:test_location
   -> ?database_key:string
   -> (test_case -> unit)
@@ -636,7 +671,8 @@ val event : test_case -> label:string -> unit
 (** [event_value tc ~label ~value] records the numeric observation [value]
     under [label]. The end-of-run statistics report (see
     the [show_statistics] field of {!Settings.t}) shows a distribution summary (count, min, median,
-    mean, p90, max) per label. [value] must be finite.
+    mean, p90, max) per label, counting each call. A case observation stores
+    the last value for each label in [features]. [value] must be finite.
 
     {[
       let%hegel_test observe_length tc =

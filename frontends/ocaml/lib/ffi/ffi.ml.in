@@ -1390,6 +1390,12 @@ let s_collection_free = symbol "hegel_collection_free"
 let s_next_test_case = symbol "hegel_next_test_case"
 let s_test_case_wants_output = symbol "hegel_test_case_wants_output"
 let s_test_case_wants_detail = symbol "hegel_test_case_wants_detail"
+let s_test_case_wants_observation = symbol "hegel_test_case_wants_observation"
+let s_add_listener = symbol "hegel_add_observability_callback"
+let s_remove_listener = symbol "hegel_remove_observability_callback"
+let s_observe_run = symbol "hegel_run_set_observability_callback"
+let s_observation_data = symbol "hegel_test_case_set_observation_data"
+let s_observation_metadata = symbol "hegel_test_case_set_observation_metadata"
 let s_mark_complete = symbol "hegel_mark_complete"
 let s_test_case_free = symbol "hegel_test_case_free"
 let s_state_machine_next_group = symbol "hegel_state_machine_next_group"
@@ -1601,6 +1607,78 @@ external stub_test_case_flag
   -> (nativeint[@unboxed])
   -> (int[@untagged])
   = "hegel_ocaml_test_case_flag_byte" "hegel_ocaml_test_case_flag"
+[@@noalloc]
+
+type observation_sink
+
+external observation_sink : bool -> observation_sink = "hegel_ocaml_observation_sink"
+
+external next_listener_record
+  :  observation_sink
+  -> (int64 * string) option
+  = "hegel_ocaml_next_listener_record"
+
+external stub_add_listener
+  :  (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> bool
+  -> observation_sink
+  -> (int[@untagged])
+  = "hegel_ocaml_add_listener_byte" "hegel_ocaml_add_listener"
+[@@noalloc]
+
+external stub_remove_listener
+  :  (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> observation_sink
+  -> (int[@untagged])
+  = "hegel_ocaml_remove_listener_byte" "hegel_ocaml_remove_listener"
+
+(* Both constructors are produced by the native queue. *)
+type 'a next_record =
+  | Empty
+  | Record of 'a
+[@@warning "-37"]
+#ifdef OXCAML
+[@@or_null]
+
+external next_observation
+  :  observation_sink
+  -> string next_record
+  = "hegel_ocaml_next_observation_nullable"
+
+#else
+external next_observation
+  :  observation_sink
+  -> string next_record
+  = "hegel_ocaml_next_observation"
+
+#endif
+external stub_observe_run
+  :  (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> observation_sink
+  -> (int[@untagged])
+  = "hegel_ocaml_observe_run_byte" "hegel_ocaml_observe_run"
+[@@noalloc]
+
+external stub_observation_metadata
+  :  (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> string
+  -> (int[@untagged])
+  = "hegel_ocaml_observation_metadata_byte" "hegel_ocaml_observation_metadata"
+[@@noalloc]
+
+external stub_observation_data
+  :  (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> string
+  -> (int[@untagged])
+  = "hegel_ocaml_observation_data_byte" "hegel_ocaml_observation_data"
 [@@noalloc]
 
 external stub_mark_complete
@@ -1908,12 +1986,54 @@ let test_case_block ctx tc ~indent =
   !@out
 ;;
 
+let add_listener ctx ~all_threads sink =
+  check_rc ctx (stub_add_listener (s_add_listener ()) (address_of ctx) all_threads sink)
+;;
+
+let remove_listener ctx sink =
+  check_rc ctx (stub_remove_listener (s_remove_listener ()) (address_of ctx) sink)
+;;
+
+let observe_run ctx run sink =
+  check_rc
+    ctx
+    (stub_observe_run (s_observe_run ()) (address_of ctx) (address_of run) sink)
+;;
+
+let rec deliver_observations sink f =
+  match next_observation sink with
+  | Empty -> ()
+  | Record record ->
+    f record;
+    deliver_observations sink f
+;;
+
+let observation_metadata ctx tc json =
+  check_rc
+    ctx
+    (stub_observation_metadata
+       (s_observation_metadata ())
+       (address_of ctx)
+       (address_of tc)
+       json)
+;;
+
+let observation_data ctx tc args =
+  check_rc
+    ctx
+    (stub_observation_data (s_observation_data ()) (address_of ctx) (address_of tc) args)
+;;
+
 let test_case_flag ctx tc symbol =
   check_flag ctx (stub_test_case_flag (symbol ()) (address_of ctx) (address_of tc))
 ;;
 
 let test_case_wants_output ctx tc = test_case_flag ctx tc s_test_case_wants_output
 let test_case_wants_detail ctx tc = test_case_flag ctx tc s_test_case_wants_detail
+
+let test_case_wants_observation ctx tc =
+  test_case_flag ctx tc s_test_case_wants_observation
+;;
 
 (* ------------------------------------------------------------------ *)
 (* Per-test-case primitives *)
@@ -3152,6 +3272,7 @@ let test_case_block = Obj.magic_portable test_case_block
 let test_case_set_worker = Obj.magic_portable test_case_set_worker
 let test_case_wants_output = Obj.magic_portable test_case_wants_output
 let test_case_wants_detail = Obj.magic_portable test_case_wants_detail
+let test_case_wants_observation = Obj.magic_portable test_case_wants_observation
 let generate_boolean = Obj.magic_portable generate_boolean
 let generate_integer = Obj.magic_portable generate_integer
 let generate_float = Obj.magic_portable generate_float
@@ -3259,6 +3380,14 @@ let unpause_faults = Obj.magic_portable unpause_faults
 let target = Obj.magic_portable target
 let event = Obj.magic_portable event
 let event_value = Obj.magic_portable event_value
+let next_listener_record = Obj.magic_portable next_listener_record
+let add_listener = Obj.magic_portable add_listener
+let remove_listener = Obj.magic_portable remove_listener
+let observation_sink = Obj.magic_portable observation_sink
+let observe_run = Obj.magic_portable observe_run
+let deliver_observations = Obj.magic_portable deliver_observations
+let observation_metadata = Obj.magic_portable observation_metadata
+let observation_data = Obj.magic_portable observation_data
 let mark_complete = Obj.magic_portable mark_complete
 let printer_options_new = Obj.magic_portable printer_options_new
 let printer_options_free = Obj.magic_portable printer_options_free
