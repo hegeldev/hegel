@@ -2,8 +2,10 @@ RELEASE_TYPE: patch
 
 This patch adds per-test-case JSON observations and end-of-run statistics.
 Turn on the new `observability` setting (`hegel_settings_set_observability`,
-`observability = true` in `hegel.toml`, or `HEGEL_OBSERVABILITY=1`) to write
-dated JSON Lines files under `.hegel/observed/`, or register a callback with
+`observability = "default"` in `hegel.toml`, or `HEGEL_OBSERVABILITY=1`) to write
+dated JSON Lines files under `.hegel/observed/`, or give it a directory
+instead (`observability = "records"`, or `HEGEL_OBSERVABILITY=records`) to
+write them there. Register a callback with
 `hegel_run_set_observability_callback` to receive records in memory.
 
 By default only test cases from the generate and target phases are recorded.

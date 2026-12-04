@@ -24,7 +24,9 @@ use toml::Spanned;
 use toml::de::{DeString, DeTable, DeValue};
 
 use crate::profiles::{BASE, DEFAULT, ProfileDelta, ProfileError, is_valid_name};
-use crate::settings::{Backend, Database, HealthCheck, NondeterminismStrictness, Phase, Verbosity};
+use crate::settings::{
+    Backend, Database, HealthCheck, NondeterminismStrictness, Observability, Phase, Verbosity,
+};
 
 /// The config file's name, looked for in the current directory and every
 /// ancestor.
@@ -357,7 +359,10 @@ fn assign(
             let items = expect_array(src, value, key)?;
             delta.phases = Some(parse_phases(&items).map_err(|m| err(line_no, m))?);
         }
-        "observability" => delta.observability = Some(expect_bool(src, value, key)?),
+        "observability" => {
+            let s = expect_string(src, value, key)?;
+            delta.observability = Some(parse_observability(s).map_err(|m| err(line_no, m))?);
+        }
         "observability_phases" => {
             let items = expect_array(src, value, key)?;
             delta.observability_phases =
@@ -395,6 +400,17 @@ fn parse_database(s: &str) -> Result<Database, String> {
         "default" => Ok(Database::Unset),
         path => Ok(Database::Path(path.to_string())),
     }
+}
+
+/// The `observability` vocabulary: `disabled`, `default` (or `true` or
+/// `1`), or any other non-empty string as the directory.
+fn parse_observability(s: &str) -> Result<Observability, String> {
+    if s.is_empty() {
+        return Err(
+            "`observability` expects a path, \"disabled\", or \"default\", got \"\"".to_string(),
+        );
+    }
+    Ok(Observability::parse(s))
 }
 
 /// The health-check name vocabulary, shared with the frontends'
@@ -486,7 +502,7 @@ pub(crate) fn parse_setting(key: &str, value: &str) -> Result<ParsedSetting, Str
             delta.suppress_health_check = Some(parse_health_checks(&list())?);
         }
         "phases" => delta.phases = Some(parse_phases(&list())?),
-        "observability" => delta.observability = Some(boolean()?),
+        "observability" => delta.observability = Some(parse_observability(value)?),
         "observability_phases" => {
             delta.observability_phases = Some(parse_observability_phases(&list())?);
         }

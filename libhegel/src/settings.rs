@@ -336,9 +336,9 @@ pub struct Settings {
     pub(crate) suppress_health_check: Vec<HealthCheck>,
     pub(crate) in_antithesis: bool,
     pub(crate) phases: Vec<Phase>,
-    /// Whether runs write observability records to `.hegel/observed/`. See
+    /// Where runs write observability records. See
     /// [`Settings::observability`].
-    pub(crate) observability: bool,
+    pub(crate) observability: Observability,
     /// The phases whose test cases are observed. See
     /// [`Settings::observability_phases`].
     pub(crate) observability_phases: Vec<Phase>,
@@ -399,7 +399,7 @@ impl Settings {
                 Phase::Target,
                 Phase::Shrink,
             ],
-            observability: false,
+            observability: Observability::Disabled,
             observability_phases: vec![Phase::Generate, Phase::Target],
             report_multiple_failures: false,
             stop_on_first_failure: true,
@@ -520,10 +520,12 @@ impl Settings {
     }
 
     /// Write a JSON record of each observed test case to
-    /// `.hegel/observed/YYYY-MM-DD_testcases.jsonl`, and the run statistics to
-    /// `YYYY-MM-DD_info.jsonl` in the same directory. Off by default.
-    /// Registered observability callbacks receive records either way.
-    pub fn observability(mut self, observability: bool) -> Self {
+    /// `YYYY-MM-DD_testcases.jsonl`, and the run statistics to
+    /// `YYYY-MM-DD_info.jsonl`, in [`Observability::Default`]'s
+    /// `.hegel/observed/` or an [`Observability::Path`] directory. Off by
+    /// default. Registered observability callbacks receive records either
+    /// way.
+    pub fn observability(mut self, observability: Observability) -> Self {
         self.observability = observability;
         self
     }
@@ -679,8 +681,8 @@ impl Settings {
         if let Some(b) = env_bool(&env, "HEGEL_UNBOUNDED_CHOICES")? {
             self.unbounded_choices = b;
         }
-        if let Some(b) = env_bool(&env, "HEGEL_OBSERVABILITY")? {
-            self.observability = b;
+        if let Some(value) = env_value(&env, "HEGEL_OBSERVABILITY") {
+            self.observability = Observability::parse(&value);
         }
         if let Some(b) = env_bool(&env, "HEGEL_REPORT_MULTIPLE_FAILURES")? {
             self.report_multiple_failures = b;
@@ -775,6 +777,39 @@ fn env_bool(env: impl Fn(&str) -> Option<String>, key: &str) -> Result<Option<bo
 impl Default for Settings {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Where a run writes observability records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Observability {
+    /// Write no files.
+    Disabled,
+    /// Write to `.hegel/observed/`.
+    Default,
+    /// Write to this directory.
+    Path(String),
+}
+
+impl Observability {
+    /// The `observability` vocabulary, the `database` one with the default
+    /// flipped: `disabled`, `default` (or `true` or `1`) for
+    /// `.hegel/observed/`, or any other string as the directory.
+    pub(crate) fn parse(s: &str) -> Self {
+        match s {
+            "disabled" => Self::Disabled,
+            "default" | "true" | "1" => Self::Default,
+            path => Self::Path(path.into()),
+        }
+    }
+
+    /// The directory to write to, or `None` when disabled.
+    pub(crate) fn dir(&self) -> Option<&str> {
+        match self {
+            Self::Disabled => None,
+            Self::Default => Some(".hegel/observed"),
+            Self::Path(path) => Some(path),
+        }
     }
 }
 

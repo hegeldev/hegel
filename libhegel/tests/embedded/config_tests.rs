@@ -39,7 +39,7 @@ fn parses_every_key() {
         database = "my/db"
         suppress_health_check = ["too_slow", "filter_too_much"]
         phases = ["reuse", "generate", "shrink"]
-        observability = true
+        observability = "default"
         observability_phases = ["shrink"]
         "#,
     );
@@ -61,7 +61,7 @@ fn parses_every_key() {
             backend: Some(Backend::Default),
             nondeterminism_strictness: Some(NondeterminismStrictness::Warn),
             unbounded_choices: Some(true),
-            observability: Some(true),
+            observability: Some(Observability::Default),
             observability_phases: Some(vec![Phase::Shrink]),
         }
     );
@@ -464,6 +464,29 @@ fn rejects_empty_database_strings() {
     assert_eq!(
         parse_err("[profiles.x]\ndatabase = \"\"\n").message,
         "`database` expects a path, \"disabled\", or \"default\", got \"\""
+    );
+}
+
+#[test]
+fn observability_takes_disabled_default_or_a_directory() {
+    for (value, expected) in [
+        ("\"disabled\"", Observability::Disabled),
+        ("\"1\"", Observability::Default),
+        ("\"records\"", Observability::Path("records".into())),
+    ] {
+        assert_eq!(
+            parse_one(&format!("[profiles.x]\nobservability = {value}\n")).observability,
+            Some(expected),
+            "{value}"
+        );
+    }
+    assert_eq!(
+        parse_err("[profiles.x]\nobservability = \"\"\n").message,
+        "`observability` expects a path, \"disabled\", or \"default\", got \"\""
+    );
+    assert_eq!(
+        parse_err("[profiles.x]\nobservability = true\n").message,
+        "`observability` expects a string, got a boolean"
     );
 }
 

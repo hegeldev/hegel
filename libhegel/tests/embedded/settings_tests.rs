@@ -462,7 +462,21 @@ fn env_override_phases_takes_a_comma_separated_list_or_none() {
 #[test]
 fn env_overrides_observability_and_its_phases() {
     let settings = with_env(Settings::base(false), "HEGEL_OBSERVABILITY", "1");
-    assert!(settings.observability);
+    assert_eq!(settings.observability, Observability::Default);
+    for (value, expected) in [
+        ("default", Observability::Default),
+        ("true", Observability::Default),
+        ("disabled", Observability::Disabled),
+        ("no", Observability::Path("no".into())),
+        ("records", Observability::Path("records".into())),
+        ("", Observability::Disabled),
+    ] {
+        assert_eq!(
+            with_env(Settings::base(false), "HEGEL_OBSERVABILITY", value).observability,
+            expected,
+            "{value:?}"
+        );
+    }
     assert_eq!(
         settings.observability_phases,
         vec![Phase::Generate, Phase::Target]
@@ -480,7 +494,6 @@ fn env_overrides_observability_and_its_phases() {
         with_env(Settings::base(false), "HEGEL_OBSERVABILITY_PHASES", "").observability_phases,
         vec![Phase::Generate, Phase::Target]
     );
-    assert!(env_error("HEGEL_OBSERVABILITY", "on").contains("HEGEL_OBSERVABILITY"));
     assert_eq!(
         env_error("HEGEL_OBSERVABILITY_PHASES", "reproduce"),
         "HEGEL_OBSERVABILITY_PHASES does not recognise \"reproduce\". \
