@@ -460,6 +460,22 @@ fn env_override_phases_takes_a_comma_separated_list_or_none() {
 }
 
 #[test]
+fn env_observability_phases_reject_unknown_and_replay_names() {
+    let key = "HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES";
+    with_env(Settings::base(false), key, "reproduce, shrink");
+    with_env(Settings::base(false), key, "none");
+    for name in ["shrnk", "confirmation"] {
+        assert_eq!(
+            env_error(key, name),
+            format!(
+                "{key} does not recognise {name:?}. \
+                 Known names: reproduce, reuse, generate, target, shrink"
+            )
+        );
+    }
+}
+
+#[test]
 fn env_override_suppress_health_check_takes_a_list_all_or_none() {
     assert_eq!(
         with_env(

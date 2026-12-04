@@ -2481,8 +2481,12 @@ hegel_result_t hegel_remove_observability_callback(hegel_context_t *ctx,
  old. Setting `HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER` also enables
  file output and omits line coverage. Set
  `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES` to include choice nodes and
- spans in observed cases. Set these environment variables before the first
- run, standalone replay, or observability query. The engine caches them for the process.
+ spans in observed cases. `HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES` lists
+ the phases to record, separated by commas: any of `reproduce`, `reuse`,
+ `generate`, `target` and `shrink`, or `none`. The default is
+ `generate,target`. `hegel_settings_new` fails on an unknown name. Set these
+ environment variables before the first run, standalone replay, or
+ observability query. The engine caches them for the process.
  Browser builds deliver records through callbacks.
  */
 bool hegel_observability_enabled(void);
@@ -2501,14 +2505,16 @@ bool hegel_observability_enabled(void);
  `gave_up`), timing in seconds, phase, printed values, notes, events,
  and target scores. Failures can include diagnostics and a
  `metadata.reproduction_blob` accepted by `hegel_run_start_blob`.
- A failure-confirmation replay has `metadata.phase` set to `confirmation`.
- For confirmation, pre-shrink verification, shrinking, backtracking, and
- final replay, the timing map contains one elapsed time under `confirmation`,
- `verify`, `shrink`, `backtrack`, or `final replay`. It measures the case
- from handoff to completion. The phase durations in the run statistics
- also include engine work between cases.
+ `metadata.phase` is the phase the case ran in. The engine records cases
+ from the phases in `HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES` (see
+ `hegel_observability_enabled`) and the minimal failing case, whose
+ `how_generated` is `minimal failing test case`. It never records replays of
+ a failure it has already found. A shrink case has one timing entry,
+ `shrink`, and the minimal failing case has one, `final replay`; each is the
+ time from handoff to completion. The phase durations in the run statistics
+ include engine work between cases, and cover every phase, recorded or not.
  After the last case, an `info` record summarizes phase durations and
- outcomes, including final replay, generation event frequencies,
+ outcomes, generation event frequencies,
  successful shrinks, best target scores, and the reason the run stopped.
  */
 hegel_result_t hegel_run_set_observability_callback(hegel_context_t *ctx,

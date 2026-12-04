@@ -1095,7 +1095,11 @@ impl CaseOutput {
     }
 
     fn wanted(&self) -> bool {
-        self.observation.is_some() || self.live.is_some() || self.stamped
+        self.observation
+            .as_ref()
+            .is_some_and(|case| case.lock().recorded)
+            || self.live.is_some()
+            || self.stamped
     }
 
     fn deliver(&self, text: &str) {
@@ -2907,8 +2911,12 @@ pub unsafe extern "C" fn hegel_remove_observability_callback(
 /// old. Setting `HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER` also enables
 /// file output and omits line coverage. Set
 /// `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES` to include choice nodes and
-/// spans in observed cases. Set these environment variables before the first
-/// run, standalone replay, or observability query. The engine caches them for the process.
+/// spans in observed cases. `HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES` lists
+/// the phases to record, separated by commas: any of `reproduce`, `reuse`,
+/// `generate`, `target` and `shrink`, or `none`. The default is
+/// `generate,target`. `hegel_settings_new` fails on an unknown name. Set these
+/// environment variables before the first run, standalone replay, or
+/// observability query. The engine caches them for the process.
 /// Browser builds deliver records through callbacks.
 #[unsafe(no_mangle)]
 pub extern "C" fn hegel_observability_enabled() -> bool {
@@ -2928,14 +2936,16 @@ pub extern "C" fn hegel_observability_enabled() -> bool {
 /// `gave_up`), timing in seconds, phase, printed values, notes, events,
 /// and target scores. Failures can include diagnostics and a
 /// `metadata.reproduction_blob` accepted by `hegel_run_start_blob`.
-/// A failure-confirmation replay has `metadata.phase` set to `confirmation`.
-/// For confirmation, pre-shrink verification, shrinking, backtracking, and
-/// final replay, the timing map contains one elapsed time under `confirmation`,
-/// `verify`, `shrink`, `backtrack`, or `final replay`. It measures the case
-/// from handoff to completion. The phase durations in the run statistics
-/// also include engine work between cases.
+/// `metadata.phase` is the phase the case ran in. The engine records cases
+/// from the phases in `HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES` (see
+/// `hegel_observability_enabled`) and the minimal failing case, whose
+/// `how_generated` is `minimal failing test case`. It never records replays of
+/// a failure it has already found. A shrink case has one timing entry,
+/// `shrink`, and the minimal failing case has one, `final replay`; each is the
+/// time from handoff to completion. The phase durations in the run statistics
+/// include engine work between cases, and cover every phase, recorded or not.
 /// After the last case, an `info` record summarizes phase durations and
-/// outcomes, including final replay, generation event frequencies,
+/// outcomes, generation event frequencies,
 /// successful shrinks, best target scores, and the reason the run stopped.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hegel_run_set_observability_callback(
@@ -3028,12 +3038,13 @@ pub unsafe extern "C" fn hegel_next_test_case(
             Ok(ds) => {
                 let mut output = run.output.case(ds.should_capture());
                 if run.observations.enabled() {
-                    output.observation = Some(Box::new(Mutex::new(observability::Case::new(
+                    let case = observability::Case::new(
                         *run.exchange.phase.lock(),
                         &run.observations,
                         Some(Arc::clone(&run.exchange)),
-                    ))));
-                    output.wants_detail = true;
+                    );
+                    output.wants_detail |= case.recorded;
+                    output.observation = Some(Box::new(Mutex::new(case)));
                 }
                 let family = new_family(ds, None, output);
                 let case = handle_from_family(Arc::clone(&family));
@@ -3233,8 +3244,8 @@ pub unsafe extern "C" fn hegel_test_case_from_blob(
         let mut case =
             observability::Case::new(crate::exchange::RunPhase::Reproduce, &observations, None);
         case.standalone = Some(observations);
+        output.wants_detail |= case.recorded;
         output.observation = Some(Box::new(Mutex::new(case)));
-        output.wants_detail = true;
     }
     let tc = handle_from_family(new_family(ds, handle.reporter(&settings.output), output));
     unsafe { *out_test_case = tc };
@@ -7495,7 +7506,13 @@ pub unsafe extern "C" fn hegel_test_case_set_observation_data(
         Ok(pair) => pair,
         Err(rc) => return rc,
     };
-    let Some(case) = &tc.family.output.observation else {
+    let Some(case) = tc
+        .family
+        .output
+        .observation
+        .as_ref()
+        .filter(|case| case.lock().recorded)
+    else {
         return HEGEL_OK;
     };
     let Some(arguments) = (unsafe { arguments.as_str() })

@@ -1,5 +1,6 @@
 use super::statistics::Statistics;
 use super::*;
+use crate::exchange::RunPhase;
 use crate::native::HashMap;
 use crate::native::core::choices::{BooleanChoice, IntegerChoice};
 use crate::native::core::{BytesChoice, FloatChoice, RealizedStream, StringChoice};
@@ -245,4 +246,22 @@ fn report_orders_multiple_targets_and_reports_the_shrink_limit() {
               123456  (label='a\'"\\\n\r\t\x7f')
   - Stopped because shrunk test case 0 times"#
     );
+}
+
+#[test]
+fn generate_and_target_cases_are_recorded_by_default() {
+    let observations = Observations::new(&crate::HegelSettings::from_settings(
+        crate::settings::Settings::base(false),
+    ));
+    for phase in RunPhase::ALL {
+        let recorded = Case::new(phase, &observations, None).recorded;
+        assert_eq!(
+            recorded,
+            matches!(
+                phase,
+                RunPhase::Generate | RunPhase::Target | RunPhase::Final
+            ),
+            "{phase:?}"
+        );
+    }
 }

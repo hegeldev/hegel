@@ -91,7 +91,7 @@ fn records_for(property: &str, status: hegel_status_t, collect: bool) -> Vec<Val
                 arguments,
                 &r#"{"observe.rs":[10]}"#.into(),
             ));
-            if collect {
+            if collect && cases == 0 {
                 assert_eq!(
                     hegel_test_case_set_observation_data(ctx, tc, "[]".into(), ptr::null()),
                     HEGEL_E_INVALID_ARG
@@ -177,14 +177,20 @@ fn records_for(property: &str, status: hegel_status_t, collect: bool) -> Vec<Val
             .lines()
             .map(|s| serde_json::from_str(s).unwrap())
             .collect();
-        let shrinks_observed = std::env::var("HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES")
-            .is_ok_and(|phases| phases.contains("shrink"));
-        let unobserved = match status {
-            HEGEL_STATUS_INTERESTING if shrinks_observed => 5,
-            HEGEL_STATUS_INTERESTING => 15,
-            _ => 0,
-        };
-        assert_eq!(rows.len(), if collect { cases + 1 - unobserved } else { 0 });
+        let generated: Vec<&str> = rows
+            .iter()
+            .filter_map(|r| r["how_generated"].as_str())
+            .collect();
+        let count = |how: &str| generated.iter().filter(|&&h| h == how).count();
+        if !collect {
+            assert!(rows.is_empty());
+        } else if matches!(status, HEGEL_STATUS_INTERESTING) {
+            assert_eq!(count("during generate phase"), 1);
+            assert_eq!(count("minimal failing test case"), 1);
+            assert!(generated.len() < cases);
+        } else {
+            assert_eq!(rows.len(), cases + 1);
+        }
         rows
     }
 }

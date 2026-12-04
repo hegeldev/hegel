@@ -581,6 +581,8 @@ impl Settings {
     /// `HEGEL_UNBOUNDED_CHOICES`, `HEGEL_REPORT_MULTIPLE_FAILURES`,
     /// `HEGEL_NONDETERMINISM_STRICTNESS`, `HEGEL_VERBOSITY`,
     /// `HEGEL_BACKEND`, `HEGEL_PHASES` and `HEGEL_SUPPRESS_HEALTH_CHECK`.
+    /// It also checks the names in `HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES`;
+    /// the observability module reads that variable itself.
     /// Each takes its `hegel.toml` key's vocabulary, with the two lists
     /// given as comma-separated names or `none` for the empty list. Profile
     /// resolution calls this last, so the
@@ -682,6 +684,15 @@ impl Settings {
             self.suppress_health_check =
                 parse_health_checks(&items, "HEGEL_SUPPRESS_HEALTH_CHECK")?;
         }
+        let key = "HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES";
+        for item in env_list(&env, key).unwrap_or_default() {
+            if crate::exchange::RunPhase::parse_observable(&item).is_none() {
+                return Err(format!(
+                    "{key} does not recognise {item:?}. \
+                     Known names: reproduce, reuse, generate, target, shrink"
+                ));
+            }
+        }
         Ok(self)
     }
 }
@@ -695,7 +706,7 @@ fn env_value(env: impl Fn(&str) -> Option<String>, key: &str) -> Option<String> 
 /// The list-valued settings variable `key`: `None` when unset or empty, the
 /// empty list for `none`, and otherwise its comma-separated elements with
 /// the whitespace around each trimmed.
-fn env_list(env: impl Fn(&str) -> Option<String>, key: &str) -> Option<Vec<String>> {
+pub(crate) fn env_list(env: impl Fn(&str) -> Option<String>, key: &str) -> Option<Vec<String>> {
     let value = env_value(env, key)?;
     if value == "none" {
         return Some(Vec::new());
