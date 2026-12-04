@@ -153,31 +153,24 @@ fn report_groups_phase_outcomes_and_counts_each_event_once_per_case() {
     stats.record(Status::Interesting, Some("third"), 0.001, 0., &[], &targets);
     stats.shrinks = 1;
     stats.enter("final", at(2500));
-    stats.record(Status::Valid, None, 0.002, 0., &[], &targets);
-    stats.record(Status::Interesting, Some("third"), 0.002, 0., &[], &targets);
-    stats.shrinks += 1;
     assert_eq!(
         stats.describe(None, at(3250)),
-        r#"  - during reuse phase (0.25 seconds):
+        r#"  - during reuse phase (0.2500 seconds):
     - Typical runtimes: ~ 3ms, of which ~ 2ms in data generation
     - 0 passing, 1 failing, and 0 invalid test cases
     - Found 1 distinct error in this phase
 
-  - during generate phase (1.75 seconds):
+  - during generate phase (1.7500 seconds):
     - Typical runtimes: ~ 0-9 ms, of which < 1ms in data generation
     - 0 passing, 2 failing, and 1 invalid test cases
     - Found 2 more distinct errors in this phase
     - Events:
       * 33.33%, seen
 
-  - during shrink phase (0.50 seconds):
+  - during shrink phase (0.5000 seconds):
     - Typical runtimes: ~ 1ms, of which < 1ms in data generation
     - 0 passing, 1 failing, and 0 invalid test cases
     - Tried 1 shrinks of which 1 were successful
-
-  - during final replay phase (0.75 seconds):
-    - Typical runtimes: ~ 2ms, of which < 1ms in data generation
-    - 1 passing, 1 failing, and 0 invalid test cases
 
   - Stopped because nothing left to do"#
     );
@@ -198,7 +191,7 @@ fn typical_runtimes_exclude_the_slowest_and_fastest_five_percent() {
     }
     assert_eq!(
         stats.describe(None, None),
-        r#"  - during generate phase (0.00 seconds):
+        r#"  - during generate phase (0.0000 seconds):
     - Typical runtimes: ~ 1-19 ms, of which < 1ms in data generation
     - 21 passing, 0 failing, and 0 invalid test cases
 
@@ -221,7 +214,7 @@ fn target_report_uses_the_highest_valid_score_and_quotes_labels() {
     }
     assert_eq!(
         stats.describe(None, None),
-        r#"  - during generate phase (0.00 seconds):
+        r#"  - during generate phase (0.0000 seconds):
     - Typical runtimes: < 1ms, of which < 1ms in data generation
     - 2 passing, 1 failing, and 1 invalid test cases
 
@@ -241,7 +234,7 @@ fn report_orders_multiple_targets_and_reports_the_shrink_limit() {
     stats.shrinker_finished(0, 0);
     assert_eq!(
         stats.describe(None, None),
-        r#"  - during shrink phase (0.00 seconds):
+        r#"  - during shrink phase (0.0000 seconds):
     - Typical runtimes: < 1ms, of which < 1ms in data generation
     - 1 passing, 0 failing, and 0 invalid test cases
     - Tried 1 shrinks of which 0 were successful

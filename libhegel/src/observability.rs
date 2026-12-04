@@ -316,6 +316,11 @@ impl Case {
     pub fn finish(&mut self, family: &FamilyShared) {
         let elapsed = family.started.map_or(0.0, |t| t.elapsed().as_secs_f64());
         let observed = family.ds.observation(self.choices);
+        let minimal = self.phase == "final" && observed.status == Status::Interesting;
+        let replay = matches!(self.phase, "confirmation" | "verify" | "backtrack" | "final");
+        if replay && !minimal {
+            return;
+        }
         let mut record = observed.record;
         let (mut host_drawtime, mut other_time) = (None, 0.);
         for (key, &seconds) in &self.host.timing {
@@ -327,7 +332,7 @@ impl Case {
         }
         // Host generation timings already include the engine draws they invoke.
         let drawtime = host_drawtime.unwrap_or(observed.drawtime);
-        if let Some(exchange) = &self.exchange {
+        if let Some(exchange) = self.exchange.as_ref().filter(|_| !replay) {
             if let Some(stats) = exchange.statistics.lock().as_mut() {
                 stats.record(
                     observed.status,
@@ -351,7 +356,6 @@ impl Case {
                 })
                 .collect(),
         );
-        let minimal = self.phase == "final" && record["status"] == "failed";
         let host = core::mem::take(&mut self.host);
         record["coverage"] = if minimal || !ENVIRONMENT.coverage {
             Value::Null
@@ -415,11 +419,19 @@ impl Case {
             .representation
             .unwrap_or_else(|| family.output.kept.lock().join("\n"))
             .into();
-        let mut timing = host.timing;
-        timing
-            .entry("execute:test".into())
-            .or_insert((elapsed - drawtime - other_time).max(0.));
-        record["timing"] = json!(timing);
+        // Timing consumers sum labels across cases, so replay and shrink
+        // executions each contribute their elapsed time to a single label.
+        record["timing"] = match self.phase {
+            "final" => json!({"final replay": elapsed}),
+            "shrink" => json!({"shrink": elapsed}),
+            _ => {
+                let mut timing = host.timing;
+                timing
+                    .entry("execute:test".into())
+                    .or_insert((elapsed - drawtime - other_time).max(0.));
+                json!(timing)
+            }
+        };
         if let Some(standalone) = &mut self.standalone {
             standalone.deliver_case(record.clone());
         }
@@ -464,6 +476,9 @@ impl Observations {
     }
 
     pub fn deliver_case(&mut self, record: Value) {
+        if record.is_null() {
+            return;
+        }
         self.deliver(record, "testcases");
     }
 

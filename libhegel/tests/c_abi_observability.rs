@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::ptr;
 
 fn normalize_wall_clock(report: &str) -> String {
-    let seconds = regex::Regex::new(r"\([0-9]+\.[0-9]{2} seconds\)").unwrap();
+    let seconds = regex::Regex::new(r"\([0-9]+\.[0-9]{4} seconds\)").unwrap();
     let typical =
         regex::Regex::new(r"Typical runtimes: (?:< 1ms|~ [0-9]+ms|~ [0-9]+-[0-9]+ ms),").unwrap();
     let report = seconds.replace_all(report, "([elapsed] seconds)");
@@ -177,7 +177,8 @@ fn records_for(property: &str, status: hegel_status_t, collect: bool) -> Vec<Val
             .lines()
             .map(|s| serde_json::from_str(s).unwrap())
             .collect();
-        assert_eq!(rows.len(), if collect { cases + 1 } else { 0 });
+        let replays = if matches!(status, HEGEL_STATUS_INTERESTING) { 5 } else { 0 };
+        assert_eq!(rows.len(), if collect { cases + 1 - replays } else { 0 });
         rows
     }
 }
@@ -230,14 +231,21 @@ fn observations_include_notes_features_status_and_run_statistics() {
             );
             assert_eq!(row["metadata"]["imported_at"], 1.25);
             assert_eq!(row["metadata"]["status_reason_location"], "example:42");
-            assert_eq!(row["timing"]["overall:gc"], 0.002);
-            assert_eq!(row["timing"]["generate:x"], 0.003);
+            let timing = row["timing"].as_object().unwrap();
+            let phase = row["metadata"]["phase"].as_str().unwrap_or("final replay");
+            if phase == "generate" {
+                assert_eq!(timing["overall:gc"], 0.002);
+                assert_eq!(timing["generate:x"], 0.003);
+                assert!(timing["execute:test"].as_f64().unwrap() >= 0.0);
+            } else {
+                assert_eq!(timing.len(), 1);
+                assert!(timing[phase].as_f64().unwrap() >= 0.0);
+            }
             assert_eq!(row["metadata"]["predicates"]["assume(x)"]["satisfied"], 1);
             assert_eq!(row["metadata"]["backend"]["id"], 42);
             assert_eq!(row["property"], "suite::property");
             assert_eq!(row["run_start"], info["run_start"]);
             assert!(row["run_start"].as_f64().unwrap() > 0.0);
-            assert!(row["timing"]["execute:test"].as_f64().unwrap() >= 0.0);
             if row["features"]["score"].is_null() {
                 assert_eq!(row["status"], "gave_up");
                 continue;
@@ -301,7 +309,7 @@ fn observations_include_notes_features_status_and_run_statistics() {
             HEGEL_STATUS_INTERESTING => {
                 r#"  - during generate phase ([elapsed] seconds):
     - Typical runtimes: [runtime], of which ~ 3ms in data generation
-    - 0 passing, 5 failing, and 0 invalid test cases
+    - 0 passing, 1 failing, and 0 invalid test cases
     - Found 1 distinct error in this phase
     - Events:
       * 100.00%, a"b
@@ -309,12 +317,8 @@ fn observations_include_notes_features_status_and_run_statistics() {
 
   - during shrink phase ([elapsed] seconds):
     - Typical runtimes: [runtime], of which ~ 3ms in data generation
-    - 0 passing, 2 failing, and 9 invalid test cases
-    - Tried 11 shrinks of which 0 were successful
-
-  - during final replay phase ([elapsed] seconds):
-    - Typical runtimes: [runtime], of which ~ 3ms in data generation
-    - 0 passing, 1 failing, and 0 invalid test cases
+    - 0 passing, 1 failing, and 9 invalid test cases
+    - Tried 10 shrinks of which 0 were successful
 
   - Highest target scores:
                   -1  (label='')
@@ -341,8 +345,10 @@ fn observations_include_notes_features_status_and_run_statistics() {
     }
 }
 
-#[test]
-fn statistics_include_a_passing_final_replay_and_report_its_flaky_verdict() {
+fn observations_after_failure_stops_reproducing(
+    mut failures: usize,
+    strictness: hegel_nondeterminism_strictness_t,
+) -> Vec<Value> {
     unsafe {
         let ctx = hegel_context_new();
         let settings = make_settings_no_db(ctx);
@@ -358,7 +364,7 @@ fn statistics_include_a_passing_final_replay_and_report_its_flaky_verdict() {
         ok(hegel_settings_set_nondeterminism_strictness(
             ctx,
             settings,
-            hegel_nondeterminism_strictness_t::HEGEL_NONDETERMINISM_ERROR as u32,
+            strictness as u32,
         ));
         let printed = Printed::default();
         let run = start(ctx, settings);
@@ -366,7 +372,6 @@ fn statistics_include_a_passing_final_replay_and_report_its_flaky_verdict() {
         ok(hegel_run_set_observability_callback(
             ctx, run, callback, data,
         ));
-        let mut failures_before_replay = 5;
         loop {
             let tc = next_case(ctx, run);
             if tc.is_null() {
@@ -381,8 +386,8 @@ fn statistics_include_a_passing_final_replay_and_report_its_flaky_verdict() {
             ok(hegel_generate_boolean(
                 ctx, tc, 0.5, false, false, &mut value,
             ));
-            let status = if failures_before_replay > 0 {
-                failures_before_replay -= 1;
+            let status = if failures > 0 {
+                failures -= 1;
                 HEGEL_STATUS_INTERESTING
             } else {
                 HEGEL_STATUS_VALID
@@ -390,25 +395,47 @@ fn statistics_include_a_passing_final_replay_and_report_its_flaky_verdict() {
             ok(common::complete_case(ctx, tc, status as u32, &"bug".into()));
             ok(hegel_test_case_free(ctx, tc));
         }
-        let row: Value = serde_json::from_str(printed.take().lines().last().unwrap()).unwrap();
-        assert_eq!(row["type"], "info");
-        assert_eq!(
-            normalize_wall_clock(row["content"].as_str().unwrap()),
-            r#"  - during generate phase ([elapsed] seconds):
-    - Typical runtimes: [runtime], of which < 1ms in data generation
-    - 0 passing, 5 failing, and 0 invalid test cases
-    - Found 1 distinct error in this phase
-
-  - during final replay phase ([elapsed] seconds):
-    - Typical runtimes: [runtime], of which < 1ms in data generation
-    - 1 passing, 0 failing, and 0 invalid test cases
-
-  - Stopped because test was flaky"#
-        );
         ok(hegel_run_free(ctx, run));
         ok(hegel_settings_free(ctx, settings));
         ok(hegel_context_free(ctx));
+        printed
+            .take()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
     }
+}
+
+#[test]
+fn nondeterministic_confirmation_replays_are_not_observed() {
+    let rows = observations_after_failure_stops_reproducing(
+        1,
+        hegel_nondeterminism_strictness_t::HEGEL_NONDETERMINISM_QUIET,
+    );
+    assert_eq!(rows[0]["metadata"]["phase"], "generate");
+    assert_eq!(rows[0]["status"], "failed");
+    assert!(rows[1..].iter().all(|row| row["metadata"]["phase"] != "confirmation"));
+}
+
+#[test]
+fn statistics_omit_replays_and_report_the_flaky_verdict() {
+    let rows = observations_after_failure_stops_reproducing(
+        5,
+        hegel_nondeterminism_strictness_t::HEGEL_NONDETERMINISM_ERROR,
+    );
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["metadata"]["phase"], "generate");
+    let row = rows.last().unwrap();
+    assert_eq!(row["type"], "info");
+    assert_eq!(
+        normalize_wall_clock(row["content"].as_str().unwrap()),
+        r#"  - during generate phase ([elapsed] seconds):
+    - Typical runtimes: [runtime], of which < 1ms in data generation
+    - 0 passing, 1 failing, and 0 invalid test cases
+    - Found 1 distinct error in this phase
+
+  - Stopped because test was flaky"#
+    );
 }
 
 #[test]

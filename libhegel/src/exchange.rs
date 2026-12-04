@@ -45,11 +45,24 @@ impl CaseExchange {
         }
     }
 
-    pub fn set_phase(&self, phase: &'static str) {
-        *self.phase.lock() = phase;
+    pub fn set_phase(&self, phase: &'static str) -> &'static str {
+        let previous = core::mem::replace(&mut *self.phase.lock(), phase);
         if let Some(stats) = self.statistics.lock().as_mut() {
             stats.enter(phase, crate::sys::Instant::now());
         }
+        previous
+    }
+
+    /// Confirmation and verification can interrupt several phases. Restore the
+    /// caller's phase even when the replay returns an error.
+    pub fn scoped_phase(&self, phase: &'static str) -> impl Drop + '_ {
+        struct Restore<'a>(&'a CaseExchange, &'static str);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                self.0.set_phase(self.1);
+            }
+        }
+        Restore(self, self.set_phase(phase))
     }
 
     /// Yield `ds` to the driver. The returned future stores `ds` in the
