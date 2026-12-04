@@ -10,7 +10,10 @@
 //! tier holds complete serving entries (status, origin, nodes, spans) so
 //! shrink-phase repeats are served without re-running the body,
 //! byte-bounded with oldest-first eviction. Overruns enter neither tier: a
-//! proposal that ran out of data concluded nothing.
+//! proposal that ran out of data concluded nothing. The full tier also
+//! holds proposal aliases ([`ExecCache::alias`]): a shrink proposal whose
+//! replay realized other values, or overran, keyed on the proposal itself
+//! so the shrinker repeating it is served.
 //!
 //! The kind ledger is the tree's generation-nondeterminism detector: for
 //! each value prefix it remembers the choice kind (constraints included)
@@ -157,25 +160,53 @@ impl ExecCache {
                 }
             }
         };
-        if keep_full && !recorded.verdict_mismatch && !self.full.contains_key(&key) {
-            let entry = CachedRun {
-                status,
-                origin: origin.map(String::from),
-                nodes: nodes.to_vec(),
-                spans: spans.to_vec(),
-            };
-            self.full_bytes += entry.cost(key.len());
-            self.full_order.push_back(key.clone());
-            self.full.insert(key, entry);
-            let bound = self.max_full_bytes.unwrap_or(FULL_TIER_MAX_BYTES);
-            while self.full_bytes > bound && !self.full_order.is_empty() {
-                let oldest = self.full_order.pop_front().unwrap_or_default();
-                if let Some(evicted) = self.full.remove(&oldest) {
-                    self.full_bytes -= evicted.cost(oldest.len());
-                }
-            }
+        if keep_full && !recorded.verdict_mismatch {
+            self.keep(key, status, origin, nodes, spans);
         }
         recorded
+    }
+
+    /// Keep a serving entry for a replayed proposal under `key`, which
+    /// identifies the proposal rather than the values it realized. Only the
+    /// full tier: verdict-flip detection compares realized values.
+    pub(crate) fn alias(
+        &mut self,
+        key: Vec<u8>,
+        status: Status,
+        origin: Option<&str>,
+        nodes: &[ChoiceNode],
+        spans: &[Span],
+    ) {
+        self.keep(key, status, origin, nodes, spans);
+    }
+
+    fn keep(
+        &mut self,
+        key: Vec<u8>,
+        status: Status,
+        origin: Option<&str>,
+        nodes: &[ChoiceNode],
+        spans: &[Span],
+    ) {
+        if self.full.contains_key(&key) {
+            return;
+        }
+        let entry = CachedRun {
+            status,
+            origin: origin.map(String::from),
+            nodes: nodes.to_vec(),
+            spans: spans.to_vec(),
+        };
+        self.full_bytes += entry.cost(key.len());
+        self.full_order.push_back(key.clone());
+        self.full.insert(key, entry);
+        let bound = self.max_full_bytes.unwrap_or(FULL_TIER_MAX_BYTES);
+        while self.full_bytes > bound && !self.full_order.is_empty() {
+            let oldest = self.full_order.pop_front().unwrap_or_default();
+            if let Some(evicted) = self.full.remove(&oldest) {
+                self.full_bytes -= evicted.cost(oldest.len());
+            }
+        }
     }
 
     /// Whether the serialized values `key` have been executed to a

@@ -235,11 +235,8 @@ fn cached_test_function_executes_novel_then_serves_repeat() {
     );
 }
 
-/// The tree predicted an overrun for a truncated known path without running
-/// the body; the flat cache does not record overruns, so the truncated
-/// replay executes every time.
 #[test]
-fn cached_test_function_executes_a_truncated_known_path_to_overrun() {
+fn cached_test_function_serves_a_repeated_overrun() {
     with_counting_ctx(
         |ds| {
             if rbool(ds).is_err() {
@@ -263,11 +260,54 @@ fn cached_test_function_executes_a_truncated_known_path_to_overrun() {
 
             let again = ctx.cached_test_function(&truncated, None, 0).await.unwrap();
             assert_eq!(again.status, Status::EarlyStop);
-            assert_eq!(
-                count.get(),
-                3,
-                "an overrun concluded nothing and is never served"
-            );
+            assert_eq!(count.get(), 2);
+
+            let probe = ctx.cached_test_function(&truncated, None, 1).await.unwrap();
+            assert_eq!(probe.status, Status::Valid);
+            assert_eq!(count.get(), 3);
+        },
+    );
+}
+
+#[test]
+fn cached_test_function_serves_a_repeated_proposal_longer_than_its_run() {
+    with_counting_ctx(
+        |ds| match rbool(ds) {
+            Ok(_) => TestCaseResult::Valid,
+            Err(()) => TestCaseResult::Overrun,
+        },
+        async |ctx, count| {
+            let proposal = [ChoiceValue::Boolean(false), ChoiceValue::Boolean(true)];
+            ctx.cached_test_function(&proposal, None, 0).await.unwrap();
+            let run = ctx.cached_test_function(&proposal, None, 0).await.unwrap();
+            assert_eq!(run.status, Status::Valid);
+            assert_eq!(run.nodes.len(), 1);
+            assert_eq!(count.get(), 1);
+        },
+    );
+}
+
+#[test]
+fn cached_test_function_keys_a_misfit_on_whether_it_resolves_to_simplest() {
+    with_counting_ctx(
+        |ds| match rint(ds, 0, 100) {
+            Ok(0) => boom("zero"),
+            Ok(_) => TestCaseResult::Valid,
+            Err(()) => TestCaseResult::Overrun,
+        },
+        async |ctx, count| {
+            let proposal = [ChoiceValue::Boolean(false)];
+            let hint = [bool_node(false)];
+            for _ in 0..2 {
+                let simplest = ctx
+                    .cached_test_function(&proposal, Some(&hint), 0)
+                    .await
+                    .unwrap();
+                assert_eq!(simplest.status, Status::Interesting);
+                let unit = ctx.cached_test_function(&proposal, None, 0).await.unwrap();
+                assert_eq!(unit.status, Status::Valid);
+                assert_eq!(count.get(), 2);
+            }
         },
     );
 }

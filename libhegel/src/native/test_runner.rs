@@ -3272,10 +3272,11 @@ impl<'a> Engine<'a> {
     /// budget is irrelevant to it. Anything else executes through
     /// [`Self::test_function`] — bare when `extend == 0`, with up to
     /// `extend` random draws past the end of `choices` otherwise — and its
-    /// conclusion enters the cache so a later repeat is served. The tree's
-    /// predictions beyond exact repeats (trailing-unread proposals,
-    /// truncated-proposal overruns, pun resolution) are gone: measured over
-    /// the suite, its serves were almost all exact repeats. Under
+    /// conclusion enters the cache so a later repeat is served. An exact
+    /// replay (`extend == 0`) whose realized values differ from `choices`
+    /// (trailing unread choices, punned misfits) or that overran is also
+    /// kept under its [`proposal_key`], so the shrinker proposing it again
+    /// is served too. Under
     /// nondeterministic handling nothing is served: identical choices need
     /// not produce identical outcomes, so every replay executes the body.
     pub(crate) async fn cached_test_function(
@@ -3284,12 +3285,19 @@ impl<'a> Engine<'a> {
         nodes: Option<&[ChoiceNode]>,
         extend: usize,
     ) -> Result<RunResult, RunError> {
+        let mut alias = None;
         if !self.nd_active {
             let key = crate::control::hegel_internal_unwrap!(
                 serialize_choices(choices),
                 "a replayed test case's clone values nest deeper than MAX_CLONE_DEPTH"
             );
-            if let Some(hit) = self.exec_cache.serve(&key) {
+            let mut hit = self.exec_cache.serve(&key);
+            if hit.is_none() && extend == 0 {
+                let key = proposal_key(key, choices, nodes)?;
+                hit = self.exec_cache.serve(&key);
+                alias = Some(key);
+            }
+            if let Some(hit) = hit {
                 return Ok(RunResult {
                     status: hit.status,
                     nodes: hit.nodes,
@@ -3313,8 +3321,40 @@ impl<'a> Engine<'a> {
         if let Some(err) = mismatch {
             return Err(err);
         }
+        if let Some(key) = alias.filter(|_| !self.nd_active && !self.collect_statistics) {
+            if run.status == Status::EarlyStop || realized_values(&run) != choices {
+                self.exec_cache.alias(
+                    key,
+                    run.status,
+                    run.origin.as_deref(),
+                    &run.nodes,
+                    &run.spans,
+                );
+            }
+        }
         Ok(run)
     }
+}
+
+/// The cache key of an exact replay of `choices` as a proposal: its
+/// serialized values `key`, then one byte per choice recording whether a
+/// misfit there resolves to the simplest value, which is all a replay reads
+/// from `nodes`. Never equal to a realized-values key, which ends after its
+/// values.
+fn proposal_key(
+    mut key: Vec<u8>,
+    choices: &[ChoiceValue],
+    nodes: Option<&[ChoiceNode]>,
+) -> Result<Vec<u8>, InternalError> {
+    key.push(0xff);
+    for (i, choice) in choices.iter().enumerate() {
+        let simplest = match nodes.and_then(|n| n.get(i)) {
+            Some(node) => *choice == node.data.simplest_value()?,
+            None => false,
+        };
+        key.push(u8::from(simplest));
+    }
+    Ok(key)
 }
 
 /// The realized values of a run.
