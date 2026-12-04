@@ -14,4 +14,4 @@ or `HEGEL_OBSERVABILITY_PHASES`) takes the same phase names as `phases` to
 choose others. Replays of a failure, including the final replay of the minimal
 failing case and a reproduction from a failure blob, are never recorded.
 `hegel_test_case_wants_observation` tells a frontend whether to send a test
-case's arguments and coverage.
+case's arguments.

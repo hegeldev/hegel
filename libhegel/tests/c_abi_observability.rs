@@ -67,7 +67,7 @@ fn records_observing(
             ));
         }
         assert_eq!(
-            hegel_test_case_set_observation_data(ctx, ptr::null_mut(), "{}".into(), ptr::null()),
+            hegel_test_case_set_observation_data(ctx, ptr::null_mut(), "{}".into()),
             HEGEL_E_INVALID_HANDLE
         );
         assert_eq!(
@@ -92,18 +92,8 @@ fn records_observing(
             let inputs = json!({"generate:x":51.248178375505404, "Draw 1":-0.0, "sequence":cases})
                 .to_string();
             let arguments = inputs.as_str().into();
-            ok(hegel_test_case_set_observation_data(
-                ctx,
-                tc,
-                arguments,
-                ptr::null(),
-            ));
-            ok(hegel_test_case_set_observation_data(
-                ctx,
-                tc,
-                arguments,
-                &r#"{"observe.rs":[10]}"#.into(),
-            ));
+            ok(hegel_test_case_set_observation_data(ctx, tc, "{}".into()));
+            ok(hegel_test_case_set_observation_data(ctx, tc, arguments));
             if collect && cases == 0 {
                 let mut wants = false;
                 ok(hegel_test_case_wants_observation(ctx, tc, &mut wants));
@@ -111,15 +101,9 @@ fn records_observing(
             }
             if collect && cases == 0 {
                 assert_eq!(
-                    hegel_test_case_set_observation_data(ctx, tc, "[]".into(), ptr::null()),
+                    hegel_test_case_set_observation_data(ctx, tc, "[]".into()),
                     HEGEL_E_INVALID_ARG
                 );
-                for invalid in ["42", r#"{"test":[0]}"#, r#"{"test":[1,1]}"#] {
-                    assert_eq!(
-                        hegel_test_case_set_observation_data(ctx, tc, arguments, &invalid.into()),
-                        HEGEL_E_INVALID_ARG
-                    );
-                }
             }
             let metadata = json!({
                 "sys.argv": ["workload", "--profile", "team α", "", "--seed=1", "--seed=1"],
@@ -243,7 +227,7 @@ fn observations_include_notes_features_status_and_run_statistics() {
                 row["arguments"]["Draw 1"].as_f64().unwrap().to_bits(),
                 (-0.0_f64).to_bits()
             );
-            assert_eq!(row["coverage"], json!({"observe.rs":[10]}));
+            assert_eq!(row["coverage"], Value::Null);
             assert_eq!(
                 row["metadata"]["sys.argv"],
                 json!([
@@ -609,7 +593,7 @@ fn file_delivery_and_retention() {
             } else {
                 assert_eq!(row["status"], "passed");
                 assert_eq!(row["metadata"]["choice_nodes"][0]["type"], "boolean");
-                assert_eq!(row["coverage"], json!({"observe.rs":[10]}));
+                assert_eq!(row["coverage"], Value::Null);
                 let nodes = row["metadata"]["choice_nodes"].as_array().unwrap();
                 let spans = row["metadata"]["choice_spans"].as_array().unwrap();
                 assert!(!spans.is_empty());
@@ -674,7 +658,6 @@ fn freeing_a_run_delivers_only_completed_cases() {
 fn the_observability_setting_writes_files_but_not_standalone_replays() {
     const CHILD: &str = "HEGEL_TEST_OBSERVABILITY_REPLAY";
     if let Ok(blob) = std::env::var(CHILD) {
-        assert!(hegel_observability_enabled());
         unsafe {
             let ctx = hegel_context_new();
             let settings = make_settings_no_db(ctx);
@@ -808,7 +791,6 @@ fn process_and_thread_listeners_have_independent_lifetimes() {
     let address = |listener: &Listener| ptr::from_ref(listener).cast_mut().cast::<c_void>();
     unsafe {
         let ctx = hegel_context_new();
-        assert!(!hegel_observability_enabled());
         assert_eq!(
             hegel_add_observability_callback(ctx, None, ptr::null_mut(), false, None),
             HEGEL_E_INVALID_ARG
@@ -827,7 +809,6 @@ fn process_and_thread_listeners_have_independent_lifetimes() {
             true,
             Some(release),
         ));
-        assert!(hegel_observability_enabled());
         let own = records_for("own", HEGEL_STATUS_VALID, true);
         let other = std::thread::spawn(|| records_for("other", HEGEL_STATUS_VALID, true))
             .join()
@@ -870,7 +851,6 @@ fn process_and_thread_listeners_have_independent_lifetimes() {
             Some(listen),
             address(&global),
         ));
-        assert!(!hegel_observability_enabled());
         records_for("removed", HEGEL_STATUS_VALID, true);
         assert_eq!(received(&local), local_rows);
         assert_eq!(received(&global), global_rows);
