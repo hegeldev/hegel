@@ -92,19 +92,15 @@ pub(super) fn notify_listeners(line: &str) {
 }
 
 struct Environment {
-    file: bool,
     /// `HEGEL_OBSERVABILITY` turned on, for `hegel_observability_enabled`.
     /// Runs read the setting, which also covers profiles and setters.
     setting: bool,
     choices: bool,
-    coverage: bool,
 }
 
 // The environment configures the process. Listener registrations can change between cases.
-static ENVIRONMENT: crate::sys::sync::Lazy<Environment> = crate::sys::sync::Lazy::new(|| {
-    let coverage = !crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER");
-    Environment {
-        file: !cfg!(target_family = "wasm") && !coverage,
+static ENVIRONMENT: crate::sys::sync::Lazy<Environment> =
+    crate::sys::sync::Lazy::new(|| Environment {
         setting: crate::sys::env_var("HEGEL_OBSERVABILITY").is_some_and(|value| {
             !value.is_empty()
                 && crate::settings::Observability::parse(&value)
@@ -112,16 +108,10 @@ static ENVIRONMENT: crate::sys::sync::Lazy<Environment> = crate::sys::sync::Lazy
                     .is_some()
         }),
         choices: crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES"),
-        coverage,
-    }
-});
-
-pub(super) fn file_enabled() -> bool {
-    ENVIRONMENT.file
-}
+    });
 
 pub(super) fn env_enabled() -> bool {
-    ENVIRONMENT.file || ENVIRONMENT.setting
+    ENVIRONMENT.setting
 }
 
 fn integer(value: &BigInt) -> Value {
@@ -375,11 +365,7 @@ impl Case {
                 .collect(),
         );
         let host = core::mem::take(&mut self.host);
-        record["coverage"] = if !ENVIRONMENT.coverage {
-            Value::Null
-        } else {
-            json!(self.coverage.take())
-        };
+        record["coverage"] = json!(self.coverage.take());
         if let Some(reason) = host.status_reason {
             record["status_reason"] = reason.into();
         } else if phase == Phase::Shrink
@@ -475,7 +461,6 @@ impl Observations {
                 .inner
                 .observability
                 .dir()
-                .or_else(|| file_enabled().then_some(".hegel/observed"))
                 .filter(|_| !cfg!(target_family = "wasm"))
                 .map(str::to_string),
             phases: settings.inner.observability_phases.clone(),

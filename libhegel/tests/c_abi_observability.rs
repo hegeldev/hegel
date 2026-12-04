@@ -576,8 +576,7 @@ fn file_delivery_and_retention() {
             .args(["--exact", "file_delivery_and_retention"])
             .current_dir(temp.path())
             .env(CHILD, "1")
-            .env_remove("HEGEL_OBSERVABILITY")
-            .env("HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER", "1")
+            .env("HEGEL_OBSERVABILITY", "1")
             .env("HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES", "1")
             .status()
             .unwrap()
@@ -610,7 +609,7 @@ fn file_delivery_and_retention() {
             } else {
                 assert_eq!(row["status"], "passed");
                 assert_eq!(row["metadata"]["choice_nodes"][0]["type"], "boolean");
-                assert_eq!(row.get("coverage"), Some(&Value::Null));
+                assert_eq!(row["coverage"], json!({"observe.rs":[10]}));
                 let nodes = row["metadata"]["choice_nodes"].as_array().unwrap();
                 let spans = row["metadata"]["choice_spans"].as_array().unwrap();
                 assert!(!spans.is_empty());
@@ -731,7 +730,6 @@ fn the_observability_setting_writes_files_but_not_standalone_replays() {
             .current_dir(dir.path())
             .env(CHILD, blob)
             .env("HEGEL_OBSERVABILITY", value)
-            .env_remove("HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER")
             .output()
             .unwrap();
         assert!(output.status.success());
@@ -799,7 +797,6 @@ fn process_and_thread_listeners_have_independent_lifetimes() {
                 ])
                 .env(CHILD, "1")
                 .env_remove("HEGEL_OBSERVABILITY")
-                .env_remove("HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER")
                 .status()
                 .unwrap()
                 .success()

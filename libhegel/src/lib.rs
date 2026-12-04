@@ -3060,21 +3060,19 @@ pub unsafe extern "C" fn hegel_remove_observability_callback(
     HEGEL_OK
 }
 
-/// Whether any thread has registered a listener, or `HEGEL_OBSERVABILITY` or
-/// `HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER` turns on file output for the
-/// process. A run's private observation callback is local to that run, and
+/// Whether any thread has registered a listener, or `HEGEL_OBSERVABILITY`
+/// turns on file output for the process. A run's private observation callback is local to that run, and
 /// an `observability` setting from a profile or
 /// `hegel_settings_set_observability` applies only to the runs that use it,
 /// so this can be false for a run that writes files. To know whether one
 /// test case is observed, use `hegel_test_case_wants_observation`.
 ///
 /// On native builds, file output appends one JSON object per line to
-/// `.hegel/observed/YYYY-MM-DD_testcases.jsonl` and run statistics to
-/// `YYYY-MM-DD_info.jsonl` in the same directory. Dates use UTC. The first
-/// write each day removes files more than eight days old.
-/// `HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER` omits line coverage. Set
+/// `YYYY-MM-DD_testcases.jsonl` and run statistics to
+/// `YYYY-MM-DD_info.jsonl` in the `observability` directory. Dates use UTC.
+/// The first write each day removes files more than eight days old. Set
 /// `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES` to include choice nodes and
-/// spans in observed cases. For this function and these two variables, the
+/// spans in observed cases. For this function and that variable, the
 /// engine reads the environment once per process, before the first run or
 /// observability query. Browser builds deliver records through callbacks.
 #[unsafe(no_mangle)]
