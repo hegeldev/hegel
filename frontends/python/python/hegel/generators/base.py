@@ -24,8 +24,7 @@ __all__ = [
 ]
 
 T = TypeVar("T")
-
-
+T_co = TypeVar("T_co", covariant=True)
 U = TypeVar("U")
 
 MAP_LABEL = label_from_name("hegel.map")
@@ -34,7 +33,7 @@ FILTER_LABEL = label_from_name("hegel.filter")
 FILTER_ATTEMPT_LABEL = label_from_name("hegel.filter.attempt")
 
 
-class Generator(Generic[T]):
+class Generator(Generic[T_co]):
     """A recipe for drawing values of some type from a :class:`~hegel.TestCase`.
 
     Generators are built by the functions in :mod:`hegel.generators` and
@@ -88,7 +87,7 @@ class Generator(Generic[T]):
         elif cls._label_is_default:
             cls.label = label_from_name(f"{cls.__module__}.{cls.__qualname__}")
 
-    def do_draw(self, tc: TestCase) -> T:
+    def do_draw(self, tc: TestCase) -> T_co:
         """Produce a value without printing it. Draw component generators
         with ``tc.draw_silent`` (or ``tc.draw_and_print``), never by calling
         their ``do_draw`` directly, so each gets a span of its own.
@@ -101,7 +100,7 @@ class Generator(Generic[T]):
             f"{type(self).__name__} must implement do_draw or do_draw_and_print"
         )
 
-    def do_draw_and_print(self, tc: TestCase, printer: PrettyPrinter) -> T:
+    def do_draw_and_print(self, tc: TestCase, printer: PrettyPrinter) -> T_co:
         """Produce a value, printing its representation to ``printer`` as
         it is drawn. Must draw exactly the same choices as :meth:`do_draw`.
 
@@ -115,7 +114,7 @@ class Generator(Generic[T]):
             "or draw it with tc.draw_silent() if it is not worth reporting."
         )
 
-    def map(self, f: Callable[[T], U]) -> Generator[U]:
+    def map(self, f: Callable[[T_co], U]) -> Generator[U]:
         """A generator of ``f(value)`` for each ``value`` this one generates.
 
         The mapped value is what the failure report prints. ``f`` runs every
@@ -127,7 +126,7 @@ class Generator(Generic[T]):
         """
         return Mapped(self, f)
 
-    def flat_map(self, f: Callable[[T], Generator[U]]) -> Generator[U]:
+    def flat_map(self, f: Callable[[T_co], Generator[U]]) -> Generator[U]:
         """Generate a value, then draw from the generator ``f`` builds
         from it.
 
@@ -147,7 +146,7 @@ class Generator(Generic[T]):
         """
         return FlatMapped(self, f)
 
-    def filter(self, predicate: Callable[[T], bool]) -> Generator[T]:
+    def filter(self, predicate: Callable[[T_co], Any]) -> Generator[T_co]:
         """Keep only values satisfying ``predicate``.
 
         Each draw tries the source as many times as the engine's
@@ -165,7 +164,7 @@ class Generator(Generic[T]):
         """
         return Filtered(self, predicate)
 
-    def print_with(self, print: Callable[[T, PrettyPrinter], None]) -> Generator[T]:
+    def print_with(self, print: Callable[[T_co, PrettyPrinter], None]) -> Generator[T_co]:
         """A generator of the same values that prints each one with
         ``print``, in place of however this generator prints.
 
@@ -179,7 +178,7 @@ class Generator(Generic[T]):
         """
         return PrintedWith(self, print)
 
-    def print_as_repr(self) -> Generator[T]:
+    def print_as_repr(self) -> Generator[T_co]:
         """A generator of the same values that prints each one as its
         ``repr`` (through :meth:`PrettyPrinter.repr
         <hegel.PrettyPrinter.repr>`), in place of however this generator
@@ -187,7 +186,7 @@ class Generator(Generic[T]):
         printable."""
         return PrintedAsRepr(self)
 
-    def print_as_call(self, function: str) -> Generator[T]:
+    def print_as_call(self, function: str) -> Generator[T_co]:
         """For a mapped generator: print ``function(input)`` around the
         source generator's own output instead of the mapped value.
 
@@ -204,7 +203,7 @@ class Generator(Generic[T]):
         """
         raise InvalidArgument("print_as_call is only available on a mapped generator")
 
-    def __or__(self, other: Generator[Any]) -> Generator[Any]:
+    def __or__(self, other: Generator[U]) -> Generator[T_co | U]:
         """``a | b`` is ``one_of(a, b)``."""
         from hegel.generators.combinators import one_of
 
@@ -221,23 +220,23 @@ def _prints_itself(cls: type[Generator[Any]]) -> bool:
     )
 
 
-class _PrintsValue(Generator[T]):
+class _PrintsValue(Generator[T_co]):
     """A generator that prints the value it draws as its ``repr``: the
     leaves and the value-producing generators. Subclasses implement
     :meth:`do_draw`."""
 
-    def do_draw_and_print(self, tc: TestCase, printer: PrettyPrinter) -> T:
+    def do_draw_and_print(self, tc: TestCase, printer: PrettyPrinter) -> T_co:
         value = self.do_draw(tc)
         printer.repr(value)
         return value
 
 
-class PrintedAsRepr(_PrintsValue[T]):
-    def __init__(self, source: Generator[T]) -> None:
+class PrintedAsRepr(_PrintsValue[T_co]):
+    def __init__(self, source: Generator[T_co]) -> None:
         self.source = source
         self.label = source.label
 
-    def do_draw(self, tc: TestCase) -> T:
+    def do_draw(self, tc: TestCase) -> T_co:
         return self.source.do_draw(tc)
 
     def __repr__(self) -> str:
@@ -278,16 +277,18 @@ class PrintedAsCall(Generator[U]):
         return self.f(value)
 
 
-class PrintedWith(Generator[T]):
-    def __init__(self, source: Generator[T], print: Callable[[T, PrettyPrinter], None]) -> None:
+class PrintedWith(Generator[T_co]):
+    def __init__(
+        self, source: Generator[T_co], print: Callable[[T_co, PrettyPrinter], None]
+    ) -> None:
         self.source = source
         self.print = print
         self.label = source.label
 
-    def do_draw(self, tc: TestCase) -> T:
+    def do_draw(self, tc: TestCase) -> T_co:
         return self.source.do_draw(tc)
 
-    def do_draw_and_print(self, tc: TestCase, printer: PrettyPrinter) -> T:
+    def do_draw_and_print(self, tc: TestCase, printer: PrettyPrinter) -> T_co:
         value = self.source.do_draw(tc)
         if printer.should_print:
             self.print(value, printer)
@@ -316,11 +317,11 @@ class FlatMapped(Generator[U]):
         return f"{self.source!r}.flat_map({_name(self.f)})"
 
 
-class Filtered(Generator[T]):
+class Filtered(Generator[T_co]):
     def __init__(
         self,
-        source: Generator[T],
-        predicate: Callable[[T], bool],
+        source: Generator[T_co],
+        predicate: Callable[[T_co], Any],
         names: tuple[str, ...] | None = None,
     ) -> None:
         self.source = source
@@ -328,17 +329,18 @@ class Filtered(Generator[T]):
         self.names = names if names is not None else (_name(predicate),)
         self.label = combine_labels([FILTER_LABEL, source.label])
 
-    def filter(self, predicate: Callable[[T], bool]) -> Generator[T]:
+    def filter(self, predicate: Callable[[T_co], Any]) -> Generator[T_co]:
         """Chained filters combine into one, so a long chain costs one span
         and one set of attempts rather than nesting a draw per filter."""
-        first = self.predicate
+        first: Callable[[Any], Any] = self.predicate
+        second: Callable[[Any], Any] = predicate
 
-        def both(value: T) -> bool:
-            return bool(first(value)) and bool(predicate(value))
+        def both(value: Any) -> bool:
+            return bool(first(value)) and bool(second(value))
 
         return Filtered(self.source, both, (*self.names, _name(predicate)))
 
-    def _draw(self, tc: TestCase, printer: PrettyPrinter, silent: bool) -> T:
+    def _draw(self, tc: TestCase, printer: PrettyPrinter, silent: bool) -> T_co:
         for _ in range(_native.FILTER_ATTEMPTS):
             tc.start_span(FILTER_ATTEMPT_LABEL)
             speculation = printer.speculate()
@@ -358,12 +360,11 @@ class Filtered(Generator[T]):
             speculation.abort()
             tc.stop_span(True)
         tc.reject()
-        raise AssertionError("unreachable")  # nocov
 
-    def do_draw(self, tc: TestCase) -> T:
+    def do_draw(self, tc: TestCase) -> T_co:
         return self._draw(tc, _SILENT_PRINTER, True)
 
-    def do_draw_and_print(self, tc: TestCase, printer: PrettyPrinter) -> T:
+    def do_draw_and_print(self, tc: TestCase, printer: PrettyPrinter) -> T_co:
         return self._draw(tc, printer, False)
 
     def __repr__(self) -> str:

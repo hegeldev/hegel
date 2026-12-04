@@ -13,7 +13,7 @@ import traceback
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from types import TracebackType
-from typing import Any, NoReturn, TypeVar
+from typing import Any, Concatenate, NoReturn, ParamSpec, Protocol, TypeVar, overload
 
 from hegel import _native
 from hegel.errors import (
@@ -52,6 +52,23 @@ __all__ = [
 ]
 
 T = TypeVar("T")
+P = ParamSpec("P")
+S = TypeVar("S")
+
+
+class _TestDecorator(Protocol):
+    @overload
+    def __call__(self, fn: Callable[Concatenate[TestCase, P], Any], /) -> Callable[P, None]: ...
+
+    @overload
+    def __call__(
+        self, fn: Callable[Concatenate[S, TestCase, P], Any], /
+    ) -> Callable[Concatenate[S, P], None]: ...
+
+
+class _MainFunction(Protocol):
+    def __call__(self, argv: Sequence[str] | None = None) -> None: ...
+
 
 _HEGEL_DIR = os.path.dirname(os.path.abspath(__file__))
 _output_override = threading.local()
@@ -684,6 +701,26 @@ def _database_key_of(fn: Callable[..., Any]) -> str:
     return f"{getattr(fn, '__module__', '')}.{getattr(fn, '__qualname__', fn.__name__)}"
 
 
+@overload
+def test(fn: Callable[Concatenate[TestCase, P], Any], /) -> Callable[P, None]: ...
+
+
+@overload
+def test(
+    fn: Callable[Concatenate[S, TestCase, P], Any], /
+) -> Callable[Concatenate[S, P], None]: ...
+
+
+@overload
+def test(
+    fn: None = None,
+    /,
+    *,
+    settings: Settings | None = None,
+    **overrides: Any,
+) -> _TestDecorator: ...
+
+
 def test(
     fn: Callable[..., Any] | None = None,
     /,
@@ -792,6 +829,20 @@ def test(
             raise InvalidArgument("@hegel.test takes either a function or keyword settings")
         return decorate(fn)
     return decorate
+
+
+@overload
+def main(fn: Callable[[TestCase], Any], /) -> _MainFunction: ...
+
+
+@overload
+def main(
+    fn: None = None,
+    /,
+    *,
+    settings: Settings | None = None,
+    **overrides: Any,
+) -> Callable[[Callable[[TestCase], Any]], _MainFunction]: ...
 
 
 def main(
