@@ -24,72 +24,20 @@ use core::task::{Context, Poll};
 
 use crate::backend::DataSource;
 use crate::control::{InternalError, hegel_internal_unwrap};
+use crate::settings::Phase;
 use crate::sys::sync::Mutex;
 
 /// A data source handed across the exchange, one per test case.
 pub(crate) type BoxedDataSource = Box<dyn DataSource + Send + Sync>;
 
-/// The phase of a run that a test case runs in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum RunPhase {
-    Reproduce,
-    Reuse,
-    Generate,
-    Target,
-    Shrink,
-    Verify,
-    Confirmation,
-    Backtrack,
-    Final,
-}
-
-impl RunPhase {
-    pub(crate) const ALL: [RunPhase; 9] = [
-        RunPhase::Reproduce,
-        RunPhase::Reuse,
-        RunPhase::Generate,
-        RunPhase::Target,
-        RunPhase::Shrink,
-        RunPhase::Verify,
-        RunPhase::Confirmation,
-        RunPhase::Backtrack,
-        RunPhase::Final,
-    ];
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            RunPhase::Reproduce => "reproduce",
-            RunPhase::Reuse => "reuse",
-            RunPhase::Generate => "generate",
-            RunPhase::Target => "target",
-            RunPhase::Shrink => "shrink",
-            RunPhase::Verify => "verify",
-            RunPhase::Confirmation => "confirmation",
-            RunPhase::Backtrack => "backtrack",
-            RunPhase::Final => "final",
-        }
-    }
-
-    /// A phase name `HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES` accepts. Replay
-    /// phases are not accepted because the engine never records them.
-    pub(crate) fn parse_observable(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|phase| phase.name() == name && !phase.is_replay())
-    }
-
-    /// Whether the phase replays a failure the engine already found.
-    pub(crate) fn is_replay(self) -> bool {
-        matches!(
-            self,
-            RunPhase::Verify | RunPhase::Confirmation | RunPhase::Backtrack | RunPhase::Final
-        )
-    }
-}
-
 /// One engine-to-driver handoff slot. See the module docs for the protocol.
 pub(crate) struct CaseExchange {
-    pub(crate) phase: Mutex<RunPhase>,
+    /// The search phase the run is in, or `None` once the search is over:
+    /// the final replay of each failure, or a blob reproduction.
+    pub(crate) phase: Mutex<Option<Phase>>,
+    /// Set while the engine replays a known failure inside a phase, such as
+    /// a shrink verification. The replay's time counts toward the phase.
+    replaying: Mutex<bool>,
     pub(crate) statistics: Mutex<Option<Box<crate::observability::statistics::Statistics>>>,
     slot: Mutex<Option<BoxedDataSource>>,
 }
@@ -97,13 +45,24 @@ pub(crate) struct CaseExchange {
 impl CaseExchange {
     pub(crate) fn new() -> Self {
         CaseExchange {
-            phase: Mutex::new(RunPhase::Generate),
+            phase: Mutex::new(Some(Phase::Generate)),
+            replaying: Mutex::new(false),
             statistics: Mutex::new(None),
             slot: Mutex::new(None),
         }
     }
 
-    pub fn set_phase(&self, phase: RunPhase) -> RunPhase {
+    /// The phase observability attributes a new test case to, or `None` for
+    /// a replay, which is neither recorded nor counted.
+    pub(crate) fn observed_phase(&self) -> Option<Phase> {
+        if *self.replaying.lock() {
+            None
+        } else {
+            *self.phase.lock()
+        }
+    }
+
+    pub fn set_phase(&self, phase: Option<Phase>) -> Option<Phase> {
         let previous = core::mem::replace(&mut *self.phase.lock(), phase);
         if let Some(stats) = self.statistics.lock().as_mut() {
             stats.enter(phase, crate::sys::Instant::now());
@@ -111,16 +70,27 @@ impl CaseExchange {
         previous
     }
 
-    /// Confirmation and verification can interrupt several phases. Restore the
-    /// caller's phase even when the replay returns an error.
-    pub fn scoped_phase(&self, phase: RunPhase) -> impl Drop + '_ {
-        struct Restore<'a>(&'a CaseExchange, RunPhase);
+    /// Restore the caller's phase even when the scope returns an error.
+    pub fn scoped_phase(&self, phase: Option<Phase>) -> impl Drop + '_ {
+        struct Restore<'a>(&'a CaseExchange, Option<Phase>);
         impl Drop for Restore<'_> {
             fn drop(&mut self) {
                 self.0.set_phase(self.1);
             }
         }
         Restore(self, self.set_phase(phase))
+    }
+
+    /// Mark the test cases until the guard drops as replays. Restore the
+    /// previous state even when the replay returns an error.
+    pub fn scoped_replay(&self) -> impl Drop + '_ {
+        struct Restore<'a>(&'a CaseExchange, bool);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                *self.0.replaying.lock() = self.1;
+            }
+        }
+        Restore(self, core::mem::replace(&mut *self.replaying.lock(), true))
     }
 
     /// Yield `ds` to the driver. The returned future stores `ds` in the

@@ -79,3 +79,18 @@ fn default_is_an_empty_exchange() {
 fn drive_no_yield_returns_the_value_of_a_non_offering_future() {
     assert_eq!(drive_no_yield(async { 41 + 1 }), 42);
 }
+
+#[test]
+fn a_replay_has_no_observed_phase_until_its_scope_ends() {
+    let exchange = CaseExchange::new();
+    let shrink = exchange.scoped_phase(Some(Phase::Shrink));
+    let outer = exchange.scoped_replay();
+    let inner = exchange.scoped_replay();
+    drop(inner);
+    assert_eq!(exchange.observed_phase(), None);
+    assert_eq!(*exchange.phase.lock(), Some(Phase::Shrink));
+    drop(outer);
+    assert_eq!(exchange.observed_phase(), Some(Phase::Shrink));
+    drop(shrink);
+    assert_eq!(exchange.observed_phase(), Some(Phase::Generate));
+}

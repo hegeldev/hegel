@@ -1094,12 +1094,14 @@ impl CaseOutput {
         }
     }
 
-    fn wanted(&self) -> bool {
+    fn observed(&self) -> bool {
         self.observation
             .as_ref()
             .is_some_and(|case| case.lock().recorded)
-            || self.live.is_some()
-            || self.stamped
+    }
+
+    fn wants_output(&self) -> bool {
+        self.observed() || self.live.is_some() || self.stamped
     }
 
     fn deliver(&self, text: &str) {
@@ -1464,6 +1466,10 @@ fn cstring_lossy(s: &str) -> CString {
 ///   comma-separated check names (`filter_too_much`, `too_slow`,
 ///   `test_cases_too_large`, `large_initial_test_case`), `all` for every
 ///   check, or `none` for no checks.
+/// - `HEGEL_OBSERVABILITY`: `true`, `1` or `yes`, or `false`, `0` or `no`,
+///   the `observability` value.
+/// - `HEGEL_OBSERVABILITY_PHASES`: the `observability_phases` value as
+///   comma-separated phase names, as for `HEGEL_PHASES`.
 ///
 /// An empty variable is ignored. A malformed one makes this function (and
 /// `hegel_settings_new_for_profile`) fail with `HEGEL_E_INVALID_ARG` and a
@@ -2006,29 +2012,76 @@ pub unsafe extern "C" fn hegel_settings_set_phases(
     s: *mut HegelSettings,
     phases: u32,
 ) -> hegel_result_t {
-    use hegel_phase_t::*;
     clear_last_error(ctx);
     let handle = match unsafe { settings_mut(ctx, s, "hegel_settings_set_phases") } {
         Ok(h) => h,
         Err(rc) => return rc,
     };
-    let mut v = Vec::new();
-    if phases & (HEGEL_PHASE_EXPLICIT as u32) != 0 {
-        v.push(Phase::Explicit);
-    }
-    if phases & (HEGEL_PHASE_REUSE as u32) != 0 {
-        v.push(Phase::Reuse);
-    }
-    if phases & (HEGEL_PHASE_GENERATE as u32) != 0 {
-        v.push(Phase::Generate);
-    }
-    if phases & (HEGEL_PHASE_TARGET as u32) != 0 {
-        v.push(Phase::Target);
-    }
-    if phases & (HEGEL_PHASE_SHRINK as u32) != 0 {
-        v.push(Phase::Shrink);
-    }
+    let v = phases_from_bits(phases);
     handle.inner = handle.inner.clone().phases(v);
+    HEGEL_OK
+}
+
+fn phases_from_bits(bits: u32) -> Vec<Phase> {
+    use hegel_phase_t::*;
+    [
+        (HEGEL_PHASE_EXPLICIT, Phase::Explicit),
+        (HEGEL_PHASE_REUSE, Phase::Reuse),
+        (HEGEL_PHASE_GENERATE, Phase::Generate),
+        (HEGEL_PHASE_TARGET, Phase::Target),
+        (HEGEL_PHASE_SHRINK, Phase::Shrink),
+    ]
+    .into_iter()
+    .filter(|&(bit, _)| bits & bit as u32 != 0)
+    .map(|(_, phase)| phase)
+    .collect()
+}
+
+/// Parameters:
+/// `observability`: Write a JSON record of each observed test case to
+///   `.hegel/observed/YYYY-MM-DD_testcases.jsonl` and the run statistics to
+///   `YYYY-MM-DD_info.jsonl`. Off by default. Observability callbacks
+///   receive records either way.
+///
+/// Returns `HEGEL_OK`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hegel_settings_set_observability(
+    ctx: *mut HegelContext,
+    s: *mut HegelSettings,
+    observability: bool,
+) -> hegel_result_t {
+    clear_last_error(ctx);
+    let handle = match unsafe { settings_mut(ctx, s, "hegel_settings_set_observability") } {
+        Ok(h) => h,
+        Err(rc) => return rc,
+    };
+    handle.inner = handle.inner.clone().observability(observability);
+    HEGEL_OK
+}
+
+/// Parameters:
+/// `phases`: A bitwise OR of `hegel_phase_t` values naming the phases whose
+///   test cases are observed. The default is `HEGEL_PHASE_GENERATE |
+///   HEGEL_PHASE_TARGET`. `HEGEL_PHASE_EXPLICIT` has no effect here. Replays
+///   are never observed, including the final replay of the minimal failing
+///   case and a reproduction from a failure blob.
+///
+/// Returns `HEGEL_OK`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hegel_settings_set_observability_phases(
+    ctx: *mut HegelContext,
+    s: *mut HegelSettings,
+    phases: u32,
+) -> hegel_result_t {
+    clear_last_error(ctx);
+    let handle = match unsafe { settings_mut(ctx, s, "hegel_settings_set_observability_phases") } {
+        Ok(h) => h,
+        Err(rc) => return rc,
+    };
+    handle.inner = handle
+        .inner
+        .clone()
+        .observability_phases(phases_from_bits(phases));
     HEGEL_OK
 }
 
@@ -2470,6 +2523,59 @@ fn phases_bits(phases: &[Phase]) -> u32 {
 }
 
 /// Parameters:
+/// `out`: Receives whether observability file output is enabled.
+///
+/// Returns `HEGEL_OK`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hegel_settings_get_observability(
+    ctx: *mut HegelContext,
+    s: *const HegelSettings,
+    out: *mut bool,
+) -> hegel_result_t {
+    clear_last_error(ctx);
+    let handle = match unsafe { settings_ref(ctx, s, "hegel_settings_get_observability") } {
+        Ok(h) => h,
+        Err(rc) => return rc,
+    };
+    if out.is_null() {
+        set_last_error(
+            ctx,
+            "hegel_settings_get_observability: out parameter is null",
+        );
+        return HEGEL_E_INVALID_ARG;
+    }
+    unsafe { *out = handle.inner.observability };
+    HEGEL_OK
+}
+
+/// Parameters:
+/// `out`: Receives the observed phases as a bitwise OR of `hegel_phase_t`
+///   values.
+///
+/// Returns `HEGEL_OK`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hegel_settings_get_observability_phases(
+    ctx: *mut HegelContext,
+    s: *const HegelSettings,
+    out: *mut u32,
+) -> hegel_result_t {
+    clear_last_error(ctx);
+    let handle = match unsafe { settings_ref(ctx, s, "hegel_settings_get_observability_phases") } {
+        Ok(h) => h,
+        Err(rc) => return rc,
+    };
+    if out.is_null() {
+        set_last_error(
+            ctx,
+            "hegel_settings_get_observability_phases: out parameter is null",
+        );
+        return HEGEL_E_INVALID_ARG;
+    }
+    unsafe { *out = phases_bits(&handle.inner.observability_phases) };
+    HEGEL_OK
+}
+
+/// Parameters:
 /// `out`: Receives the suppressed health checks as a bitwise OR of
 ///   `hegel_health_check_t` values, as resolved from the profile and any
 ///   `hegel_settings_set_suppress_health_check` call.
@@ -2901,26 +3007,26 @@ pub unsafe extern "C" fn hegel_remove_observability_callback(
     HEGEL_OK
 }
 
-/// Whether any thread has registered a listener or file observations are enabled.
-/// A run's private observation callback is local to that run.
+/// Whether any thread has registered a listener, or `HEGEL_OBSERVABILITY` or
+/// `HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER` turns on file output for the
+/// process. A run's private observation callback is local to that run, and
+/// an `observability` setting from a profile or
+/// `hegel_settings_set_observability` applies only to the runs that use it,
+/// so this can be false for a run that writes files. To know whether one
+/// test case is observed, use `hegel_test_case_wants_observation`.
 ///
-/// On native builds, setting `HEGEL_EXPERIMENTAL_OBSERVABILITY` appends one
-/// JSON object per line to `.hegel/observed/YYYY-MM-DD_testcases.jsonl`
-/// and run statistics to `YYYY-MM-DD_info.jsonl` in the same directory.
-/// Dates use UTC. The first write each day removes files more than eight days
-/// old. Setting `HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER` also enables
-/// file output and omits line coverage. Set
+/// On native builds, file output appends one JSON object per line to
+/// `.hegel/observed/YYYY-MM-DD_testcases.jsonl` and run statistics to
+/// `YYYY-MM-DD_info.jsonl` in the same directory. Dates use UTC. The first
+/// write each day removes files more than eight days old.
+/// `HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER` omits line coverage. Set
 /// `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES` to include choice nodes and
-/// spans in observed cases. `HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES` lists
-/// the phases to record, separated by commas: any of `reproduce`, `reuse`,
-/// `generate`, `target` and `shrink`, or `none`. The default is
-/// `generate,target`. `hegel_settings_new` fails on an unknown name. Set these
-/// environment variables before the first run, standalone replay, or
-/// observability query. The engine caches them for the process.
-/// Browser builds deliver records through callbacks.
+/// spans in observed cases. For this function and these two variables, the
+/// engine reads the environment once per process, before the first run or
+/// observability query. Browser builds deliver records through callbacks.
 #[unsafe(no_mangle)]
 pub extern "C" fn hegel_observability_enabled() -> bool {
-    observability::listeners_enabled() || observability::file_enabled()
+    observability::listeners_enabled() || observability::env_enabled()
 }
 
 /// Register a run-scoped JSON observation callback before requesting the first
@@ -2937,12 +3043,11 @@ pub extern "C" fn hegel_observability_enabled() -> bool {
 /// and target scores. Failures can include diagnostics and a
 /// `metadata.reproduction_blob` accepted by `hegel_run_start_blob`.
 /// `metadata.phase` is the phase the case ran in. The engine records cases
-/// from the phases in `HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES` (see
-/// `hegel_observability_enabled`) and the minimal failing case, whose
-/// `how_generated` is `minimal failing test case`. It never records replays of
-/// a failure it has already found. A shrink case has one timing entry,
-/// `shrink`, and the minimal failing case has one, `final replay`; each is the
-/// time from handoff to completion. The phase durations in the run statistics
+/// from the run's `observability_phases` (see
+/// `hegel_settings_set_observability_phases`). It never records replays,
+/// including the final replay of the minimal failing case and a reproduction
+/// from a failure blob. A shrink case has one timing entry, `shrink`, the time
+/// from handoff to completion. The phase durations in the run statistics
 /// include engine work between cases, and cover every phase, recorded or not.
 /// After the last case, an `info` record summarizes phase durations and
 /// outcomes, generation event frequencies,
@@ -3039,7 +3144,7 @@ pub unsafe extern "C" fn hegel_next_test_case(
                 let mut output = run.output.case(ds.should_capture());
                 if run.observations.enabled() {
                     let case = observability::Case::new(
-                        *run.exchange.phase.lock(),
+                        run.exchange.observed_phase(),
                         &run.observations,
                         Some(Arc::clone(&run.exchange)),
                     );
@@ -3238,15 +3343,7 @@ pub unsafe extern "C" fn hegel_test_case_from_blob(
         );
         return HEGEL_E_INVALID_ARG;
     };
-    let mut output = CaseOutput::replay(&settings);
-    let observations = observability::Observations::new(handle);
-    if observations.enabled() {
-        let mut case =
-            observability::Case::new(crate::exchange::RunPhase::Reproduce, &observations, None);
-        case.standalone = Some(observations);
-        output.wants_detail |= case.recorded;
-        output.observation = Some(Box::new(Mutex::new(case)));
-    }
+    let output = CaseOutput::replay(&settings);
     let tc = handle_from_family(new_family(ds, handle.reporter(&settings.output), output));
     unsafe { *out_test_case = tc };
     HEGEL_OK
@@ -3313,7 +3410,7 @@ pub unsafe extern "C" fn hegel_test_case_wants_output(
         set_last_error(ctx, "hegel_test_case_wants_output: out parameter is null");
         return HEGEL_E_INVALID_ARG;
     }
-    unsafe { *out_wants_output = tc.family.output.wanted() };
+    unsafe { *out_wants_output = tc.family.output.wants_output() };
     HEGEL_OK
 }
 
@@ -3346,6 +3443,37 @@ pub unsafe extern "C" fn hegel_test_case_wants_detail(
         return HEGEL_E_INVALID_ARG;
     }
     unsafe { *out_wants_detail = tc.family.output.wants_detail };
+    HEGEL_OK
+}
+
+/// Writes into `*out_wants_observation` whether the engine will record this
+/// test case for observability, so the frontend should pass its arguments
+/// and coverage to `hegel_test_case_set_observation_data`. It depends on the
+/// run's `observability` and `observability_phases` settings and on the
+/// registered observability callbacks. True implies
+/// `hegel_test_case_wants_output`. Read it once at case start.
+///
+/// Returns `HEGEL_OK`, or `HEGEL_E_INVALID_ARG` for a NULL
+/// `out_wants_observation`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hegel_test_case_wants_observation(
+    ctx: *mut HegelContext,
+    tc: *const HegelTestCase,
+    out_wants_observation: *mut bool,
+) -> hegel_result_t {
+    clear_last_error(ctx);
+    let (tc, _guard) = match unsafe { tc_guard(ctx, "hegel_test_case_wants_observation", tc) } {
+        Ok(pair) => pair,
+        Err(rc) => return rc,
+    };
+    if out_wants_observation.is_null() {
+        set_last_error(
+            ctx,
+            "hegel_test_case_wants_observation: out parameter is null",
+        );
+        return HEGEL_E_INVALID_ARG;
+    }
+    unsafe { *out_wants_observation = tc.family.output.observed() };
     HEGEL_OK
 }
 
@@ -7506,15 +7634,12 @@ pub unsafe extern "C" fn hegel_test_case_set_observation_data(
         Ok(pair) => pair,
         Err(rc) => return rc,
     };
-    let Some(case) = tc
-        .family
-        .output
-        .observation
-        .as_ref()
-        .filter(|case| case.lock().recorded)
-    else {
+    let Some(case) = tc.family.output.observation.as_ref() else {
         return HEGEL_OK;
     };
+    if !tc.family.output.observed() {
+        return HEGEL_OK;
+    }
     let Some(arguments) = (unsafe { arguments.as_str() })
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(s).ok())
@@ -8880,7 +9005,7 @@ pub unsafe extern "C" fn hegel_mark_complete(
             if summary.as_deref().is_some_and(|s| s.contains(['\n', '\r'])) {
                 return fail("summary must be a single line");
             }
-            if output.wanted() && summary.as_deref().is_none_or(str::is_empty) {
+            if output.wants_output() && summary.as_deref().is_none_or(str::is_empty) {
                 return fail(
                     "summary is required: hegel_test_case_wants_output is true for this test case",
                 );

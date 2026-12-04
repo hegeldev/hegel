@@ -1,6 +1,5 @@
 use super::statistics::Statistics;
 use super::*;
-use crate::exchange::RunPhase;
 use crate::native::HashMap;
 use crate::native::core::choices::{BooleanChoice, IntegerChoice};
 use crate::native::core::{BytesChoice, FloatChoice, RealizedStream, StringChoice};
@@ -127,7 +126,7 @@ fn floating_point_choices_round_trip_through_serialized_records() {
 fn report_groups_phase_outcomes_and_counts_each_event_once_per_case() {
     let start = crate::sys::Instant::now().unwrap();
     let at = |millis| Some(start + core::time::Duration::from_millis(millis));
-    let mut stats = Statistics::new(crate::exchange::RunPhase::Reuse, at(0));
+    let mut stats = Statistics::new(Some(Phase::Reuse), at(0));
     let targets = HashMap::default();
     stats.record(
         Status::Interesting,
@@ -137,7 +136,7 @@ fn report_groups_phase_outcomes_and_counts_each_event_once_per_case() {
         &[],
         &targets,
     );
-    stats.enter(crate::exchange::RunPhase::Generate, at(250));
+    stats.enter(Some(Phase::Generate), at(250));
     let events = [("seen".into(), None), ("seen".into(), None)];
     stats.record(Status::Invalid, None, 0.0001, 0., &events, &targets);
     stats.record(
@@ -148,12 +147,12 @@ fn report_groups_phase_outcomes_and_counts_each_event_once_per_case() {
         &[],
         &targets,
     );
-    stats.enter(crate::exchange::RunPhase::Target, at(1000));
+    stats.enter(Some(Phase::Target), at(1000));
     stats.record(Status::Interesting, Some("third"), 0.009, 0., &[], &targets);
-    stats.enter(crate::exchange::RunPhase::Shrink, at(2000));
+    stats.enter(Some(Phase::Shrink), at(2000));
     stats.record(Status::Interesting, Some("third"), 0.001, 0., &[], &targets);
     stats.shrinks = 1;
-    stats.enter(crate::exchange::RunPhase::Final, at(2500));
+    stats.enter(None, at(2500));
     assert_eq!(
         stats.describe(None, at(3250)),
         r#"  - during reuse phase (0.2500 seconds):
@@ -179,7 +178,7 @@ fn report_groups_phase_outcomes_and_counts_each_event_once_per_case() {
 
 #[test]
 fn typical_runtimes_exclude_the_slowest_and_fastest_five_percent() {
-    let mut stats = Statistics::new(crate::exchange::RunPhase::Generate, None);
+    let mut stats = Statistics::new(Some(Phase::Generate), None);
     for n in (0..=20).rev() {
         stats.record(
             Status::Valid,
@@ -202,7 +201,7 @@ fn typical_runtimes_exclude_the_slowest_and_fastest_five_percent() {
 
 #[test]
 fn target_report_uses_the_highest_valid_score_and_quotes_labels() {
-    let mut stats = Statistics::new(crate::exchange::RunPhase::Generate, None);
+    let mut stats = Statistics::new(Some(Phase::Generate), None);
     let mut targets = HashMap::default();
     for (status, value) in [
         (Status::Valid, -1.0),
@@ -226,7 +225,7 @@ fn target_report_uses_the_highest_valid_score_and_quotes_labels() {
 
 #[test]
 fn report_orders_multiple_targets_and_reports_the_shrink_limit() {
-    let mut stats = Statistics::new(crate::exchange::RunPhase::Shrink, None);
+    let mut stats = Statistics::new(Some(Phase::Shrink), None);
     let mut targets = HashMap::default();
     targets.insert("a'\"\\\n\r\t\u{7f}".into(), 123456.);
     targets.insert("zero".into(), -0.);
@@ -253,15 +252,31 @@ fn generate_and_target_cases_are_recorded_by_default() {
     let observations = Observations::new(&crate::HegelSettings::from_settings(
         crate::settings::Settings::base(false),
     ));
-    for phase in RunPhase::ALL {
+    for phase in [
+        None,
+        Some(Phase::Explicit),
+        Some(Phase::Reuse),
+        Some(Phase::Generate),
+        Some(Phase::Target),
+        Some(Phase::Shrink),
+    ] {
         let recorded = Case::new(phase, &observations, None).recorded;
         assert_eq!(
             recorded,
-            matches!(
-                phase,
-                RunPhase::Generate | RunPhase::Target | RunPhase::Final
-            ),
+            matches!(phase, Some(Phase::Generate | Phase::Target)),
             "{phase:?}"
         );
     }
+}
+
+#[test]
+fn a_test_without_a_class_is_named_by_its_function() {
+    let mut settings = crate::HegelSettings::from_settings(crate::settings::Settings::base(false));
+    settings.test_location = Some(crate::antithesis::TestLocation {
+        function: "standalone".into(),
+        class: String::new(),
+        file: "test.rs".into(),
+        begin_line: 1,
+    });
+    assert_eq!(Observations::new(&settings).property(), "standalone");
 }

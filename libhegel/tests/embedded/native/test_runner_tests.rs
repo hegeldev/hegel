@@ -603,7 +603,7 @@ fn filter_too_much_fires_on_an_exhausted_space() {
 fn statistics_report_the_invalid_budget_when_generation_stops_after_one_valid_case() {
     let exchange = CaseExchange::new();
     *exchange.statistics.lock() = Some(crate::observability::statistics::Statistics::new(
-        crate::exchange::RunPhase::Generate,
+        Some(crate::settings::Phase::Generate),
         None,
     ));
     let settings = Settings::new()
@@ -2131,7 +2131,7 @@ fn run_main_stops_shrinking_when_budget_is_exhausted() {
         .derandomize(true);
     let exchange = CaseExchange::new();
     *exchange.statistics.lock() = Some(crate::observability::statistics::Statistics::new(
-        crate::exchange::RunPhase::Generate,
+        Some(crate::settings::Phase::Generate),
         None,
     ));
     let exploration = crate::exchange::drive(
@@ -3659,7 +3659,7 @@ fn history_records_raw_displacements_and_shrink_accepts() {
         async |ctx| {
             *ctx.exchange.statistics.lock() =
                 Some(crate::observability::statistics::Statistics::new(
-                    crate::exchange::RunPhase::Shrink,
+                    Some(crate::settings::Phase::Shrink),
                     None,
                 ));
             let origin = "Panic: bug";
@@ -9512,7 +9512,7 @@ fn a_graph_shrink_accept_is_installed_and_reported_at_debug_verbosity() {
         async |ctx| {
             *ctx.exchange.statistics.lock() =
                 Some(crate::observability::statistics::Statistics::new(
-                    crate::exchange::RunPhase::Shrink,
+                    Some(crate::settings::Phase::Shrink),
                     None,
                 ));
             let witness = interesting_at("Panic: bug", vec![bool_node(true)]);
