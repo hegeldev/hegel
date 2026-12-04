@@ -5,6 +5,7 @@ use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{Map, Value, json};
@@ -105,12 +106,16 @@ static ENVIRONMENT: crate::sys::sync::Lazy<Environment> = crate::sys::sync::Lazy
             && (!coverage || crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY")),
         choices: crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES"),
         coverage,
-        phases: crate::sys::env_var("HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES")
-            .as_deref()
-            .unwrap_or("generate,target")
-            .split(',')
-            .filter_map(|phase| RunPhase::parse(phase.trim()))
-            .collect(),
+        phases: crate::settings::env_list(
+            crate::sys::env_var,
+            "HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES",
+        )
+        .map_or(vec![RunPhase::Generate, RunPhase::Target], |items| {
+            items
+                .iter()
+                .filter_map(|item| RunPhase::parse_observable(item))
+                .collect()
+        }),
     }
 });
 
@@ -290,6 +295,9 @@ pub(crate) struct Case {
     property: String,
     run_start: f64,
     phase: RunPhase,
+    /// Whether this case's phase is recorded. The statistics count every
+    /// case either way.
+    pub recorded: bool,
     choices: bool,
     pub arguments: Map<String, Value>,
     pub coverage: Option<BTreeMap<String, Vec<u64>>>,
@@ -307,6 +315,7 @@ impl Case {
     ) -> Self {
         Self {
             phase,
+            recorded: phase == RunPhase::Final || ENVIRONMENT.phases.contains(&phase),
             host: HostData::default(),
             property: observations.property().into(),
             run_start: observations.start,
@@ -351,7 +360,7 @@ impl Case {
                 );
             }
         }
-        if !minimal && !ENVIRONMENT.phases.contains(&self.phase) {
+        if !minimal && !self.recorded {
             return;
         }
         record["arguments"] = Value::Object(

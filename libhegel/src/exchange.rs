@@ -29,7 +29,7 @@ use crate::sys::sync::Mutex;
 /// A data source handed across the exchange, one per test case.
 pub(crate) type BoxedDataSource = Box<dyn DataSource + Send + Sync>;
 
-/// The stage of a run that a test case executes in.
+/// The phase of a run that a test case runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RunPhase {
     Reproduce,
@@ -70,11 +70,15 @@ impl RunPhase {
         }
     }
 
-    pub(crate) fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|phase| phase.name() == name)
+    /// A phase name `HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES` accepts. Replay
+    /// phases are not accepted because the engine never records them.
+    pub(crate) fn parse_observable(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|phase| phase.name() == name && !phase.is_replay())
     }
 
-    /// Replays of an already-found failure, which generate nothing new.
+    /// Whether the phase replays a failure the engine already found.
     pub(crate) fn is_replay(self) -> bool {
         matches!(
             self,
