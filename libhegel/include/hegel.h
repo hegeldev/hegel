@@ -1860,8 +1860,9 @@ hegel_string_t hegel_context_last_error(const hegel_context_t *ctx);
    comma-separated check names (`filter_too_much`, `too_slow`,
    `test_cases_too_large`, `large_initial_test_case`), `all` for every
    check, or `none` for no checks.
- - `HEGEL_OBSERVABILITY`: `true`, `1` or `yes`, or `false`, `0` or `no`,
-   the `observability` value.
+ - `HEGEL_OBSERVABILITY`: `default`, `true` or `1` writes observability
+   records to `.hegel/observed/`; `disabled` writes none; any other value
+   is the directory to write them to.
  - `HEGEL_OBSERVABILITY_PHASES`: the `observability_phases` value as
    comma-separated phase names, as for `HEGEL_PHASES`.
 
@@ -2104,16 +2105,20 @@ hegel_result_t hegel_settings_set_phases(hegel_context_t *ctx,
 
 /*
  Parameters:
- `observability`: Write a JSON record of each observed test case to
-   `.hegel/observed/YYYY-MM-DD_testcases.jsonl` and the run statistics to
-   `YYYY-MM-DD_info.jsonl`. Off by default. Observability callbacks
+ `observability`: Where to write a JSON record of each observed test case,
+   in `YYYY-MM-DD_testcases.jsonl`, and the run statistics, in
+   `YYYY-MM-DD_info.jsonl`. NULL sets it to the default, writing no files,
+   including resetting a value the handle already carries. `""` writes to
+   `./.hegel/observed/`. Anything else is used as the directory, which
+   will be created if it does not already exist. Observability callbacks
    receive records either way.
 
- Returns `HEGEL_OK`.
+ Returns `HEGEL_OK`, or `HEGEL_E_INVALID_ARG` if `observability` is not
+ valid UTF-8.
  */
 hegel_result_t hegel_settings_set_observability(hegel_context_t *ctx,
                                                 hegel_settings_t *s,
-                                                bool observability);
+                                                const hegel_string_t *observability);
 
 /*
  Parameters:
@@ -2334,13 +2339,18 @@ hegel_result_t hegel_settings_get_phases(hegel_context_t *ctx,
 
 /*
  Parameters:
- `out`: Receives whether observability file output is enabled.
+ `out`: Receives NULL when no files are written, a pointer to an empty
+   string for `./.hegel/observed/`, or a pointer to the directory string.
+   The string borrows the handle and stays valid until the next
+   `hegel_settings_set_observability` call on it, the next
+   `hegel_settings_set_from_string` call on it that sets `observability`,
+   or `hegel_settings_free`.
 
  Returns `HEGEL_OK`.
  */
 hegel_result_t hegel_settings_get_observability(hegel_context_t *ctx,
                                                 const hegel_settings_t *s,
-                                                bool *out);
+                                                const hegel_string_t **out);
 
 /*
  Parameters:

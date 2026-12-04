@@ -57,7 +57,8 @@ use alloc::vec::Vec;
 
 use crate::config::{self, ConfigFile};
 use crate::settings::{
-    Backend, Database, HealthCheck, NondeterminismStrictness, Phase, Settings, Verbosity,
+    Backend, Database, HealthCheck, NondeterminismStrictness, Observability, Phase, Settings,
+    Verbosity,
 };
 use crate::sys::sync::{Lazy, Mutex};
 
@@ -101,7 +102,7 @@ pub(crate) struct ProfileDelta {
     pub(crate) backend: Option<Backend>,
     pub(crate) nondeterminism_strictness: Option<NondeterminismStrictness>,
     pub(crate) unbounded_choices: Option<bool>,
-    pub(crate) observability: Option<bool>,
+    pub(crate) observability: Option<Observability>,
     pub(crate) observability_phases: Option<Vec<Phase>>,
 }
 
@@ -150,8 +151,8 @@ impl ProfileDelta {
         if let Some(v) = self.unbounded_choices {
             settings.unbounded_choices = v;
         }
-        if let Some(v) = self.observability {
-            settings.observability = v;
+        if let Some(v) = &self.observability {
+            settings.observability = v.clone();
         }
         if let Some(v) = &self.observability_phases {
             settings.observability_phases = v.clone();
@@ -177,7 +178,7 @@ impl ProfileDelta {
             backend: Some(settings.backend),
             nondeterminism_strictness: Some(settings.nondeterminism_strictness),
             unbounded_choices: Some(settings.unbounded_choices),
-            observability: Some(settings.observability),
+            observability: Some(settings.observability.clone()),
             observability_phases: Some(settings.observability_phases.clone()),
         }
     }

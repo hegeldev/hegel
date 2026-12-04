@@ -105,8 +105,12 @@ static ENVIRONMENT: crate::sys::sync::Lazy<Environment> = crate::sys::sync::Lazy
     let coverage = !crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER");
     Environment {
         file: !cfg!(target_family = "wasm") && !coverage,
-        setting: crate::sys::env_var("HEGEL_OBSERVABILITY")
-            .is_some_and(|value| crate::settings::parse_bool(&value) == Some(true)),
+        setting: crate::sys::env_var("HEGEL_OBSERVABILITY").is_some_and(|value| {
+            !value.is_empty()
+                && crate::settings::Observability::parse(&value)
+                    .dir()
+                    .is_some()
+        }),
         choices: crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES"),
         coverage,
     }
@@ -445,7 +449,8 @@ pub(crate) struct Observations {
     pub callback: Output,
     property: Option<String>,
     start: f64,
-    file: bool,
+    /// The directory records are written to, or `None` for no files.
+    dir: Option<String>,
     phases: Vec<crate::settings::Phase>,
 }
 
@@ -466,13 +471,19 @@ impl Observations {
             callback: Output::none(),
             property,
             start: crate::sys::unix_seconds(),
-            file: file_enabled() || (!cfg!(target_family = "wasm") && settings.inner.observability),
+            dir: settings
+                .inner
+                .observability
+                .dir()
+                .or_else(|| file_enabled().then_some(".hegel/observed"))
+                .filter(|_| !cfg!(target_family = "wasm"))
+                .map(str::to_string),
             phases: settings.inner.observability_phases.clone(),
         }
     }
 
     pub fn enabled(&self) -> bool {
-        self.file || self.callback.has_destination() || listeners_enabled()
+        self.dir.is_some() || self.callback.has_destination() || listeners_enabled()
     }
 
     fn property(&self) -> &str {
@@ -506,11 +517,13 @@ impl Observations {
             notify_listeners(&line);
         }
         #[cfg(not(target_family = "wasm"))]
-        if self.file
-            && write_record(".hegel/observed", crate::sys::unix_seconds(), _kind, &line).is_err()
-        {
-            crate::sys::stderr_line("Failed to append an observability record in .hegel/observed");
-            self.file = false;
+        if let Some(dir) = &self.dir {
+            if write_record(dir, crate::sys::unix_seconds(), _kind, &line).is_err() {
+                crate::sys::stderr_line(&format!(
+                    "Failed to append an observability record in {dir}"
+                ));
+                self.dir = None;
+            }
         }
     }
 }
@@ -518,15 +531,19 @@ impl Observations {
 #[cfg(not(target_family = "wasm"))]
 fn write_record(dir: &str, seconds: f64, kind: &str, line: &str) -> Result<(), crate::sys::Error> {
     use crate::sys::{fs, sync::Mutex};
-    static LAST_DAY: Mutex<Option<i64>> = Mutex::new(None);
+    // The directory and day whose old files were last pruned.
+    static LAST_PRUNED: Mutex<Option<(String, i64)>> = Mutex::new(None);
     let day = (seconds as i64).div_euclid(86400);
     let date = |day| {
         let date = crate::native::draws::special::civil_from_days(day);
         format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)
     };
-    let mut last_day = LAST_DAY.lock();
+    let mut last_pruned = LAST_PRUNED.lock();
     fs::create_dir_all(dir)?;
-    if *last_day != Some(day) {
+    if last_pruned
+        .as_ref()
+        .is_none_or(|(d, last)| d != dir || *last != day)
+    {
         let cutoff = date(day - 8);
         for name in fs::read_dir(dir)? {
             if let Some(prefix) = name
@@ -547,7 +564,7 @@ fn write_record(dir: &str, seconds: f64, kind: &str, line: &str) -> Result<(), c
                 }
             }
         }
-        *last_day = Some(day);
+        *last_pruned = Some((dir.to_string(), day));
     }
     fs::append(
         &format!("{dir}/{}_{kind}.jsonl", date(day)),

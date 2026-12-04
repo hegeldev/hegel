@@ -713,7 +713,11 @@ fn the_observability_setting_writes_files_but_not_standalone_replays() {
         .iter()
         .find_map(|r| r["metadata"]["reproduction_blob"].as_str())
         .unwrap();
-    for writable in [true, false] {
+    for (value, observed, writable) in [
+        ("1", ".hegel/observed", true),
+        ("records/observed", "records/observed", true),
+        ("1", ".hegel/observed", false),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         if !writable {
             std::fs::write(dir.path().join(".hegel"), "").unwrap();
@@ -726,14 +730,14 @@ fn the_observability_setting_writes_files_but_not_standalone_replays() {
             ])
             .current_dir(dir.path())
             .env(CHILD, blob)
-            .env("HEGEL_OBSERVABILITY", "1")
+            .env("HEGEL_OBSERVABILITY", value)
             .env_remove("HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER")
             .output()
             .unwrap();
         assert!(output.status.success());
         if writable {
             let mut cases = 0;
-            for entry in std::fs::read_dir(dir.path().join(".hegel/observed")).unwrap() {
+            for entry in std::fs::read_dir(dir.path().join(observed)).unwrap() {
                 let path = entry.unwrap().path();
                 for line in std::fs::read_to_string(&path).unwrap().lines() {
                     let row: Value = serde_json::from_str(line).unwrap();
@@ -749,7 +753,7 @@ fn the_observability_setting_writes_files_but_not_standalone_replays() {
             assert!(
                 String::from_utf8(output.stderr)
                     .unwrap()
-                    .contains("Failed to append")
+                    .contains("Failed to append an observability record in .hegel/observed")
             );
         }
     }

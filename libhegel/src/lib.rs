@@ -265,7 +265,8 @@ use crate::native::printer::{Printer, PrinterError, Target as PrinterTarget};
 use crate::native::reflow::{ReflowOptions, reflow};
 use crate::native::zone_source::{ZoneData, ZoneSource};
 use crate::settings::{
-    Backend, Database, HealthCheck, NondeterminismStrictness, Output, Phase, Settings, Verbosity,
+    Backend, Database, HealthCheck, NondeterminismStrictness, Observability, Output, Phase,
+    Settings, Verbosity,
 };
 use crate::tzdata::tzif::ZoneType;
 
@@ -816,6 +817,11 @@ pub struct HegelSettings {
     /// `hegel_settings_set_database` so the getter can hand out a borrowed
     /// pointer.
     database_c: Option<StoredString>,
+    /// The observability value as `hegel_settings_get_observability`
+    /// reports it: `None` for disabled, an empty string for the default
+    /// directory, else the path. Kept in step with `inner.observability`
+    /// like `database_c`.
+    observability_c: Option<StoredString>,
     /// Where the test under these settings lives, for reporting its verdict
     /// to Antithesis. Like the database key, per-test identity rather than
     /// a setting: not part of `Settings` and not snapshotted into profiles.
@@ -828,10 +834,21 @@ impl HegelSettings {
             inner,
             database_key: None,
             database_c: None,
+            observability_c: None,
             test_location: None,
         };
         settings.sync_database_c();
+        settings.sync_observability_c();
         settings
+    }
+
+    /// Bring `observability_c` in step with `inner.observability`.
+    fn sync_observability_c(&mut self) {
+        self.observability_c = match &self.inner.observability {
+            Observability::Disabled => None,
+            Observability::Default => Some(String::new().into()),
+            Observability::Path(path) => Some(path.clone().into()),
+        };
     }
 
     /// Bring `database_c` in step with `inner.database`.
@@ -1466,8 +1483,9 @@ fn cstring_lossy(s: &str) -> CString {
 ///   comma-separated check names (`filter_too_much`, `too_slow`,
 ///   `test_cases_too_large`, `large_initial_test_case`), `all` for every
 ///   check, or `none` for no checks.
-/// - `HEGEL_OBSERVABILITY`: `true`, `1` or `yes`, or `false`, `0` or `no`,
-///   the `observability` value.
+/// - `HEGEL_OBSERVABILITY`: `default`, `true` or `1` writes observability
+///   records to `.hegel/observed/`; `disabled` writes none; any other value
+///   is the directory to write them to.
 /// - `HEGEL_OBSERVABILITY_PHASES`: the `observability_phases` value as
 ///   comma-separated phase names, as for `HEGEL_PHASES`.
 ///
@@ -2038,24 +2056,44 @@ fn phases_from_bits(bits: u32) -> Vec<Phase> {
 }
 
 /// Parameters:
-/// `observability`: Write a JSON record of each observed test case to
-///   `.hegel/observed/YYYY-MM-DD_testcases.jsonl` and the run statistics to
-///   `YYYY-MM-DD_info.jsonl`. Off by default. Observability callbacks
+/// `observability`: Where to write a JSON record of each observed test case,
+///   in `YYYY-MM-DD_testcases.jsonl`, and the run statistics, in
+///   `YYYY-MM-DD_info.jsonl`. NULL sets it to the default, writing no files,
+///   including resetting a value the handle already carries. `""` writes to
+///   `./.hegel/observed/`. Anything else is used as the directory, which
+///   will be created if it does not already exist. Observability callbacks
 ///   receive records either way.
 ///
-/// Returns `HEGEL_OK`.
+/// Returns `HEGEL_OK`, or `HEGEL_E_INVALID_ARG` if `observability` is not
+/// valid UTF-8.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hegel_settings_set_observability(
     ctx: *mut HegelContext,
     s: *mut HegelSettings,
-    observability: bool,
+    observability: *const hegel_string_t,
 ) -> hegel_result_t {
     clear_last_error(ctx);
     let handle = match unsafe { settings_mut(ctx, s, "hegel_settings_set_observability") } {
         Ok(h) => h,
         Err(rc) => return rc,
     };
-    handle.inner = handle.inner.clone().observability(observability);
+    let value = if observability.is_null() {
+        Observability::Disabled
+    } else {
+        match unsafe { (*observability).as_str() } {
+            Ok("") => Observability::Default,
+            Ok(path) => Observability::Path(path.to_string()),
+            Err(_) => {
+                set_last_error(
+                    ctx,
+                    "hegel_settings_set_observability: path is not valid UTF-8",
+                );
+                return HEGEL_E_INVALID_ARG;
+            }
+        }
+    };
+    handle.inner = handle.inner.clone().observability(value);
+    handle.sync_observability_c();
     HEGEL_OK
 }
 
@@ -2204,6 +2242,9 @@ pub unsafe extern "C" fn hegel_settings_set_from_string(
             delta.apply(&mut handle.inner);
             if delta.database.is_some() {
                 handle.sync_database_c();
+            }
+            if delta.observability.is_some() {
+                handle.sync_observability_c();
             }
             HEGEL_OK
         }
@@ -2523,14 +2564,19 @@ fn phases_bits(phases: &[Phase]) -> u32 {
 }
 
 /// Parameters:
-/// `out`: Receives whether observability file output is enabled.
+/// `out`: Receives NULL when no files are written, a pointer to an empty
+///   string for `./.hegel/observed/`, or a pointer to the directory string.
+///   The string borrows the handle and stays valid until the next
+///   `hegel_settings_set_observability` call on it, the next
+///   `hegel_settings_set_from_string` call on it that sets `observability`,
+///   or `hegel_settings_free`.
 ///
 /// Returns `HEGEL_OK`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hegel_settings_get_observability(
     ctx: *mut HegelContext,
     s: *const HegelSettings,
-    out: *mut bool,
+    out: *mut *const hegel_string_t,
 ) -> hegel_result_t {
     clear_last_error(ctx);
     let handle = match unsafe { settings_ref(ctx, s, "hegel_settings_get_observability") } {
@@ -2544,7 +2590,14 @@ pub unsafe extern "C" fn hegel_settings_get_observability(
         );
         return HEGEL_E_INVALID_ARG;
     }
-    unsafe { *out = handle.inner.observability };
+    unsafe {
+        *out = handle
+            .observability_c
+            .as_ref()
+            .map_or(ptr::null(), |string| {
+                &string.string as *const hegel_string_t
+            })
+    };
     HEGEL_OK
 }
 

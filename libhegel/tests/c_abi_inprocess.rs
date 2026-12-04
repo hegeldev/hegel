@@ -537,7 +537,7 @@ fn null_handles_are_rejected_without_crashing() {
             HEGEL_E_INVALID_HANDLE
         );
         assert_eq!(
-            hegel_c::hegel_settings_set_observability(ctx, ptr::null_mut(), true),
+            hegel_c::hegel_settings_set_observability(ctx, ptr::null_mut(), ptr::null()),
             HEGEL_E_INVALID_HANDLE
         );
         assert_eq!(
@@ -904,6 +904,11 @@ fn settings_string_setters_handle_bad_input() {
         assert!(last_error(ctx).contains("not valid UTF-8"));
         assert_eq!(
             hegel_settings_set_database_key(ctx, s, &test_string(&bad)),
+            HEGEL_E_INVALID_ARG
+        );
+        assert!(last_error(ctx).contains("not valid UTF-8"));
+        assert_eq!(
+            hegel_c::hegel_settings_set_observability(ctx, s, &test_string(&bad)),
             HEGEL_E_INVALID_ARG
         );
         assert!(last_error(ctx).contains("not valid UTF-8"));
@@ -3999,7 +4004,7 @@ struct SettingsView {
     backend: u32,
     nondeterminism_strictness: u32,
     unbounded_choices: bool,
-    observability: bool,
+    observability: Option<String>,
     observability_phases: u32,
 }
 
@@ -4084,12 +4089,17 @@ unsafe fn read_settings(ctx: *mut HegelContext, s: *const hegel_c::HegelSettings
             s,
             &mut unbounded_choices,
         ));
-        let mut observability = false;
+        let mut observability = ptr::null();
         ok(hegel_c::hegel_settings_get_observability(
             ctx,
             s,
             &mut observability,
         ));
+        let observability = if observability.is_null() {
+            None
+        } else {
+            Some(String::from_utf8_lossy(nullable_bytes(observability.as_ref())).into_owned())
+        };
         let mut observability_phases = 0u32;
         ok(hegel_c::hegel_settings_get_observability_phases(
             ctx,
@@ -4170,13 +4180,29 @@ fn settings_getters_read_back_every_setter() {
         ));
         ok(hegel_c::hegel_settings_set_unbounded_choices(ctx, s, true));
         let view = read_settings(ctx, s);
-        assert!(!view.observability);
+        assert_eq!(view.observability, None);
         assert_eq!(
             view.observability_phases,
             hegel_c::hegel_phase_t::HEGEL_PHASE_GENERATE as u32
                 | hegel_c::hegel_phase_t::HEGEL_PHASE_TARGET as u32
         );
-        ok(hegel_c::hegel_settings_set_observability(ctx, s, true));
+        ok(hegel_c::hegel_settings_set_observability(
+            ctx,
+            s,
+            &"".into(),
+        ));
+        assert_eq!(read_settings(ctx, s).observability.as_deref(), Some(""));
+        ok(hegel_c::hegel_settings_set_observability(
+            ctx,
+            s,
+            ptr::null(),
+        ));
+        assert_eq!(read_settings(ctx, s).observability, None);
+        ok(hegel_c::hegel_settings_set_observability(
+            ctx,
+            s,
+            &"records".into(),
+        ));
         ok(hegel_c::hegel_settings_set_observability_phases(
             ctx,
             s,
@@ -4184,7 +4210,7 @@ fn settings_getters_read_back_every_setter() {
         ));
 
         let view = read_settings(ctx, s);
-        assert!(view.observability);
+        assert_eq!(view.observability.as_deref(), Some("records"));
         assert_eq!(
             view.observability_phases,
             hegel_c::hegel_phase_t::HEGEL_PHASE_ALL as u32
@@ -4251,18 +4277,25 @@ fn settings_set_from_string_reaches_every_setting() {
             ("backend", "urandom"),
             ("nondeterminism_strictness", "warn"),
             ("unbounded_choices", "true"),
-            ("observability", "yes"),
+            ("observability", "default"),
             ("observability_phases", "generate, shrink"),
         ] {
             ok(set_from_string(ctx, s, key, value));
         }
         let view = read_settings(ctx, s);
-        assert!(view.observability);
+        assert_eq!(view.observability.as_deref(), Some(""));
         assert_eq!(
             view.observability_phases,
             hegel_c::hegel_phase_t::HEGEL_PHASE_GENERATE as u32
                 | hegel_c::hegel_phase_t::HEGEL_PHASE_SHRINK as u32
         );
+        ok(set_from_string(ctx, s, "observability", "records"));
+        assert_eq!(
+            read_settings(ctx, s).observability.as_deref(),
+            Some("records")
+        );
+        ok(set_from_string(ctx, s, "observability", "disabled"));
+        assert_eq!(read_settings(ctx, s).observability, None);
         assert_eq!(view.test_cases, 7);
         assert_eq!(
             view.verbosity,
@@ -4346,7 +4379,7 @@ fn settings_set_from_string_rejects_bad_keys_and_values() {
                 "generate,,shrink",
                 "`phases` does not recognise \"\"",
             ),
-            ("observability", "on", "`observability` expects one of"),
+            ("observability", "", "`observability` expects a path"),
             (
                 "observability_phases",
                 "reproduce",
@@ -4757,7 +4790,7 @@ fn settings_getters_reject_null_handles_and_null_outs() {
             hegel_c::hegel_settings_get_observability_phases(ctx, s, ptr::null_mut()),
             HEGEL_E_INVALID_ARG
         );
-        let mut observability = false;
+        let mut observability = ptr::null();
         assert_eq!(
             hegel_c::hegel_settings_get_observability(ctx, null_s, &mut observability),
             HEGEL_E_INVALID_HANDLE
