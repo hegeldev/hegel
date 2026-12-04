@@ -79,7 +79,7 @@ pub(crate) fn parse_health_checks(items: &[&str], what: &str) -> Result<Vec<Heal
 ///
 /// Corresponds to a subset of `hypothesis.Phase` (the `explain` phase is not
 /// yet supported in hegel-rust).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Phase {
     /// Run explicit test cases added via `#[hegel::explicit_test_case]`.
@@ -95,22 +95,34 @@ pub enum Phase {
 }
 
 impl Phase {
-    /// The name vocabulary of the `phases` profile key and the
-    /// `HEGEL_PHASES` variable.
+    /// The name vocabulary of the `phases` and `observability_phases`
+    /// profile keys and their variables.
     pub(crate) fn parse(s: &str) -> Option<Self> {
-        match s {
-            "explicit" => Some(Self::Explicit),
-            "reuse" => Some(Self::Reuse),
-            "generate" => Some(Self::Generate),
-            "target" => Some(Self::Target),
-            "shrink" => Some(Self::Shrink),
-            _ => None,
+        [
+            Self::Explicit,
+            Self::Reuse,
+            Self::Generate,
+            Self::Target,
+            Self::Shrink,
+        ]
+        .into_iter()
+        .find(|phase| phase.name() == s)
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Explicit => "explicit",
+            Self::Reuse => "reuse",
+            Self::Generate => "generate",
+            Self::Target => "target",
+            Self::Shrink => "shrink",
         }
     }
 }
 
-/// The phase list vocabulary shared by the `phases` profile key and the
-/// `HEGEL_PHASES` variable. `what` names the source in the error message.
+/// The phase list vocabulary shared by the `phases` and
+/// `observability_phases` profile keys and their variables. `what` names
+/// the source in the error message.
 pub(crate) fn parse_phases(items: &[&str], what: &str) -> Result<Vec<Phase>, String> {
     items
         .iter()
@@ -324,6 +336,12 @@ pub struct Settings {
     pub(crate) suppress_health_check: Vec<HealthCheck>,
     pub(crate) in_antithesis: bool,
     pub(crate) phases: Vec<Phase>,
+    /// Whether runs write observability records to `.hegel/observed/`. See
+    /// [`Settings::observability`].
+    pub(crate) observability: bool,
+    /// The phases whose test cases are observed. See
+    /// [`Settings::observability_phases`].
+    pub(crate) observability_phases: Vec<Phase>,
     pub(crate) report_multiple_failures: bool,
     /// Whether the generation phase ends once a failure is found. See
     /// [`Settings::stop_on_first_failure`].
@@ -381,6 +399,8 @@ impl Settings {
                 Phase::Target,
                 Phase::Shrink,
             ],
+            observability: false,
+            observability_phases: vec![Phase::Generate, Phase::Target],
             report_multiple_failures: false,
             stop_on_first_failure: true,
             show_statistics: false,
@@ -499,6 +519,24 @@ impl Settings {
         self
     }
 
+    /// Write a JSON record of each observed test case to
+    /// `.hegel/observed/YYYY-MM-DD_testcases.jsonl`, and the run statistics to
+    /// `YYYY-MM-DD_info.jsonl` in the same directory. Off by default.
+    /// Registered observability callbacks receive records either way.
+    pub fn observability(mut self, observability: bool) -> Self {
+        self.observability = observability;
+        self
+    }
+
+    /// Set which phases' test cases are observed. Defaults to
+    /// `[Phase::Generate, Phase::Target]`. Replays are never observed,
+    /// including the final replay of the minimal failing case and a
+    /// reproduction from a failure blob. [`Phase::Explicit`] has no effect here.
+    pub fn observability_phases(mut self, phases: impl IntoIterator<Item = Phase>) -> Self {
+        self.observability_phases = phases.into_iter().collect();
+        self
+    }
+
     /// Suppress one or more health checks so they do not cause test failure.
     ///
     /// Health checks detect common issues like excessive filtering or slow
@@ -580,9 +618,8 @@ impl Settings {
     /// `HEGEL_PRINT_BLOB`, `HEGEL_STOP_ON_FIRST_FAILURE`,
     /// `HEGEL_UNBOUNDED_CHOICES`, `HEGEL_REPORT_MULTIPLE_FAILURES`,
     /// `HEGEL_NONDETERMINISM_STRICTNESS`, `HEGEL_VERBOSITY`,
-    /// `HEGEL_BACKEND`, `HEGEL_PHASES` and `HEGEL_SUPPRESS_HEALTH_CHECK`.
-    /// It also checks the names in `HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES`;
-    /// the observability module reads that variable itself.
+    /// `HEGEL_BACKEND`, `HEGEL_PHASES`, `HEGEL_SUPPRESS_HEALTH_CHECK`,
+    /// `HEGEL_OBSERVABILITY` and `HEGEL_OBSERVABILITY_PHASES`.
     /// Each takes its `hegel.toml` key's vocabulary, with the two lists
     /// given as comma-separated names or `none` for the empty list. Profile
     /// resolution calls this last, so the
@@ -642,6 +679,9 @@ impl Settings {
         if let Some(b) = env_bool(&env, "HEGEL_UNBOUNDED_CHOICES")? {
             self.unbounded_choices = b;
         }
+        if let Some(b) = env_bool(&env, "HEGEL_OBSERVABILITY")? {
+            self.observability = b;
+        }
         if let Some(b) = env_bool(&env, "HEGEL_REPORT_MULTIPLE_FAILURES")? {
             self.report_multiple_failures = b;
         }
@@ -684,14 +724,9 @@ impl Settings {
             self.suppress_health_check =
                 parse_health_checks(&items, "HEGEL_SUPPRESS_HEALTH_CHECK")?;
         }
-        let key = "HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES";
-        for item in env_list(&env, key).unwrap_or_default() {
-            if crate::exchange::RunPhase::parse_observable(&item).is_none() {
-                return Err(format!(
-                    "{key} does not recognise {item:?}. \
-                     Known names: reproduce, reuse, generate, target, shrink"
-                ));
-            }
+        if let Some(items) = env_list(&env, "HEGEL_OBSERVABILITY_PHASES") {
+            let items: Vec<&str> = items.iter().map(String::as_str).collect();
+            self.observability_phases = parse_phases(&items, "HEGEL_OBSERVABILITY_PHASES")?;
         }
         Ok(self)
     }
@@ -706,7 +741,7 @@ fn env_value(env: impl Fn(&str) -> Option<String>, key: &str) -> Option<String> 
 /// The list-valued settings variable `key`: `None` when unset or empty, the
 /// empty list for `none`, and otherwise its comma-separated elements with
 /// the whitespace around each trimmed.
-pub(crate) fn env_list(env: impl Fn(&str) -> Option<String>, key: &str) -> Option<Vec<String>> {
+fn env_list(env: impl Fn(&str) -> Option<String>, key: &str) -> Option<Vec<String>> {
     let value = env_value(env, key)?;
     if value == "none" {
         return Some(Vec::new());

@@ -1,11 +1,11 @@
 pub(crate) mod statistics;
 
-use crate::exchange::{CaseExchange, RunPhase};
+use crate::exchange::CaseExchange;
+use crate::settings::Phase;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
-use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{Map, Value, json};
@@ -93,34 +93,31 @@ pub(super) fn notify_listeners(line: &str) {
 
 struct Environment {
     file: bool,
+    /// `HEGEL_OBSERVABILITY` turned on, for `hegel_observability_enabled`.
+    /// Runs read the setting, which also covers profiles and setters.
+    setting: bool,
     choices: bool,
     coverage: bool,
-    phases: Vec<RunPhase>,
 }
 
 // The environment configures the process. Listener registrations can change between cases.
 static ENVIRONMENT: crate::sys::sync::Lazy<Environment> = crate::sys::sync::Lazy::new(|| {
     let coverage = !crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER");
     Environment {
-        file: !cfg!(target_family = "wasm")
-            && (!coverage || crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY")),
+        file: !cfg!(target_family = "wasm") && !coverage,
+        setting: crate::sys::env_var("HEGEL_OBSERVABILITY")
+            .is_some_and(|value| crate::settings::parse_bool(&value) == Some(true)),
         choices: crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES"),
         coverage,
-        phases: crate::settings::env_list(
-            crate::sys::env_var,
-            "HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES",
-        )
-        .map_or(vec![RunPhase::Generate, RunPhase::Target], |items| {
-            items
-                .iter()
-                .filter_map(|item| RunPhase::parse_observable(item))
-                .collect()
-        }),
     }
 });
 
 pub(super) fn file_enabled() -> bool {
     ENVIRONMENT.file
+}
+
+pub(super) fn env_enabled() -> bool {
+    ENVIRONMENT.file || ENVIRONMENT.setting
 }
 
 fn integer(value: &BigInt) -> Value {
@@ -294,28 +291,29 @@ pub(crate) struct Case {
     pub host: HostData,
     property: String,
     run_start: f64,
-    phase: RunPhase,
+    /// `None` for a replay or a case after the search, which is neither
+    /// recorded nor counted.
+    phase: Option<Phase>,
     /// Whether this case's phase is recorded. The statistics count every
-    /// case either way.
+    /// search case either way.
     pub recorded: bool,
     choices: bool,
     pub arguments: Map<String, Value>,
     pub coverage: Option<BTreeMap<String, Vec<u64>>>,
     pub notes: Vec<String>,
     pub record: Value,
-    pub standalone: Option<Observations>,
     exchange: Option<Arc<CaseExchange>>,
 }
 
 impl Case {
     pub fn new(
-        phase: RunPhase,
+        phase: Option<Phase>,
         observations: &Observations,
         exchange: Option<Arc<CaseExchange>>,
     ) -> Self {
         Self {
             phase,
-            recorded: phase == RunPhase::Final || ENVIRONMENT.phases.contains(&phase),
+            recorded: phase.is_some_and(|p| observations.phases.contains(&p)),
             host: HostData::default(),
             property: observations.property().into(),
             run_start: observations.start,
@@ -324,7 +322,6 @@ impl Case {
             coverage: None,
             notes: Vec::new(),
             record: Value::Null,
-            standalone: None,
             exchange,
         }
     }
@@ -332,11 +329,9 @@ impl Case {
     pub fn finish(&mut self, family: &FamilyShared) {
         let elapsed = family.started.map_or(0.0, |t| t.elapsed().as_secs_f64());
         let observed = family.ds.observation(self.choices);
-        let minimal = self.phase == RunPhase::Final && observed.status == Status::Interesting;
-        let replay = self.phase.is_replay();
-        if replay && !minimal {
+        let Some(phase) = self.phase else {
             return;
-        }
+        };
         let mut record = observed.record;
         let (mut host_drawtime, mut other_time) = (None, 0.);
         for (key, &seconds) in &self.host.timing {
@@ -348,7 +343,7 @@ impl Case {
         }
         // Host generation timings already include the engine draws they invoke.
         let drawtime = host_drawtime.unwrap_or(observed.drawtime);
-        if let Some(exchange) = self.exchange.as_ref().filter(|_| !replay) {
+        if let Some(exchange) = self.exchange.as_ref() {
             if let Some(stats) = exchange.statistics.lock().as_mut() {
                 stats.record(
                     observed.status,
@@ -360,7 +355,7 @@ impl Case {
                 );
             }
         }
-        if !minimal && !self.recorded {
+        if !self.recorded {
             return;
         }
         record["arguments"] = Value::Object(
@@ -376,14 +371,14 @@ impl Case {
                 .collect(),
         );
         let host = core::mem::take(&mut self.host);
-        record["coverage"] = if minimal || !ENVIRONMENT.coverage {
+        record["coverage"] = if !ENVIRONMENT.coverage {
             Value::Null
         } else {
             json!(self.coverage.take())
         };
         if let Some(reason) = host.status_reason {
             record["status_reason"] = reason.into();
-        } else if self.phase == RunPhase::Shrink
+        } else if phase == Phase::Shrink
             && record["metadata"]["data_status"] == Status::EarlyStop as u8
         {
             record["status_reason"] = "exceeded size of current best test case".into();
@@ -424,25 +419,16 @@ impl Case {
                 .as_ref()
                 .and_then(|f| f.detail.as_deref())
         );
-        record["metadata"]["phase"] = if minimal {
-            Value::Null
-        } else {
-            self.phase.name().into()
-        };
-        record["how_generated"] = if minimal {
-            "minimal failing test case".into()
-        } else {
-            format!("during {} phase", self.phase.name()).into()
-        };
+        record["metadata"]["phase"] = phase.name().into();
+        record["how_generated"] = format!("during {} phase", phase.name()).into();
         record["representation"] = host
             .representation
             .unwrap_or_else(|| family.output.kept.lock().join("\n"))
             .into();
-        // Timing consumers sum labels across cases, so replay and shrink
-        // executions each contribute their elapsed time to a single label.
-        record["timing"] = match self.phase {
-            RunPhase::Final => json!({"final replay": elapsed}),
-            RunPhase::Shrink => json!({"shrink": elapsed}),
+        // Timing consumers sum labels across cases, so shrink executions
+        // contribute their elapsed time to a single label.
+        record["timing"] = match phase {
+            Phase::Shrink => json!({"shrink": elapsed}),
             _ => {
                 let mut timing = host.timing;
                 timing
@@ -451,9 +437,6 @@ impl Case {
                 json!(timing)
             }
         };
-        if let Some(standalone) = &mut self.standalone {
-            standalone.deliver_case(record.clone());
-        }
         self.record = record;
     }
 }
@@ -463,6 +446,7 @@ pub(crate) struct Observations {
     property: Option<String>,
     start: f64,
     file: bool,
+    phases: Vec<crate::settings::Phase>,
 }
 
 impl Observations {
@@ -482,7 +466,8 @@ impl Observations {
             callback: Output::none(),
             property,
             start: crate::sys::unix_seconds(),
-            file: file_enabled(),
+            file: file_enabled() || (!cfg!(target_family = "wasm") && settings.inner.observability),
+            phases: settings.inner.observability_phases.clone(),
         }
     }
 

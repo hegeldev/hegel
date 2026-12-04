@@ -357,6 +357,12 @@ fn assign(
             let items = expect_array(src, value, key)?;
             delta.phases = Some(parse_phases(&items).map_err(|m| err(line_no, m))?);
         }
+        "observability" => delta.observability = Some(expect_bool(src, value, key)?),
+        "observability_phases" => {
+            let items = expect_array(src, value, key)?;
+            delta.observability_phases =
+                Some(parse_observability_phases(&items).map_err(|m| err(line_no, m))?);
+        }
         other => return Err(err(line_no, format!("unknown key `{other}`"))),
     }
     Ok(())
@@ -403,12 +409,17 @@ fn parse_phases(items: &[&str]) -> Result<Vec<Phase>, String> {
     crate::settings::parse_phases(items, "`phases`")
 }
 
+/// The phase name vocabulary, for the `observability_phases` key.
+fn parse_observability_phases(items: &[&str]) -> Result<Vec<Phase>, String> {
+    crate::settings::parse_phases(items, "`observability_phases`")
+}
+
 /// The keys [`parse_setting`] accepts: every `hegel.toml` profile setting,
 /// plus `database_key`.
 const SETTING_KEYS: &str = "test_cases, seed, derandomize, database, verbosity, \
      phases, suppress_health_check, report_multiple_failures, stop_on_first_failure, \
      show_statistics, print_blob, backend, nondeterminism_strictness, unbounded_choices, \
-     database_key";
+     observability, observability_phases, database_key";
 
 /// One setting parsed by [`parse_setting`].
 pub(crate) enum ParsedSetting {
@@ -475,6 +486,10 @@ pub(crate) fn parse_setting(key: &str, value: &str) -> Result<ParsedSetting, Str
             delta.suppress_health_check = Some(parse_health_checks(&list())?);
         }
         "phases" => delta.phases = Some(parse_phases(&list())?),
+        "observability" => delta.observability = Some(boolean()?),
+        "observability_phases" => {
+            delta.observability_phases = Some(parse_observability_phases(&list())?);
+        }
         "database_key" => return Ok(ParsedSetting::DatabaseKey(value.to_string())),
         other => {
             return Err(format!(

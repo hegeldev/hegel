@@ -31,7 +31,7 @@ use rand::RngExt;
 
 use crate::backend::{Failure, RunError, TestCaseResult, TestRunResult};
 use crate::control::InternalError;
-use crate::exchange::{CaseExchange, RunPhase};
+use crate::exchange::CaseExchange;
 use crate::native::core::{
     ChoiceNode, ChoiceValue, Divergence, MAX_SHRINKING_SECONDS, NativeTestCase, Span, Spans,
     Status, StringChoice, sort_key,
@@ -254,7 +254,7 @@ pub(crate) async fn reproduce_blob(
     blob: crate::native::blob::DecodedBlob,
     exchange: &CaseExchange,
 ) -> Result<TestRunResult, RunError> {
-    exchange.set_phase(RunPhase::Reproduce);
+    exchange.set_phase(None);
     match blob {
         crate::native::blob::DecodedBlob::Choices(choices) => {
             let mut failures = Vec::new();
@@ -406,7 +406,7 @@ impl<'a> Engine<'a> {
 
         if settings.phases.contains(&Phase::Reuse) {
             if let (Some(_), Some(key)) = (self.db(), database_key) {
-                self.exchange.set_phase(RunPhase::Reuse);
+                self.exchange.set_phase(Some(Phase::Reuse));
                 log_phase("Reuse", "Start");
                 let key_bytes = key.as_bytes().to_vec();
                 let secondary_key = crate::native::database::sub_key(&key_bytes, b"secondary");
@@ -554,7 +554,7 @@ impl<'a> Engine<'a> {
         if actually_generate {
             log_phase("Generate", "Start");
         }
-        self.exchange.set_phase(RunPhase::Generate);
+        self.exchange.set_phase(Some(Phase::Generate));
         self.collect_statistics = true;
 
         if settings.phases.contains(&Phase::Generate)
@@ -680,7 +680,7 @@ impl<'a> Engine<'a> {
                     && target_schedule.should_fire(self.valid_test_cases, self.targeting.version())
                 {
                     let start_valid = self.valid_test_cases;
-                    self.exchange.set_phase(RunPhase::Target);
+                    self.exchange.set_phase(Some(Phase::Target));
                     let improved = if self.nd_active {
                         self.optimise_targets_nd().await?
                     } else {
@@ -691,7 +691,7 @@ impl<'a> Engine<'a> {
                         };
                         optimiser.optimise_targets().await?
                     };
-                    self.exchange.set_phase(RunPhase::Generate);
+                    self.exchange.set_phase(Some(Phase::Generate));
                     target_schedule.pass_finished(
                         self.valid_test_cases,
                         self.valid_test_cases - start_valid,
@@ -758,7 +758,7 @@ impl<'a> Engine<'a> {
 
         let mut shrink_deadline: Option<crate::sys::Instant> = None;
         if self.origins.any_live() && !replay_aligned && shrink_phase {
-            self.exchange.set_phase(RunPhase::Shrink);
+            self.exchange.set_phase(Some(Phase::Shrink));
             log_phase("Shrink", "Start");
             if verbosity == Verbosity::Debug {
                 let total: usize = self.origins.live().map(|(_, n)| n.len()).sum();
@@ -877,7 +877,7 @@ impl<'a> Engine<'a> {
 
         let final_deadline =
             shrink_deadline.or_else(|| crate::sys::Instant::now().map(|now| now + shrink_budget));
-        self.exchange.set_phase(RunPhase::Final);
+        self.exchange.set_phase(None);
         self.final_replay(verbosity, &output, final_deadline, shrink_phase)
             .await?;
 
@@ -1854,7 +1854,7 @@ impl<'a> Engine<'a> {
         shrunk_origins: &mut crate::native::HashSet<String>,
     ) -> Result<bool, RunError> {
         // A final replay can send a restored counterexample back through shrinking.
-        let _shrink = self.exchange.scoped_phase(RunPhase::Shrink);
+        let _shrink = self.exchange.scoped_phase(Some(Phase::Shrink));
         let (initial, initial_spans) = initial;
         let choices: Vec<ChoiceValue> = initial.iter().map(|n| n.value()).collect();
         let mut probe_anchor = 0.0f64;
@@ -1863,7 +1863,7 @@ impl<'a> Engine<'a> {
         } else {
             let verify_ntc = NativeTestCase::for_choices(&choices, Some(&initial), None);
             let outcome = {
-                let _verify = self.exchange.scoped_phase(RunPhase::Verify);
+                let _verify = self.exchange.scoped_replay();
                 self.test_function(verify_ntc).await
             };
             let (verify, mismatch) = outcome?;
@@ -2219,7 +2219,7 @@ impl<'a> Engine<'a> {
         longest: usize,
         deadline: Option<crate::sys::Instant>,
     ) -> Result<NdBatch, RunError> {
-        let _confirmation = self.exchange.scoped_phase(RunPhase::Confirmation);
+        let _confirmation = self.exchange.scoped_replay();
         let mut evidence = self.origins.entry(origin).take_seed().unwrap_or_default();
         let mut witness = None;
         let mut grafted = (*graph).clone();
@@ -2297,7 +2297,7 @@ impl<'a> Engine<'a> {
     /// re-shrinks under the gauntlet, a too-new one anchors
     /// low or gets rejected. Every probe walks the entry's run as a graph.
     async fn backtrack(&mut self, origin: &str) -> Result<Backtrack, RunError> {
-        let _backtrack = self.exchange.scoped_phase(RunPhase::Backtrack);
+        let _backtrack = self.exchange.scoped_replay();
         let mut entries: Vec<(Arc<Graph>, usize, bool)> = Vec::new();
         let mut entry_values: Vec<Vec<ChoiceValue>> = Vec::new();
         let mut entry_keys: Vec<Vec<u8>> = Vec::new();
@@ -2920,7 +2920,7 @@ impl<'a> Engine<'a> {
         origin: &str,
         nodes: &[ChoiceNode],
     ) -> Result<(Option<RunError>, nd::Evidence), RunError> {
-        let _confirmation = self.exchange.scoped_phase(RunPhase::Confirmation);
+        let _confirmation = self.exchange.scoped_replay();
         let choices: Vec<ChoiceValue> = nodes.iter().map(|n| n.value()).collect();
         let mut evidence = nd::Evidence::default();
         for _ in 0..FIRST_CHECK_REPLAYS {

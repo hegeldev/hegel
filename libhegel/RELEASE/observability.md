@@ -1,8 +1,15 @@
 RELEASE_TYPE: patch
 
-This patch adds per-test-case JSON observations and end-of-run statistics. Set
-`HEGEL_EXPERIMENTAL_OBSERVABILITY=1` to write dated JSON Lines files under
-`.hegel/observed/`, or register a callback with
+This patch adds per-test-case JSON observations and end-of-run statistics.
+Turn on the new `observability` setting (`hegel_settings_set_observability`,
+`observability = true` in `hegel.toml`, or `HEGEL_OBSERVABILITY=1`) to write
+dated JSON Lines files under `.hegel/observed/`, or register a callback with
 `hegel_run_set_observability_callback` to receive records in memory.
-Only test cases from the generate and target phases are recorded by default and the final minimal failing case. `HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES` is a comma-separated list of phases (such as `generate,shrink`) setting which phases output observability data. Replays of an
-already-found failure are never recorded.
+
+By default only test cases from the generate and target phases are recorded.
+The `observability_phases` setting (`hegel_settings_set_observability_phases`,
+or `HEGEL_OBSERVABILITY_PHASES`) takes the same phase names as `phases` to
+choose others. Replays of a failure, including the final replay of the minimal
+failing case and a reproduction from a failure blob, are never recorded.
+`hegel_test_case_wants_observation` tells a frontend whether to send a test
+case's arguments and coverage.

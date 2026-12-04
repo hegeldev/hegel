@@ -39,6 +39,8 @@ fn parses_every_key() {
         database = "my/db"
         suppress_health_check = ["too_slow", "filter_too_much"]
         phases = ["reuse", "generate", "shrink"]
+        observability = true
+        observability_phases = ["shrink"]
         "#,
     );
     assert_eq!(
@@ -59,6 +61,8 @@ fn parses_every_key() {
             backend: Some(Backend::Default),
             nondeterminism_strictness: Some(NondeterminismStrictness::Warn),
             unbounded_choices: Some(true),
+            observability: Some(true),
+            observability_phases: Some(vec![Phase::Shrink]),
         }
     );
 }

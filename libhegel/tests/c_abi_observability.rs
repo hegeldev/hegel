@@ -1,6 +1,7 @@
 mod common;
 
 use common::{Printed, make_settings_no_db, next_case, ok, start};
+use hegel_c::hegel_phase_t::*;
 use hegel_c::hegel_result_t::*;
 use hegel_c::hegel_status_t::*;
 use hegel_c::*;
@@ -22,9 +23,21 @@ fn records(status: hegel_status_t, collect: bool) -> Vec<Value> {
 }
 
 fn records_for(property: &str, status: hegel_status_t, collect: bool) -> Vec<Value> {
+    records_observing(property, status, collect, None)
+}
+
+fn records_observing(
+    property: &str,
+    status: hegel_status_t,
+    collect: bool,
+    phases: Option<u32>,
+) -> Vec<Value> {
     unsafe {
         let ctx = hegel_context_new();
         let s = make_settings_no_db(ctx);
+        if let Some(phases) = phases {
+            ok(hegel_settings_set_observability_phases(ctx, s, phases));
+        }
         ok(hegel_settings_set_test_location(
             ctx,
             s,
@@ -91,6 +104,11 @@ fn records_for(property: &str, status: hegel_status_t, collect: bool) -> Vec<Val
                 arguments,
                 &r#"{"observe.rs":[10]}"#.into(),
             ));
+            if collect && cases == 0 {
+                let mut wants = false;
+                ok(hegel_test_case_wants_observation(ctx, tc, &mut wants));
+                assert!(wants);
+            }
             if collect && cases == 0 {
                 assert_eq!(
                     hegel_test_case_set_observation_data(ctx, tc, "[]".into(), ptr::null()),
@@ -186,7 +204,7 @@ fn records_for(property: &str, status: hegel_status_t, collect: bool) -> Vec<Val
             assert!(rows.is_empty());
         } else if matches!(status, HEGEL_STATUS_INTERESTING) {
             assert_eq!(count("during generate phase"), 1);
-            assert_eq!(count("minimal failing test case"), 1);
+            assert_eq!(count("minimal failing test case"), 0);
             assert!(generated.len() < cases);
         } else {
             assert_eq!(rows.len(), cases + 1);
@@ -225,11 +243,7 @@ fn observations_include_notes_features_status_and_run_statistics() {
                 row["arguments"]["Draw 1"].as_f64().unwrap().to_bits(),
                 (-0.0_f64).to_bits()
             );
-            if row["how_generated"] == "minimal failing test case" {
-                assert_eq!(row.get("coverage"), Some(&Value::Null));
-            } else {
-                assert_eq!(row["coverage"], json!({"observe.rs":[10]}));
-            }
+            assert_eq!(row["coverage"], json!({"observe.rs":[10]}));
             assert_eq!(
                 row["metadata"]["sys.argv"],
                 json!([
@@ -244,7 +258,7 @@ fn observations_include_notes_features_status_and_run_statistics() {
             assert_eq!(row["metadata"]["imported_at"], 1.25);
             assert_eq!(row["metadata"]["status_reason_location"], "example:42");
             let timing = row["timing"].as_object().unwrap();
-            let phase = row["metadata"]["phase"].as_str().unwrap_or("final replay");
+            let phase = row["metadata"]["phase"].as_str().unwrap();
             if phase == "generate" {
                 assert_eq!(timing["overall:gc"], 0.002);
                 assert_eq!(timing["generate:x"], 0.003);
@@ -342,18 +356,6 @@ fn observations_include_notes_features_status_and_run_statistics() {
             normalize_wall_clock(info["content"].as_str().unwrap()),
             expected
         );
-        if matches!(status, HEGEL_STATUS_INTERESTING) {
-            let final_case = cases.last().unwrap();
-            assert_eq!(final_case["how_generated"], "minimal failing test case");
-            assert_eq!(final_case["metadata"].get("phase"), Some(&Value::Null));
-            assert_eq!(
-                cases
-                    .iter()
-                    .filter(|r| r["how_generated"] == "minimal failing test case")
-                    .count(),
-                1
-            );
-        }
     }
 }
 
@@ -525,35 +527,19 @@ fn independent_callbacks_on_concurrent_runs() {
 
 #[test]
 fn only_the_selected_phases_are_observed() {
-    const CHILD: &str = "HEGEL_TEST_OBSERVABILITY_PHASES_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        let rows = records(HEGEL_STATUS_INTERESTING, true);
-        let phases: std::collections::BTreeSet<_> = rows
-            .iter()
-            .filter_map(|r| r["how_generated"].as_str())
-            .collect();
-        assert_eq!(
-            phases,
-            [
-                "during generate phase",
-                "during shrink phase",
-                "minimal failing test case"
-            ]
-            .into()
-        );
-        return;
-    }
-    assert!(
-        std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "only_the_selected_phases_are_observed"])
-            .env(CHILD, "1")
-            .env(
-                "HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES",
-                "generate, shrink"
-            )
-            .status()
-            .unwrap()
-            .success()
+    let rows = records_observing(
+        "property",
+        HEGEL_STATUS_INTERESTING,
+        true,
+        Some(HEGEL_PHASE_GENERATE as u32 | HEGEL_PHASE_SHRINK as u32),
+    );
+    let phases: std::collections::BTreeSet<_> = rows
+        .iter()
+        .filter_map(|r| r["how_generated"].as_str())
+        .collect();
+    assert_eq!(
+        phases,
+        ["during generate phase", "during shrink phase"].into()
     );
 }
 
@@ -590,7 +576,7 @@ fn file_delivery_and_retention() {
             .args(["--exact", "file_delivery_and_retention"])
             .current_dir(temp.path())
             .env(CHILD, "1")
-            .env_remove("HEGEL_EXPERIMENTAL_OBSERVABILITY")
+            .env_remove("HEGEL_OBSERVABILITY")
             .env("HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER", "1")
             .env("HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES", "1")
             .status()
@@ -686,20 +672,13 @@ fn freeing_a_run_delivers_only_completed_cases() {
 }
 
 #[test]
-fn standalone_replay_is_observed_and_output_failure_preserves_the_verdict() {
+fn the_observability_setting_writes_files_but_not_standalone_replays() {
     const CHILD: &str = "HEGEL_TEST_OBSERVABILITY_REPLAY";
     if let Ok(blob) = std::env::var(CHILD) {
+        assert!(hegel_observability_enabled());
         unsafe {
             let ctx = hegel_context_new();
             let settings = make_settings_no_db(ctx);
-            ok(hegel_settings_set_test_location(
-                ctx,
-                settings,
-                "test".into(),
-                1,
-                "".into(),
-                "standalone".into(),
-            ));
             let mut tc = ptr::null_mut();
             ok(hegel_test_case_from_blob(
                 ctx,
@@ -709,6 +688,9 @@ fn standalone_replay_is_observed_and_output_failure_preserves_the_verdict() {
                 ptr::null_mut(),
                 &mut tc,
             ));
+            let mut wants = true;
+            ok(hegel_test_case_wants_observation(ctx, tc, &mut wants));
+            assert!(!wants);
             let mut b = false;
             ok(hegel_generate_boolean(ctx, tc, 0.5, false, false, &mut b));
             ok(hegel_mark_complete(
@@ -723,6 +705,7 @@ fn standalone_replay_is_observed_and_output_failure_preserves_the_verdict() {
             ok(hegel_settings_free(ctx, settings));
             ok(hegel_context_free(ctx));
         }
+        records_for("property", HEGEL_STATUS_VALID, false);
         return;
     }
     let rows = records(HEGEL_STATUS_INTERESTING, true);
@@ -738,28 +721,30 @@ fn standalone_replay_is_observed_and_output_failure_preserves_the_verdict() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "standalone_replay_is_observed_and_output_failure_preserves_the_verdict",
+                "the_observability_setting_writes_files_but_not_standalone_replays",
                 "--nocapture",
             ])
             .current_dir(dir.path())
             .env(CHILD, blob)
-            .env("HEGEL_EXPERIMENTAL_OBSERVABILITY", "1")
-            .env("HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES", "reproduce")
+            .env("HEGEL_OBSERVABILITY", "1")
+            .env_remove("HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER")
             .output()
             .unwrap();
         assert!(output.status.success());
         if writable {
-            let path = std::fs::read_dir(dir.path().join(".hegel/observed"))
-                .unwrap()
-                .next()
-                .unwrap()
-                .unwrap()
-                .path();
-            let row: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-            assert_eq!(row["status"], "passed");
-            assert_eq!(row["metadata"]["phase"], "reproduce");
-            assert_eq!(row["metadata"]["sys.argv"], json!([]));
-            assert_eq!(row["property"], "standalone");
+            let mut cases = 0;
+            for entry in std::fs::read_dir(dir.path().join(".hegel/observed")).unwrap() {
+                let path = entry.unwrap().path();
+                for line in std::fs::read_to_string(&path).unwrap().lines() {
+                    let row: Value = serde_json::from_str(line).unwrap();
+                    assert_eq!(row["property"], "suite::property");
+                    if row["type"] == "test_case" {
+                        assert_eq!(row["metadata"]["phase"], "generate");
+                        cases += 1;
+                    }
+                }
+            }
+            assert_eq!(cases, 5);
         } else {
             assert!(
                 String::from_utf8(output.stderr)
@@ -809,7 +794,7 @@ fn process_and_thread_listeners_have_independent_lifetimes() {
                     "process_and_thread_listeners_have_independent_lifetimes"
                 ])
                 .env(CHILD, "1")
-                .env_remove("HEGEL_EXPERIMENTAL_OBSERVABILITY")
+                .env_remove("HEGEL_OBSERVABILITY")
                 .env_remove("HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER")
                 .status()
                 .unwrap()
