@@ -525,6 +525,24 @@ fn only_the_selected_phases_are_observed() {
         phases,
         ["during generate phase", "during shrink phase"].into()
     );
+    let mut last = (0, 0);
+    for row in &rows {
+        let step = &row["metadata"]["shrink"];
+        if row["metadata"]["phase"] != "shrink" {
+            assert!(step.is_null());
+            continue;
+        }
+        assert!(!step["pass"].as_str().unwrap().is_empty());
+        assert_eq!(step["sweep"], "fast");
+        let at = (
+            step["invocation"].as_u64().unwrap(),
+            step["candidate"].as_u64().unwrap(),
+        );
+        assert!(at.0 >= 1 && at.1 >= 1);
+        assert!(at > last, "{at:?} after {last:?}");
+        last = at;
+    }
+    assert!(last.0 > 0);
 }
 
 #[test]
@@ -884,4 +902,69 @@ fn process_and_thread_listeners_have_independent_lifetimes() {
         assert_eq!(pending.rows.lock().unwrap().len(), 1);
         ok(hegel_context_free(ctx));
     }
+}
+
+#[test]
+fn shrink_records_carry_the_shrinkers_verdict() {
+    let rows = unsafe {
+        let ctx = hegel_context_new();
+        let s = make_settings_no_db(ctx);
+        ok(hegel_settings_set_observability_phases(
+            ctx,
+            s,
+            HEGEL_PHASE_SHRINK as u32,
+        ));
+        ok(hegel_settings_set_seed(ctx, s, 3, true));
+        let run = start(ctx, s);
+        let printed = Printed::default();
+        let (callback, data) = printed.sink();
+        ok(hegel_run_set_observability_callback(
+            ctx, run, callback, data,
+        ));
+        loop {
+            let tc = next_case(ctx, run);
+            if tc.is_null() {
+                break;
+            }
+            let mut x = 0;
+            let status = if hegel_generate_integer(ctx, tc, 0, 1000, &mut x) != HEGEL_OK {
+                HEGEL_STATUS_OVERRUN
+            } else if x >= 10 {
+                HEGEL_STATUS_INTERESTING
+            } else {
+                HEGEL_STATUS_VALID
+            };
+            let arguments = json!({"x": x}).to_string();
+            ok(hegel_test_case_set_observation_data(
+                ctx,
+                tc,
+                arguments.as_str().into(),
+            ));
+            ok(common::complete_case(ctx, tc, status as u32, &"big".into()));
+            ok(hegel_test_case_free(ctx, tc));
+        }
+        ok(hegel_run_free(ctx, run));
+        ok(hegel_settings_free(ctx, s));
+        ok(hegel_context_free(ctx));
+        printed
+            .take()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|row| row["type"] == "test_case")
+            .collect::<Vec<_>>()
+    };
+    assert!(!rows.is_empty());
+    let mut accepted = Vec::new();
+    for row in &rows {
+        let step = &row["metadata"]["shrink"];
+        assert!(step["kind"] == "full" || step["kind"] == "probe", "{step}");
+        assert!(step["misaligned"].is_boolean(), "{step}");
+        if step["accepted"].as_bool().unwrap() {
+            assert_eq!(row["status"], "failed");
+            accepted.push(row["arguments"]["x"].as_i64().unwrap());
+        }
+    }
+    assert!(!accepted.is_empty());
+    assert!(accepted.is_sorted_by(|a, b| a > b), "{accepted:?}");
+    assert_eq!(accepted.last(), Some(&10));
 }

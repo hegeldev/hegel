@@ -3156,18 +3156,31 @@ pub unsafe extern "C" fn hegel_next_test_case(
         // The previous case is complete; dropping the run's reference here
         // releases the data source unless the caller still holds a handle to
         // it (in which case it lives until the caller frees that handle).
-        if let Some(case) = &family.output.observation {
-            let record = case.lock().record.take();
-            run.observations.deliver_case(record);
-        }
+        let record = family
+            .output
+            .observation
+            .as_ref()
+            .map(|case| case.lock().record.take());
         drop(family);
+        return unsafe { advance(run, out_test_case, record) };
     }
+    unsafe { advance(run, out_test_case, None) }
+}
 
+/// Resume the engine to the next test case, storing it in `out_test_case`, or
+/// finish the run. `previous` is the record of the case the engine judges on
+/// the way, delivered once it has.
+unsafe fn advance(
+    run: &mut HegelRun,
+    out_test_case: *mut *mut HegelTestCase,
+    previous: Option<serde_json::Value>,
+) -> hegel_result_t {
     let Some(engine) = run.engine.as_mut() else {
         return HEGEL_OK;
     };
 
     if run.observations.enabled() {
+        run.exchange.observe();
         run.exchange.statistics.lock().get_or_insert_with(|| {
             observability::statistics::Statistics::new(
                 *run.exchange.phase.lock(),
@@ -3175,7 +3188,12 @@ pub unsafe extern "C" fn hegel_next_test_case(
             )
         });
     }
-    match poll_engine(engine) {
+    let polled = poll_engine(engine);
+    if let Some(record) = previous {
+        let verdict = run.exchange.take_verdict();
+        run.observations.deliver_case(record, verdict);
+    }
+    match polled {
         Poll::Pending => match run.exchange.take() {
             Ok(ds) => {
                 let mut output = run.output.case(ds.should_capture());
@@ -3305,7 +3323,7 @@ pub unsafe extern "C" fn hegel_run_free(
         if family.finished.load(Ordering::Acquire) {
             if let Some(case) = &family.output.observation {
                 let record = case.lock().record.take();
-                run.observations.deliver_case(record);
+                run.observations.deliver_case(record, None);
             }
         } else {
             family.complete(&TestCaseResult::Valid, false);

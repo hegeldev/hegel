@@ -3361,6 +3361,8 @@ impl<'a> Engine<'a> {
         if profiling {
             self.misaligned_replays += usize::from(misaligned_replay(choices, &run.nodes));
         }
+        self.exchange
+            .executed(|| misaligned_replay(choices, &run.nodes));
         if let Some(err) = mismatch {
             return Err(err);
         }
@@ -3436,11 +3438,31 @@ impl ShrinkProbe for EngineShrinkProbe<'_, '_> {
         ))
     }
 
+    fn enter_pass(
+        &mut self,
+        pass: &'static str,
+        sweep: crate::native::shrinker::SweepMode,
+    ) -> Option<crate::exchange::ShrinkStep> {
+        self.engine.exchange.enter_pass(pass, sweep)
+    }
+
+    fn leave_pass(&mut self, previous: Option<crate::exchange::ShrinkStep>) {
+        self.engine.exchange.leave_pass(previous);
+    }
+
+    fn candidate_adopted(&mut self) -> Result<(), crate::control::InternalError> {
+        self.engine.exchange.adopted();
+        Ok(())
+    }
+
     fn run<'s>(&'s mut self, req: ShrinkRun<'s>) -> crate::native::shrinker::ProbeFuture<'s> {
         Box::pin(async move {
             if self.engine.nd_active {
                 return Err(ShrinkHalt::Stop);
             }
+            self.engine
+                .exchange
+                .next_candidate(matches!(req, ShrinkRun::Probe { .. }));
             let run = match req {
                 ShrinkRun::Full(nodes) => {
                     let choices: Vec<ChoiceValue> = nodes.iter().map(|n| n.value()).collect();

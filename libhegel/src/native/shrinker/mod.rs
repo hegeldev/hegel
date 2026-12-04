@@ -99,6 +99,15 @@ pub enum SweepMode {
     Confirm,
 }
 
+impl SweepMode {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            SweepMode::Fast => "fast",
+            SweepMode::Confirm => "confirm",
+        }
+    }
+}
+
 /// Runs one test case for the shrinker, returning
 /// `(is_interesting, actual_nodes, actual_spans)`.
 /// `actual_nodes` is the sequence of ChoiceNodes produced during the run.
@@ -143,6 +152,19 @@ pub trait ShrinkProbe {
     fn candidate_adopted(&mut self) -> Result<(), InternalError> {
         Ok(())
     }
+
+    /// The shrinker is about to invoke `pass`. Returns what the probe needs
+    /// to restore in [`ShrinkProbe::leave_pass`]. A probe wrapping another
+    /// must forward both, or the inner probe never sees the passes.
+    fn enter_pass(
+        &mut self,
+        _pass: &'static str,
+        _sweep: SweepMode,
+    ) -> Option<crate::exchange::ShrinkStep> {
+        None
+    }
+
+    fn leave_pass(&mut self, _previous: Option<crate::exchange::ShrinkStep>) {}
 }
 
 impl<F> ShrinkProbe for F
