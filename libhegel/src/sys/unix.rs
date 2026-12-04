@@ -286,6 +286,10 @@ pub(super) fn env_var(name: &str) -> Option<String> {
     Some(String::from_utf8_lossy(bytes).into_owned())
 }
 
+pub(crate) fn env_var_is_set(name: &core::ffi::CStr) -> bool {
+    !unsafe { getenv(name.as_ptr()) }.is_null()
+}
+
 /// The current process id.
 pub(super) fn pid() -> u32 {
     rustix::process::getpid().as_raw_nonzero().get() as u32
@@ -470,4 +474,13 @@ pub(super) unsafe fn dealloc(ptr: *mut u8, _layout: core::alloc::Layout) {
 pub(super) fn abort_process() -> ! {
     // SAFETY: `abort` has no preconditions.
     unsafe { abort() }
+}
+
+pub(crate) fn unix_seconds() -> f64 {
+    let ts = rustix::time::clock_gettime(rustix::time::ClockId::Realtime);
+    ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+}
+
+pub(crate) fn thread_id() -> u64 {
+    unsafe { libc::pthread_self() as usize as u64 }
 }

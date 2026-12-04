@@ -5,6 +5,7 @@
     {[
       let%hegel_test my_test tc = body
       [@@settings expr]
+      [@@on_observation callback]
       [@@failure_blobs [ "<base64>"; ... ]]
     ]}
     into:
@@ -12,14 +13,14 @@
       let my_test () =
         Hegel.run_hegel_test_ppx
           ~settings:expr
+          ~on_observation:callback
           ~test_location:{ function_name; file; begin_line }
           ~failure_blobs:[ "<base64>"; ... ]
           (fun tc -> body)
       ;;
     ]}
 
-    [my_test] has the type [unit -> unit]. The [@@settings ...] and
-    [@@failure_blobs ...] attributes are both optional.
+    [my_test] has the type [unit -> unit]. The attributes are optional.
 
     [let%hegel_main name tc = body [@@settings expr]] is rewritten into
     [let name () = Hegel.main ~settings:(fun () -> expr) ~test_location (fun tc -> body)],
@@ -97,6 +98,19 @@ let settings_attribute =
     Attribute.Context.value_binding
     Ast_pattern.(single_expr_payload __)
     Fun.id
+;;
+
+let on_observation_attribute =
+  Attribute.declare
+    "hegel.on_observation"
+    Attribute.Context.value_binding
+    Ast_pattern.(single_expr_payload __)
+    Fun.id
+;;
+
+let with_observer ~loc runner = function
+  | None -> runner
+  | Some callback -> [%expr [%e runner] ~on_observation:[%e callback]]
 ;;
 
 let failure_blobs_attribute =
@@ -247,7 +261,15 @@ let set_attributes (attrs : attributes) (item : structure_item) : structure_item
 
     [attrs] are the attributes of the original binding that the expander did not
     consume. *)
-let build_items ~loc ~function_name ~settings_expr ~failure_blobs ~body_fn ~attrs ~async
+let build_items
+      ~loc
+      ~function_name
+      ~settings_expr
+      ~on_observation
+      ~failure_blobs
+      ~body_fn
+      ~attrs
+      ~async
   : structure_item list
   =
   let loc = { loc with loc_ghost = true } in
@@ -255,6 +277,7 @@ let build_items ~loc ~function_name ~settings_expr ~failure_blobs ~body_fn ~attr
   let run =
     Ast_builder.Default.evar ~loc (runner_prefix ~async ^ ".run_hegel_test_ppx")
   in
+  let run = with_observer ~loc run on_observation in
   let base_call =
     match settings_expr with
     | Some s -> [%expr [%e run] ~settings:[%e s] ~test_location:[%e location_record]]
@@ -449,6 +472,7 @@ let inject_labels (fn : expression) : expression =
 let expand_value_binding ~loc (vb : value_binding) : structure_item list =
   let function_name = extract_function_name ~what:"test" vb.pvb_pat in
   let vb, settings_expr = consume settings_attribute vb in
+  let vb, on_observation = consume on_observation_attribute vb in
   let vb, failure_blobs = consume failure_blobs_attribute vb in
   let vb, async = consume async_test_attribute vb in
   let failure_blobs =
@@ -469,6 +493,7 @@ let expand_value_binding ~loc (vb : value_binding) : structure_item list =
     ~loc
     ~function_name
     ~settings_expr
+    ~on_observation
     ~failure_blobs
     ~body_fn
     ~attrs:vb.pvb_attributes
@@ -480,6 +505,7 @@ let expand_value_binding ~loc (vb : value_binding) : structure_item list =
 let expand_main_binding ~loc (vb : value_binding) : structure_item list =
   let function_name = extract_function_name ~what:"main" vb.pvb_pat in
   let vb, settings_expr = consume settings_attribute vb in
+  let vb, on_observation = consume on_observation_attribute vb in
   let vb, failure_blobs = consume failure_blobs_attribute vb in
   let vb, async = consume async_test_attribute vb in
   Option.iter
@@ -497,15 +523,16 @@ let expand_main_binding ~loc (vb : value_binding) : structure_item list =
   let loc = { loc with loc_ghost = true } in
   let location_record = build_location_record ~loc ~function_name in
   let body_fn = inject_labels vb.pvb_expr in
+  let run = with_observer ~loc [%expr Hegel.main] on_observation in
   let call =
     match settings_expr with
     | Some s ->
       [%expr
-        Hegel.main
+        [%e run]
           ~settings:(fun () -> [%e s])
           ~test_location:[%e location_record]
           [%e body_fn]]
-    | None -> [%expr Hegel.main ~test_location:[%e location_record] [%e body_fn]]
+    | None -> [%expr [%e run] ~test_location:[%e location_record] [%e body_fn]]
   in
   let pat = Ast_builder.Default.pvar ~loc function_name in
   [ set_attributes vb.pvb_attributes [%stri let [%p pat] = fun () -> [%e call]] ]

@@ -651,7 +651,16 @@ let print_draw tc ?loc name sexp_of value =
           Printf.sprintf " @ %s:%s" loc.pos_fname (string_of_int loc.pos_lnum))
         loc
     in
-    [ Text (name ^ location ^ " = "); Value (sexp_of value) ])
+    let sexp = sexp_of value in
+    Internal.record_argument tc name sexp;
+    [ Text (name ^ location ^ " = "); Value sexp ])
+;;
+
+let draw_core_named : type a. string -> a core -> Internal.test_case -> a =
+  fun name core tc ->
+  match core with
+  | Function { build; _ } -> build ~name:(Some name) tc
+  | other -> do_draw other tc
 ;;
 
 (** [draw_named ~label ~repeatable tc gen] is the naming-aware draw the
@@ -673,22 +682,37 @@ let draw_named
     -> a
   =
   fun ~label ?loc ~repeatable tc gen ->
-  match gen with
-  | Printable { core = Function { build; _ }; sexp_of } ->
-    if Internal.should_print tc
-    then (
-      let name = Internal.draw_display_name tc ~label ~repeatable in
-      let value = build ~name:(Some name) tc in
-      if Internal.draw_depth tc = 0 then print_draw tc ?loc name sexp_of value;
-      value)
-    else build ~name:None tc
-  | Printable { core; sexp_of } ->
-    let value = do_draw core tc in
-    if Internal.should_print tc && Internal.draw_depth tc = 0
-    then
-      print_draw tc ?loc (Internal.draw_display_name tc ~label ~repeatable) sexp_of value;
+  match Internal.top_level_output tc with
+  | Observe observation ->
+    let (Printable { core; sexp_of }) = gen in
+    let name = Internal.draw_display_name tc ~label ~repeatable in
+    let value =
+      Internal.time_draw tc observation name (fun () -> draw_core_named name core tc)
+    in
+    print_draw tc ?loc name sexp_of value;
     value
-  | _ -> .
+  | _ ->
+    (match gen with
+     | Printable { core = Function { build; _ }; sexp_of } ->
+       if Internal.should_print tc
+       then (
+         let name = Internal.draw_display_name tc ~label ~repeatable in
+         let value = build ~name:(Some name) tc in
+         if Internal.draw_depth tc = 0 then print_draw tc ?loc name sexp_of value;
+         value)
+       else build ~name:None tc
+     | Printable { core; sexp_of } ->
+       let value = do_draw core tc in
+       if Internal.should_print tc && Internal.draw_depth tc = 0
+       then
+         print_draw
+           tc
+           ?loc
+           (Internal.draw_display_name tc ~label ~repeatable)
+           sexp_of
+           value;
+       value
+     | _ -> .)
 ;;
 
 (** [draw ?label ?loc tc gen] produces a typed value from the printable
@@ -716,7 +740,12 @@ let draw ?label ?loc tc gen =
     not a useful part of the printed counterexample, or for generators that
     carry no printer. *)
 let draw_silent : type a p. Internal.test_case -> (a, p) generator -> a =
-  fun tc gen -> do_draw (core_of gen) tc
+  fun tc gen ->
+  match Internal.top_level_output tc with
+  | Observe observation ->
+    let name = Internal.draw_display_name tc ~label:"unlabeled" ~repeatable:true in
+    Internal.time_draw tc observation name (fun () -> do_draw (core_of gen) tc)
+  | _ -> do_draw (core_of gen) tc
 ;;
 
 (** [draw_silent_named ~name tc gen] is {!draw_silent} threading the draw-site
@@ -726,9 +755,11 @@ let draw_silent_named
   : type a p. name:string -> Internal.test_case -> (a, p) generator -> a
   =
   fun ~name tc gen ->
-  match core_of gen with
-  | Function { build; _ } -> build ~name:(Some name) tc
-  | core -> do_draw core tc
+  let core = core_of gen in
+  match Internal.top_level_output tc with
+  | Observe observation ->
+    Internal.time_draw tc observation name (fun () -> draw_core_named name core tc)
+  | _ -> draw_core_named name core tc
 ;;
 
 (** [map f gen] transforms values from [gen] using [f]. The result carries no

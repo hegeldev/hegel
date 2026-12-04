@@ -141,11 +141,16 @@ impl<'a> Shrinker<'a> {
                             ..
                         } = self.run_test_fn(ShrinkRun::Full(&attempt)).await?;
                         self.calls += 1;
-                        if is_interesting
-                            && sort_key(&actual_nodes) <= sort_key(&self.current_nodes)
-                        {
-                            self.current_nodes = actual_nodes;
-                            self.current_spans = actual_spans;
+                        if is_interesting {
+                            // Changing the NaN bits alone is a tie, but replay can also consume fewer choices.
+                            let ordering =
+                                sort_key(&actual_nodes).cmp(&sort_key(&self.current_nodes));
+                            if ordering.is_lt() {
+                                self.accept_improvement(actual_nodes, actual_spans)?;
+                            } else if ordering.is_eq() {
+                                self.current_nodes = actual_nodes;
+                                self.current_spans = actual_spans;
+                            }
                         }
                     }
                 }

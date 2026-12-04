@@ -45,11 +45,12 @@ pub struct ShrinkPass<'a> {
     pub name: &'static str,
     /// The callable to run.
     pub run: ShrinkPassFn<'a>,
-    /// Total times this pass has been stepped.
+    /// Test executions made by this pass.
     pub calls: usize,
-    /// Times the pass step strictly improved the shrink target.
+    /// Strict improvements accepted during this pass.
     pub shrinks: usize,
-    /// Times the pass step reduced the sequence length.
+    pub misaligned: usize,
+    /// Choices removed by this pass.
     pub deletions: usize,
     /// Whether a step's outcome depends on fresh randomness (probe-based
     /// passes). Deterministic passes fixate after one non-improving step —
@@ -67,6 +68,7 @@ impl<'a> ShrinkPass<'a> {
             run,
             calls: 0,
             shrinks: 0,
+            misaligned: 0,
             deletions: 0,
             stochastic: false,
         }
@@ -142,6 +144,15 @@ impl<'a> Shrinker<'a> {
         }
     }
 
+    /// Observability attributes the executions to an invocation of the
+    /// `remove_discarded` pass.
+    async fn remove_discarded_between_passes(&mut self) -> ShrinkResult<bool> {
+        let previous = self.test_fn.enter_pass("remove_discarded", self.sweep);
+        let result = self.remove_discarded().await;
+        self.test_fn.leave_pass(previous);
+        result
+    }
+
     /// One outer iteration of [`Shrinker::fixate_shrink_passes`]: step every
     /// pass under its retry budget, then re-sort the pass list. Returns
     /// whether any pass improved the shrink target.
@@ -150,13 +161,13 @@ impl<'a> Shrinker<'a> {
         let mut any_ran = false;
         {
             self.calls_at_last_shrink = self.calls;
-            let mut can_discard = self.remove_discarded().await?;
+            let mut can_discard = self.remove_discarded_between_passes().await?;
             let calls_at_loop_start = self.calls;
             let mut max_calls_per_failing_step: usize = 1;
             let mut reorder_keys: Vec<i32> = vec![0; passes.len()];
             for idx in 0..passes.len() {
                 if can_discard {
-                    can_discard = self.remove_discarded().await?;
+                    can_discard = self.remove_discarded_between_passes().await?;
                 }
                 let before_nodes_len = self.current_nodes.len();
                 let epoch_before_pass = self.improvements;
@@ -176,19 +187,29 @@ impl<'a> Shrinker<'a> {
                         self.max_stall = target;
                     }
 
-                    if self.debug.is_some() {
+                    let profile = self.debug.is_some().then(|| {
                         let name = passes[idx].name;
                         self.debug_msg(&format!("Trying shrink pass: {name}"));
-                    }
-                    passes[idx].calls += 1;
+                        (
+                            self.execution_counts(),
+                            crate::native::core::flattened_len(&self.current_nodes),
+                        )
+                    });
                     let epoch_before_iter = self.improvements;
                     let initial_calls = self.calls;
-                    (passes[idx].run)(self).await?;
+                    let previous = self.test_fn.enter_pass(passes[idx].name, self.sweep);
+                    let result = (passes[idx].run)(self).await;
+                    self.test_fn.leave_pass(previous);
+                    if let Some(((calls, misaligned), old_size)) = profile {
+                        let (new_calls, new_misaligned) = self.execution_counts();
+                        passes[idx].calls += new_calls - calls;
+                        passes[idx].misaligned += new_misaligned - misaligned;
+                        passes[idx].shrinks += self.improvements - epoch_before_iter;
+                        passes[idx].deletions +=
+                            old_size - crate::native::core::flattened_len(&self.current_nodes);
+                    }
+                    result?;
                     if self.improvements > epoch_before_iter {
-                        passes[idx].shrinks += 1;
-                        if self.current_nodes.len() < before_nodes_len {
-                            passes[idx].deletions += 1;
-                        }
                         any_ran = true;
                         failures = 0;
                         if passes[idx].stochastic {
@@ -221,22 +242,6 @@ impl<'a> Shrinker<'a> {
             passes.extend(indexed.into_iter().map(|(_, pass)| pass));
         }
         Ok(any_ran)
-    }
-
-    /// Read-only access to per-pass stats; used by `shrink`'s profile
-    /// report and by tests asserting that `fixate_shrink_passes` actually
-    /// drives each pass.
-    ///
-    /// Returns `(name, calls, shrinks, deletions)` tuples for each pass
-    /// in `passes`.
-    pub fn pass_stats(
-        &self,
-        passes: &[ShrinkPass<'a>],
-    ) -> Vec<(&'static str, usize, usize, usize)> {
-        passes
-            .iter()
-            .map(|sp| (sp.name, sp.calls, sp.shrinks, sp.deletions))
-            .collect()
     }
 }
 

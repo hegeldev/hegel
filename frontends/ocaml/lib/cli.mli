@@ -10,6 +10,7 @@ val settings_term
 (** Same as [Hegel.main]. *)
 val main
   :  ?settings:(unit -> Settings.t)
+  -> ?on_observation:(string -> unit)
   -> ?test_location:Internal.test_location
   -> ?database_key:string
   -> (Internal.test_case -> unit)

@@ -48,6 +48,19 @@ type test_location =
   ; begin_line : int
   }
 
+type captured_draws =
+  { mutable arguments : (string * string) list option
+  ; timing : (string, int) Hashtbl.t
+  ; mutable custom_metadata : bool
+  }
+
+type observation = captured_draws Locked.t
+
+type case_output =
+  | Silent
+  | Print
+  | Observe of observation
+
 (** Draw-name bookkeeping: the per-name occurrence counter that numbers
     repeatable draws ([label_1], [label_2], …). Shared across every clone of a
     test case (see {!clone}) behind its lock, so concurrent clones number
@@ -71,7 +84,7 @@ type owned = owned_state Locked.t
 type test_case KIND(value mod portable contended) =
   { handle : Ffi.test_case
   ; context : Ffi.context
-  ; wants_output : bool
+  ; output : case_output
   ; verbosity : Settings.verbosity
   ; test_aborted : bool Atomic.t
   ; draw_depth : int Atomic.t
@@ -131,7 +144,7 @@ let clone (tc : test_case) =
   own_clone tc context handle;
   { handle
   ; context
-  ; wants_output = tc.wants_output
+  ; output = tc.output
   ; verbosity = tc.verbosity
   ; test_aborted = Atomic.make false
   ; draw_depth = Atomic.make (Atomic.get tc.draw_depth)
@@ -148,7 +161,7 @@ let with_block (tc : test_case) ~indent LOCAL(f) =
   let b =
     { handle
     ; context
-    ; wants_output = tc.wants_output
+    ; output = tc.output
     ; verbosity = tc.verbosity
     ; test_aborted = Atomic.make false
     ; draw_depth = Atomic.make 0
@@ -475,7 +488,69 @@ let assume _tc condition = if not condition then raise Assume_rejected
     (see {!Ffi.test_case_wants_output}): never under [Quiet], on the cases the
     engine stamps for capture under [Normal], and on every test case under
     [Verbose] or [Debug]. *)
-let should_print tc = tc.wants_output
+let should_print tc = tc.output <> Silent
+
+let top_level_output tc =
+  match tc.output with
+  | Observe _ when draw_depth tc <> 0 -> Silent
+  | output -> output
+;;
+
+external monotonic_ns
+  :  unit
+  -> (int[@untagged])
+  PORTABLE
+  = "hegel_ocaml_monotonic_ns_byte" "hegel_ocaml_monotonic_ns"
+[@@noalloc]
+
+let time_draw tc observation name LOCAL(draw) =
+  (* A generator can call draw again without opening a span. Charge those calls
+     to the outer draw and keep their names out of the observation. *)
+  incr_draw_depth tc;
+  let started = monotonic_ns () in
+  let finish () =
+    let elapsed = monotonic_ns () - started in
+    decr_draw_depth tc;
+    Locked.protect observation (fun captured ->
+      let previous = Option.value (Hashtbl.find_opt captured.timing name) ~default:0 in
+      Hashtbl.replace captured.timing name (previous + elapsed))
+  in
+  match draw () with
+  | value ->
+    finish ();
+    value
+  | exception exn ->
+    finish ();
+    raise exn
+;;
+
+let record_argument tc (name : string) sexp =
+  match tc.output with
+  | Observe arguments ->
+    let text = Sexp.to_string sexp in
+    Locked.protect arguments (fun captured ->
+      captured.arguments
+      <- Option.map (fun entries -> (name, text) :: entries) captured.arguments)
+  | _ -> ()
+;;
+
+let set_observation_data tc ~arguments =
+  match tc.output with
+  | Observe captured ->
+    Locked.protect captured (fun state ->
+      Ffi.observation_data tc.context tc.handle arguments;
+      state.arguments <- None)
+  | _ -> ()
+;;
+
+let set_observation_metadata tc json =
+  match tc.output with
+  | Observe observation ->
+    Locked.protect observation (fun state ->
+      Ffi.observation_metadata tc.context tc.handle json;
+      state.custom_metadata <- true)
+  | _ -> ()
+;;
 
 (** [note tc message] appends [message] to the test case's
     print region of the engine's family document, subject to {!should_print};
@@ -884,6 +959,62 @@ let print_failure_body ~(settings : Settings.t) ~rerun_hint ~blob ~caveat ~exn ~
 
 let reraise failure = Printexc.raise_with_backtrace failure.exn failure.backtrace
 
+let with_listener ?(all_threads = false) ~on_observation LOCAL(f) =
+  let ctx = Ffi.context_new () in
+  Fun.protect
+    ~finally:(fun () -> Ffi.context_free ctx)
+    (fun () ->
+      let queue = Ffi.observation_sink true in
+      let rec drain () =
+        match Ffi.next_listener_record queue with
+        | None -> ()
+        | Some (thread_id, record) ->
+          on_observation ~thread_id record;
+          drain ()
+      in
+      Ffi.add_listener ctx ~all_threads queue;
+      Fun.protect
+        ~finally:(fun () ->
+          Ffi.remove_listener ctx queue;
+          drain ())
+        (fun () -> f drain NONTAIL) NONTAIL) NONTAIL
+;;
+
+let json_string value = Yojson.Basic.to_string value
+
+#ifdef OXCAML
+let json_string = Obj.magic_portable json_string
+#endif
+
+let encoded_argv =
+  let arguments = Array.to_list Sys.argv in
+  let encoded : string option Atomic.t = Atomic.make None in
+  fun () ->
+    match Atomic.get encoded with
+    | Some json -> json
+    | None ->
+      let utf8 s =
+        if String.is_valid_utf_8 s
+        then s
+        else (
+          let buf = Buffer.create (String.length s) in
+          let rec copy i =
+            if i < String.length s
+            then (
+              let d = String.get_utf_8_uchar s i in
+              Buffer.add_utf_8_uchar buf (Uchar.utf_decode_uchar d);
+              copy (i + Uchar.utf_decode_length d))
+          in
+          copy 0;
+          Buffer.contents buf)
+      in
+      let json =
+        json_string (`List (List.map (fun arg -> `String (utf8 arg)) arguments))
+      in
+      Atomic.set encoded (Some json);
+      json
+;;
+
 (** [run_test ~settings ?test_location ?database_key ?failure_blobs test_fn] runs
     a property test using the given settings against the native engine.
 
@@ -918,6 +1049,7 @@ let reraise failure = Printexc.raise_with_backtrace failure.exn failure.backtrac
       a specific version of Hegel *)
 let run_test
   ~(settings : Settings.t)
+  ?on_observation
   ?test_location
   ?(rerun_hint = Argument)
   ?(on_failure = ignore)
@@ -947,7 +1079,18 @@ let run_test
     let (tc : test_case) =
       { handle
       ; context = ctx
-      ; wants_output
+      ; output =
+          (if not wants_output
+           then Silent
+           else if Ffi.test_case_wants_observation ctx handle
+           then
+             Observe
+               (Locked.create (fun () ->
+                  { arguments = Some []
+                  ; timing = Hashtbl.create 4
+                  ; custom_metadata = false
+                  }))
+           else Print)
       ; verbosity = settings.verbosity
       ; test_aborted = Atomic.make false
       ; draw_depth = Atomic.make 0
@@ -985,6 +1128,32 @@ let run_test
         , (if wants_output then Some (render_summary exn backtrace) else None)
         , if wants_detail then Some (render_detail exn backtrace) else None )
     in
+    (match tc.output with
+     | Silent | Print -> ()
+     | Observe observation ->
+       Locked.protect observation (fun state ->
+         if not state.custom_metadata
+         then (
+           let timing =
+             Hashtbl.fold
+               (fun name ns entries ->
+                 ("generate:" ^ name, `Float (float_of_int ns /. 1e9)) :: entries)
+               state.timing
+               []
+           in
+           let metadata =
+             "{\"sys.argv\":"
+             ^ encoded_argv ()
+             ^ ",\"timing\":"
+             ^ json_string (`Assoc timing)
+             ^ "}"
+           in
+           Ffi.observation_metadata ctx handle metadata);
+         match state.arguments with
+         | None | Some [] -> ()
+         | Some values ->
+           let fields = List.rev_map (fun (name, value) -> name, `String value) values in
+           Ffi.observation_data ctx handle (json_string (`Assoc fields))));
     Ffi.mark_complete ctx handle status ~origin ~summary ~detail;
     (* Keep the exception of the failure the engine reports for each origin
        (its newest stamped one), so the exception raised matches the report. *)
@@ -1044,19 +1213,35 @@ let run_test
             on_failure ();
             failwith (Printf.sprintf "%d failures found!" count))
   in
+  let sink = Option.map (fun f -> Ffi.observation_sink false, f) on_observation in
   let drive ~is_replay run =
+    let deliver () =
+      match sink with
+      | None -> ()
+      | Some (queue, f) -> Ffi.deliver_observations queue f
+    in
     Fun.protect
-      ~finally:(fun () -> Ffi.run_free ctx run)
+      ~finally:(fun () ->
+        Ffi.run_free ctx run;
+        ignore
+          (Sys.opaque_identity sink : (Ffi.observation_sink * (string -> unit)) option))
       (fun () ->
+        Option.iter (fun (queue, _) -> Ffi.observe_run ctx run queue) sink;
         let rec loop () =
           match Ffi.next_test_case ctx run with
-          | None -> ()
+          | None -> deliver ()
           | Some handle ->
-            (* Free the case before moving on to the next one. *)
-            Fun.protect
-              ~finally:(fun () -> Ffi.test_case_free ctx handle)
-              (fun () -> run_case handle);
-            loop ()
+            (match
+               deliver ();
+               run_case handle
+             with
+             | () ->
+               Ffi.test_case_free ctx handle;
+               loop ()
+             | exception exn ->
+               let bt = Printexc.get_raw_backtrace () in
+               Ffi.test_case_free ctx handle;
+               Printexc.raise_with_backtrace exn bt)
         in
         loop ();
         let result = Ffi.run_result ctx run in
@@ -1085,11 +1270,19 @@ let run_test
       {!run_test}), so each [let%hegel_test] is scoped by its own identity. *)
 let run_hegel_test
   ?(settings = Settings.default ())
+  ?on_observation
   ?test_location
   ?rerun_hint
   ?database_key
   ?failure_blobs
   test_fn
   =
-  run_test ~settings ?test_location ?rerun_hint ?database_key ?failure_blobs test_fn
+  run_test
+    ~settings
+    ?on_observation
+    ?test_location
+    ?rerun_hint
+    ?database_key
+    ?failure_blobs
+    test_fn
 ;;

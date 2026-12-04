@@ -19,7 +19,12 @@ impl<'a> Shrinker<'a> {
     /// they can re-randomise (and thus enlarge) the test case.  Called
     /// from `test_runner.rs` once, before the main `shrink()` loop.
     pub(crate) async fn initial_coarse_reduction(&mut self) -> ShrinkResult<()> {
-        self.reduce_each_alternative().await
+        let previous = self
+            .test_fn
+            .enter_pass("reduce_each_alternative", self.sweep);
+        let result = self.reduce_each_alternative().await;
+        self.test_fn.leave_pass(previous);
+        result
     }
 
     /// Walk small non-negative integer nodes and try to lower them as

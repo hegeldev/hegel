@@ -261,6 +261,15 @@ class Settings:
         none).
     ``phases``
         The :class:`Phase` members to run (default all).
+    ``observability``
+        Where to write a JSON Lines record of each observed test case and
+        the run statistics: ``None`` (the default) for no files, ``""``
+        (or ``True``) for the engine's default directory
+        (``.hegel/observed``), or a directory path.
+    ``observability_phases``
+        The :class:`Phase` members whose test cases are observed (default
+        ``generate`` and ``target``). Replays of a failure are never
+        observed.
     ``report_multiple_failures``
         Report every distinct failure found, as a
         :class:`~hegel.MultipleFailures`, rather than only the smallest
@@ -316,6 +325,8 @@ class Settings:
     database: str | None
     suppress_health_check: frozenset[HealthCheck]
     phases: frozenset[Phase]
+    observability: str | None
+    observability_phases: frozenset[Phase]
     report_multiple_failures: bool
     stop_on_first_failure: bool
     show_statistics: bool
@@ -500,6 +511,19 @@ def _check_database(field: str, value: Any) -> str | None:
     return None
 
 
+def _check_observability(field: str, value: Any) -> str | None:
+    if value is True:
+        return ""
+    if value is False or value is None:
+        return None
+    if isinstance(value, (str, os.PathLike)):
+        return os.fspath(value)
+    raise InvalidArgument(
+        f'observability={value!r} must be a directory path, "" for the default '
+        "directory, or None to write no files"
+    )
+
+
 def _member(cls: type[E]) -> Any:
     return lambda field, value: _coerce_member(cls, field, value)
 
@@ -516,6 +540,8 @@ _VALIDATORS: dict[str, Any] = {
     "database": _check_database,
     "suppress_health_check": _members(HealthCheck),
     "phases": _members(Phase),
+    "observability": _check_observability,
+    "observability_phases": _members(Phase),
     "report_multiple_failures": _check_bool,
     "stop_on_first_failure": _check_bool,
     "show_statistics": _check_bool,
@@ -533,6 +559,8 @@ _SETTERS: dict[str, Any] = {
     "database": lambda n, v: n.set_database(v),
     "suppress_health_check": lambda n, v: n.set_suppress_health_check(_flags(v)),
     "phases": lambda n, v: n.set_phases(_flags(v)),
+    "observability": lambda n, v: n.set_observability(v),
+    "observability_phases": lambda n, v: n.set_observability_phases(_flags(v)),
     "report_multiple_failures": lambda n, v: n.set_report_multiple_failures(v),
     "stop_on_first_failure": lambda n, v: n.set_stop_on_first_failure(v),
     "show_statistics": lambda n, v: n.set_show_statistics(v),
@@ -552,6 +580,8 @@ def _read_native(native: _native.Settings) -> dict[str, Any]:
         "database": native.get_database(),
         "suppress_health_check": _unflags(HealthCheck, native.get_suppress_health_check()),
         "phases": _unflags(Phase, native.get_phases()),
+        "observability": native.get_observability(),
+        "observability_phases": _unflags(Phase, native.get_observability_phases()),
         "report_multiple_failures": native.get_report_multiple_failures(),
         "stop_on_first_failure": native.get_stop_on_first_failure(),
         "show_statistics": native.get_show_statistics(),

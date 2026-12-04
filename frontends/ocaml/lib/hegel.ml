@@ -12,6 +12,12 @@ module Concurrency = Concurrency
 
 module Settings = Settings
 
+module Observability = struct
+  let set_data = Internal.set_observation_data
+  let set_metadata = Internal.set_observation_metadata
+  let with_listener = Internal.with_listener
+end
+
 (** Auxiliary submodule for [@@deriving hegel_generator]. Included
     below so [open Hegel] alone makes derived code resolve. *)
 module Derive = Derive
@@ -55,19 +61,40 @@ exception Usage_error = Internal.Usage_error
 
 (** {2 Convenience re-exports} *)
 
-(** [run_hegel_test ?settings ?test_location ?database_key ?failure_blobs test_fn]
+(** [run_hegel_test ?settings ?on_observation ?test_location ?database_key ?failure_blobs test_fn]
     runs a property test against the native engine, defaulting to
     [Settings.default ()]. The [let%hegel_test] PPX runs tests through the
     equivalent {!run_hegel_test_ppx}. *)
-let run_hegel_test ?settings ?test_location ?database_key ?failure_blobs test_fn =
-  Internal.run_hegel_test ?settings ?test_location ?database_key ?failure_blobs test_fn
+let run_hegel_test
+      ?settings
+      ?on_observation
+      ?test_location
+      ?database_key
+      ?failure_blobs
+      test_fn
+  =
+  Internal.run_hegel_test
+    ?settings
+    ?on_observation
+    ?test_location
+    ?database_key
+    ?failure_blobs
+    test_fn
 ;;
 
 (** [run_hegel_test_ppx] is {!run_hegel_test} with the PPX replay hint enabled;
     the [let%hegel_test] PPX targets it. Not for direct use. *)
-let run_hegel_test_ppx ?settings ?test_location ?database_key ?failure_blobs test_fn =
+let run_hegel_test_ppx
+      ?settings
+      ?on_observation
+      ?test_location
+      ?database_key
+      ?failure_blobs
+      test_fn
+  =
   Internal.run_hegel_test
     ?settings
+    ?on_observation
     ?test_location
     ~rerun_hint:Attribute
     ?database_key
@@ -75,10 +102,10 @@ let run_hegel_test_ppx ?settings ?test_location ?database_key ?failure_blobs tes
     test_fn
 ;;
 
-(** [main ?settings ?test_location ?database_key test_fn] runs [test_fn] as
+(** [main ?settings ?on_observation ?test_location ?database_key test_fn] runs [test_fn] as
     one test case configured from the command line, then exits. *)
-let main ?settings ?test_location ?database_key test_fn =
-  Cli.main ?settings ?test_location ?database_key test_fn
+let main ?settings ?on_observation ?test_location ?database_key test_fn =
+  Cli.main ?settings ?on_observation ?test_location ?database_key test_fn
 ;;
 
 (** [assume tc condition] rejects the current test case if [condition] is

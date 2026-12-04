@@ -41,6 +41,26 @@ type test_location =
 (**/**)
 
 val is_high_verbosity : test_case -> bool
+
+val with_listener
+  :  ?all_threads:bool
+  -> on_observation:(thread_id:int64 -> string -> unit)
+  -> ((unit -> unit) MODE(local) -> 'a) MODE(local)
+  -> 'a
+
+val set_observation_data : test_case -> arguments:string -> unit
+val set_observation_metadata : test_case -> string -> unit
+
+type observation
+
+type case_output =
+  | Silent
+  | Print
+  | Observe of observation
+
+val top_level_output : test_case -> case_output
+val time_draw : test_case -> observation -> string -> (unit -> 'a) MODE(local) -> 'a
+val record_argument : test_case -> string -> Sexplib0.Sexp.t -> unit
 val should_print : test_case -> bool
 val draw_depth : test_case -> int
 val incr_draw_depth : test_case -> unit
@@ -392,6 +412,7 @@ type rerun_hint =
       is only guaranteed to reproduce a failure within a specific version of Hegel *)
 val run_test
   :  settings:Settings.t
+  -> ?on_observation:(string -> unit)
   -> ?test_location:test_location
   -> ?rerun_hint:rerun_hint
   -> ?on_failure:(unit -> unit)
@@ -413,6 +434,7 @@ val run_test
       identity. *)
 val run_hegel_test
   :  ?settings:Settings.t
+  -> ?on_observation:(string -> unit)
   -> ?test_location:test_location
   -> ?rerun_hint:rerun_hint
   -> ?database_key:string

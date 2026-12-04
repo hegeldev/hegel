@@ -1,10 +1,14 @@
 #include <stdbool.h>
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <caml/alloc.h>
 #include <caml/callback.h>
+#include <caml/custom.h>
 #include <caml/fail.h>
 #include <caml/memory.h>
 #include <caml/mlvalues.h>
@@ -195,12 +199,245 @@ value hegel_ocaml_test_case_flag_byte(value fn, value ctx, value tc) {
                                              Nativeint_val(tc)));
 }
 
+intnat hegel_ocaml_monotonic_ns(value unit) {
+  (void)unit;
+#ifdef __APPLE__
+  /* CLOCK_MONOTONIC rounds short draws to microseconds on this platform. */
+  return (intnat)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (intnat)((uint64_t)ts.tv_sec * UINT64_C(1000000000) + ts.tv_nsec);
+#endif
+}
+
+value hegel_ocaml_monotonic_ns_byte(value unit) {
+  return Val_long(hegel_ocaml_monotonic_ns(unit));
+}
+
+/* next_test_case releases the runtime lock. Copy its borrowed records here
+   and deliver them to the caller once the engine has returned. */
+struct record {
+  struct record *next;
+  size_t len;
+  uint64_t thread;
+  char bytes[];
+};
+
+struct sink {
+  struct record *head, *tail;
+  bool out_of_memory;
+  bool synchronized, released;
+  pthread_mutex_t mutex;
+  pthread_cond_t cond;
+};
+
+#define Sink_val(v) (*(struct sink **)Data_custom_val(v))
+
+static void finalize_sink(value handle) {
+  struct sink *s = Sink_val(handle);
+  if (!s) return;
+  while (s->head) {
+    struct record *next = s->head->next;
+    free(s->head);
+    s->head = next;
+  }
+  if (s->synchronized) {
+    pthread_cond_destroy(&s->cond);
+    pthread_mutex_destroy(&s->mutex);
+  }
+  free(s);
+}
+
+static struct custom_operations sink_ops = {
+  .identifier = "hegel.observability.run",
+  .finalize = finalize_sink,
+  .compare = custom_compare_default,
+  .hash = custom_hash_default,
+  .serialize = custom_serialize_default,
+  .deserialize = custom_deserialize_default,
+  .compare_ext = custom_compare_ext_default,
+  .fixed_length = custom_fixed_length_default
+};
+
+value hegel_ocaml_observation_sink(value concurrent) {
+  value handle = caml_alloc_custom(&sink_ops, sizeof(struct sink *), 0, 1);
+  Sink_val(handle) = calloc(1, sizeof(struct sink));
+  if (!Sink_val(handle)) caml_raise_out_of_memory();
+  if (Bool_val(concurrent)) {
+    struct sink *s = Sink_val(handle);
+    if (pthread_mutex_init(&s->mutex, NULL)) caml_failwith("observer mutex initialization failed");
+    if (pthread_cond_init(&s->cond, NULL)) {
+      pthread_mutex_destroy(&s->mutex);
+      caml_failwith("observer condition initialization failed");
+    }
+    s->synchronized = true;
+  }
+  return handle;
+}
+
+static void enqueue(struct sink *s, const char *line, size_t len, uint64_t thread) {
+  struct record *r = len <= SIZE_MAX - sizeof(*r) ? malloc(sizeof(*r) + len) : NULL;
+  if (!r) {
+    s->out_of_memory = true;
+    return;
+  }
+  r->next = NULL;
+  r->len = len;
+  r->thread = thread;
+  memcpy(r->bytes, line, len);
+  if (s->tail) s->tail->next = r;
+  else s->head = r;
+  s->tail = r;
+}
+
+static void receive(void *data, const char *line, size_t len) {
+  enqueue(data, line, len, 0);
+}
+
+static void receive_thread(void *data, hegel_string_t record, uint64_t thread) {
+  struct sink *s = data;
+  pthread_mutex_lock(&s->mutex);
+  enqueue(s, record.data, record.len, thread);
+  pthread_mutex_unlock(&s->mutex);
+}
+
+static void released(void *data) {
+  struct sink *s = data;
+  pthread_mutex_lock(&s->mutex);
+  s->released = true;
+  pthread_cond_signal(&s->cond);
+  pthread_mutex_unlock(&s->mutex);
+}
+
+typedef void (*listener_fn)(void *, hegel_string_t, uint64_t);
+
+intnat hegel_ocaml_add_listener(intnat fn, intnat ctx, value scope, value handle) {
+  typedef int (*add_fn)(void *, listener_fn, void *, bool, void (*)(void *));
+  return ((add_fn)fn)((void *)ctx, receive_thread, Sink_val(handle), Bool_val(scope), released);
+}
+
+value hegel_ocaml_add_listener_byte(value fn, value ctx, value scope, value handle) {
+  return Val_long(hegel_ocaml_add_listener(Nativeint_val(fn), Nativeint_val(ctx), scope, handle));
+}
+
+intnat hegel_ocaml_remove_listener(intnat fn, intnat ctx, value handle) {
+  CAMLparam1(handle);
+  struct sink *s = Sink_val(handle);
+  typedef int (*remove_fn)(void *, listener_fn, void *);
+  caml_enter_blocking_section();
+  int rc = ((remove_fn)fn)((void *)ctx, receive_thread, s);
+  if (rc == 0) {
+    pthread_mutex_lock(&s->mutex);
+    while (!s->released) pthread_cond_wait(&s->cond, &s->mutex);
+    pthread_mutex_unlock(&s->mutex);
+  }
+  caml_leave_blocking_section();
+  CAMLreturnT(intnat, rc);
+}
+
+value hegel_ocaml_remove_listener_byte(value fn, value ctx, value handle) {
+  return Val_long(hegel_ocaml_remove_listener(Nativeint_val(fn), Nativeint_val(ctx), handle));
+}
+
+/* Allocate outside the lock. A second reader can consume the head while
+   allocating, so recheck its length before copying. */
+value hegel_ocaml_next_listener_record(value handle) {
+  CAMLparam1(handle);
+  CAMLlocal4(line, pair, thread, some);
+  struct sink *s = Sink_val(handle);
+  for (;;) {
+    pthread_mutex_lock(&s->mutex);
+    bool oom = s->out_of_memory;
+    struct record *r = s->head;
+    size_t len = r ? r->len : 0;
+    pthread_mutex_unlock(&s->mutex);
+    if (oom) caml_raise_out_of_memory();
+    if (!len) CAMLreturn(Val_none);
+    line = caml_alloc_string(len);
+    thread = caml_copy_int64(0);
+    pair = caml_alloc_tuple(2);
+    Store_field(pair, 0, thread);
+    Store_field(pair, 1, line);
+    some = caml_alloc_some(pair);
+    pthread_mutex_lock(&s->mutex);
+    r = s->head;
+    if (r && r->len == len) {
+      memcpy(Bytes_val(line), r->bytes, len);
+      memcpy(Data_custom_val(thread), &r->thread, sizeof(r->thread));
+      s->head = r->next;
+      if (!s->head) s->tail = NULL;
+      pthread_mutex_unlock(&s->mutex);
+      free(r);
+      CAMLreturn(some);
+    }
+    pthread_mutex_unlock(&s->mutex);
+  }
+}
+
+intnat hegel_ocaml_observe_run(intnat fn, intnat ctx, intnat run, value handle) {
+  typedef int (*install_fn)(void *, void *, void (*)(void *, const char *, size_t), void *);
+  return ((install_fn)fn)((void *)ctx, (void *)run, receive, Sink_val(handle));
+}
+
+value hegel_ocaml_observe_run_byte(value fn, value ctx, value run, value handle) {
+  return Val_long(hegel_ocaml_observe_run(Nativeint_val(fn), Nativeint_val(ctx),
+                                         Nativeint_val(run), handle));
+}
+
+static value next_observation(value handle, bool nullable) {
+  CAMLparam1(handle);
+  CAMLlocal2(line, some);
+  struct sink *s = Sink_val(handle);
+  struct record *r = s->head;
+  if (s->out_of_memory) caml_raise_out_of_memory();
+  if (!r) CAMLreturn(nullable ? (value)0 : Val_none);
+  line = caml_alloc_initialized_string(r->len, r->bytes);
+  some = nullable ? line : caml_alloc_some(line);
+  s->head = r->next;
+  if (!s->head) s->tail = NULL;
+  free(r);
+  CAMLreturn(some);
+}
+
+value hegel_ocaml_next_observation(value handle) {
+  return next_observation(handle, false);
+}
+
+value hegel_ocaml_next_observation_nullable(value handle) {
+  return next_observation(handle, true);
+}
+
+static hegel_string_t borrowed_string(value str) {
+  return (hegel_string_t){String_val(str), caml_string_length(str)};
+}
+
 static const hegel_string_t *string_opt(value opt, hegel_string_t *s) {
   if (Is_long(opt)) return NULL;
   value str = Field(opt, 0);
   s->data = String_val(str);
   s->len = caml_string_length(str);
   return s;
+}
+
+intnat hegel_ocaml_observation_metadata(intnat fn, intnat ctx, intnat tc, value json) {
+  typedef int (*metadata_fn)(void *, void *, hegel_string_t);
+  return ((metadata_fn)fn)(PTR(ctx), PTR(tc), borrowed_string(json));
+}
+
+value hegel_ocaml_observation_metadata_byte(value fn, value ctx, value tc, value json) {
+  return Val_long(hegel_ocaml_observation_metadata(Nativeint_val(fn), Nativeint_val(ctx),
+                                                  Nativeint_val(tc), json));
+}
+
+intnat hegel_ocaml_observation_data(intnat fn, intnat ctx, intnat tc, value args) {
+  typedef int (*data_fn)(void *, void *, hegel_string_t);
+  return ((data_fn)fn)(PTR(ctx), PTR(tc), borrowed_string(args));
+}
+
+value hegel_ocaml_observation_data_byte(value fn, value ctx, value tc, value args) {
+  return Val_long(hegel_ocaml_observation_data(Nativeint_val(fn), Nativeint_val(ctx),
+                                              Nativeint_val(tc), args));
 }
 
 intnat hegel_ocaml_mark_complete(intnat fn, intnat ctx, intnat tc, intnat status,

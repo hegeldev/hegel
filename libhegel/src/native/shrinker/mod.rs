@@ -99,6 +99,15 @@ pub enum SweepMode {
     Confirm,
 }
 
+impl SweepMode {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            SweepMode::Fast => "fast",
+            SweepMode::Confirm => "confirm",
+        }
+    }
+}
+
 /// Runs one test case for the shrinker, returning
 /// `(is_interesting, actual_nodes, actual_spans)`.
 /// `actual_nodes` is the sequence of ChoiceNodes produced during the run.
@@ -113,6 +122,12 @@ pub enum SweepMode {
 /// driver. Synchronous probes (the shape every shrinker unit test uses)
 /// get this for free through the blanket [`FnMut`] impl.
 pub trait ShrinkProbe {
+    /// A single probe can replay a candidate several times to check for nondeterminism.
+    /// Returning the replay and misalignment counts lets the profiler charge all of them to the pass.
+    fn execution_counts(&self) -> Option<(usize, usize)> {
+        None
+    }
+
     fn run<'s>(&'s mut self, req: ShrinkRun<'s>) -> ProbeFuture<'s>;
 
     /// Select the [`SweepMode`] for subsequent [`ShrinkProbe::run`] calls,
@@ -137,6 +152,19 @@ pub trait ShrinkProbe {
     fn candidate_adopted(&mut self) -> Result<(), InternalError> {
         Ok(())
     }
+
+    /// The shrinker is about to invoke `pass`. Returns what the probe needs
+    /// to restore in [`ShrinkProbe::leave_pass`]. A probe wrapping another
+    /// must forward both, or the inner probe never sees the passes.
+    fn enter_pass(
+        &mut self,
+        _pass: &'static str,
+        _sweep: SweepMode,
+    ) -> Option<crate::exchange::ShrinkStep> {
+        None
+    }
+
+    fn leave_pass(&mut self, _previous: Option<crate::exchange::ShrinkStep>) {}
 }
 
 impl<F> ShrinkProbe for F
@@ -261,6 +289,9 @@ pub struct Shrinker<'a> {
     /// so gauntlet depth can never trip the stall guard; physical cost is
     /// bounded separately by the wall-clock [`Shrinker::deadline`].
     pub calls: usize,
+    probe_runs: usize,
+    initial_counts: (usize, usize),
+    initial_size: usize,
     /// Value of `calls` at the moment of the most recent
     /// `accept_improvement`, or at the start of the current
     /// `fixate_shrink_passes` outer iteration if that is later — each
@@ -326,6 +357,9 @@ impl<'a> Shrinker<'a> {
         initial_spans: Spans,
     ) -> Self {
         Shrinker {
+            initial_counts: (0, 0),
+            initial_size: 0,
+            probe_runs: 0,
             test_fn,
             last_checkpoint_nodes: initial_nodes.clone(),
             current_nodes: initial_nodes,
@@ -365,6 +399,8 @@ impl<'a> Shrinker<'a> {
     /// or one line of the end-of-shrink profiling report.  Wired by the
     /// test runner at `Verbosity::Debug`.
     pub fn set_debug<F: FnMut(&str) + Send + 'a>(&mut self, f: F) {
+        self.initial_counts = self.execution_counts();
+        self.initial_size = crate::native::core::flattened_len(&self.current_nodes);
         self.debug = Some(Box::new(f));
     }
 
@@ -482,7 +518,14 @@ impl<'a> Shrinker<'a> {
         if self.past_deadline() {
             return Err(ShrinkHalt::Stop);
         }
+        self.probe_runs += usize::from(self.debug.is_some());
         self.test_fn.run(run).await
+    }
+
+    fn execution_counts(&self) -> (usize, usize) {
+        self.test_fn
+            .execution_counts()
+            .unwrap_or((self.probe_runs, 0))
     }
 
     /// Run a probe: replay `prefix` then continue with random draws (capped at
@@ -618,31 +661,27 @@ impl<'a> Shrinker<'a> {
     /// the debug callback. Passes with zero calls are filtered out, the
     /// remainder are split into useful (`shrinks > 0`) and useless
     /// buckets, each bucket sorted by `(-calls, deletions, shrinks)`.
-    fn emit_profile_report(
-        &mut self,
-        passes: &[ShrinkPass<'a>],
-        initial_size: usize,
-        initial_calls: usize,
-    ) {
+    fn emit_profile_report(&mut self, passes: &[ShrinkPass<'a>]) {
         if self.debug.is_none() {
             return;
         }
         fn s(n: usize) -> &'static str {
             if n == 1 { "" } else { "s" }
         }
-        let stats = self.pass_stats(passes);
-        let total_calls = self.calls.saturating_sub(initial_calls);
-        let total_deleted = initial_size.saturating_sub(self.current_nodes.len());
+        let (calls, misaligned) = self.execution_counts();
+        let total_calls = calls - self.initial_counts.0;
+        let misaligned = misaligned - self.initial_counts.1;
+        let initial_size = self.initial_size;
+        let total_deleted = initial_size - crate::native::core::flattened_len(&self.current_nodes);
         let shrinks = self.improvements;
         self.debug_msg("---------------------");
         self.debug_msg("Shrink pass profiling");
         self.debug_msg("---------------------");
         self.debug_msg("");
         self.debug_msg(&format!(
-            "Shrinking made a total of {total_calls} call{} of which {shrinks} shrank. \
-             This deleted {total_deleted} choice{} out of {initial_size}.",
+            "Shrinking made a total of {total_calls} call{} of which {shrinks} shrank and {misaligned} were misaligned. \
+             This deleted {total_deleted} choices out of {initial_size}.",
             s(total_calls),
-            s(total_deleted),
         ));
         for useful in [true, false] {
             self.debug_msg("");
@@ -652,19 +691,15 @@ impl<'a> Shrinker<'a> {
                 "Useless passes:"
             });
             self.debug_msg("");
-            let mut buckets: Vec<&(&'static str, usize, usize, usize)> = stats
+            let mut buckets: Vec<_> = passes
                 .iter()
-                .filter(|(_, calls, shrinks, _)| *calls > 0 && ((*shrinks > 0) == useful))
+                .filter(|p| p.calls > 0 && (p.shrinks != 0) == useful)
                 .collect();
-            buckets.sort_by_key(|(_, calls, shrinks, deletions)| {
-                (core::cmp::Reverse(*calls), *deletions, *shrinks)
-            });
-            for (name, calls, shrinks, deletions) in buckets {
+            buckets.sort_by_key(|p| (core::cmp::Reverse(p.calls), p.deletions, p.shrinks));
+            for pass in buckets {
                 self.debug_msg(&format!(
-                    "  * {name} made {calls} call{} of which {shrinks} shrank, \
-                     deleting {deletions} choice{}.",
-                    s(*calls),
-                    s(*deletions),
+                    "  * {} made {} call{} of which {} shrank and {} were misaligned, deleting {} choice{}.",
+                    pass.name, pass.calls, s(pass.calls),pass.shrinks, pass.misaligned, pass.deletions, s(pass.deletions)
                 ));
             }
         }
@@ -838,10 +873,8 @@ impl<'a> Shrinker<'a> {
             )
             .stochastic(),
         ];
-        let initial_size = self.current_nodes.len();
-        let initial_calls = self.calls;
         let outcome = self.fixate_shrink_passes(&mut passes).await;
-        self.emit_profile_report(&passes, initial_size, initial_calls);
+        self.emit_profile_report(&passes);
         absorb_stop(outcome)
     }
 }

@@ -460,6 +460,48 @@ fn env_override_phases_takes_a_comma_separated_list_or_none() {
 }
 
 #[test]
+fn env_overrides_observability_and_its_phases() {
+    let settings = with_env(Settings::base(false), "HEGEL_OBSERVABILITY", "1");
+    assert_eq!(settings.observability, Observability::Default);
+    for (value, expected) in [
+        ("default", Observability::Default),
+        ("true", Observability::Default),
+        ("disabled", Observability::Disabled),
+        ("no", Observability::Path("no".into())),
+        ("records", Observability::Path("records".into())),
+        ("", Observability::Disabled),
+    ] {
+        assert_eq!(
+            with_env(Settings::base(false), "HEGEL_OBSERVABILITY", value).observability,
+            expected,
+            "{value:?}"
+        );
+    }
+    assert_eq!(
+        settings.observability_phases,
+        vec![Phase::Generate, Phase::Target]
+    );
+    assert_eq!(
+        with_env(
+            Settings::base(false),
+            "HEGEL_OBSERVABILITY_PHASES",
+            "shrink, reuse"
+        )
+        .observability_phases,
+        vec![Phase::Shrink, Phase::Reuse]
+    );
+    assert_eq!(
+        with_env(Settings::base(false), "HEGEL_OBSERVABILITY_PHASES", "").observability_phases,
+        vec![Phase::Generate, Phase::Target]
+    );
+    assert_eq!(
+        env_error("HEGEL_OBSERVABILITY_PHASES", "reproduce"),
+        "HEGEL_OBSERVABILITY_PHASES does not recognise \"reproduce\". \
+         Known names: explicit, reuse, generate, target, shrink"
+    );
+}
+
+#[test]
 fn env_override_suppress_health_check_takes_a_list_all_or_none() {
     assert_eq!(
         with_env(

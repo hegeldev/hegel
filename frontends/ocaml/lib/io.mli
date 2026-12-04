@@ -20,6 +20,7 @@ module Make (B : S) : sig
   (** Same as {!Hegel.run_hegel_test}, for a body returning [unit B.t]. *)
   val run_hegel_test
     :  ?settings:Settings.t
+    -> ?on_observation:(string -> unit)
     -> ?test_location:Internal.test_location
     -> ?database_key:string
     -> ?failure_blobs:string list
@@ -32,6 +33,7 @@ module Make (B : S) : sig
       it. *)
   val run_hegel_test_ppx
     :  ?settings:Settings.t
+    -> ?on_observation:(string -> unit)
     -> ?test_location:Internal.test_location
     -> ?database_key:string
     -> ?failure_blobs:string list

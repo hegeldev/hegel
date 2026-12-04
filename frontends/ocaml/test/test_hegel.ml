@@ -17,10 +17,15 @@ let () =
 ;;
 
 let () =
+  if Sys.getenv_opt "HEGEL_TEST_OBSERVATION_CHILD" <> None
+  then (
+    Test_observability.child ();
+    exit 0);
   Alcotest.run
     "hegel"
     [ "loader", Test_loader.tests
     ; "client", Test_client.tests
+    ; "observability", Test_observability.tests
     ; "cli", Test_cli.tests
     ; "clone", Test_clone.tests
     ; "concurrency", Test_concurrency.tests

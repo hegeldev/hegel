@@ -45,6 +45,32 @@ let%hegel_test simple_pass (tc : Hegel.test_case) =
 [@@settings Hegel.Settings.create ~test_cases:3 ()]
 ;;
 
+let observed_rows = ref []
+
+let%hegel_test observed_draw tc =
+  let sample = Hegel.draw tc (Hegel.integers ()) in
+  Hegel.note tc (Int.to_string sample)
+[@@settings Hegel.Settings.create ~test_cases:2 ()]
+[@@on_observation
+  fun row -> observed_rows := Yojson.Basic.from_string row :: !observed_rows]
+;;
+
+let test_observed_draw () =
+  observed_rows := [];
+  observed_draw ();
+  let open Yojson.Basic.Util in
+  match !observed_rows with
+  | summary :: case :: _ ->
+    Alcotest.(check string) "run completed" "info" (to_string (member "type" summary));
+    let arg = member "sample" (member "arguments" case) in
+    let notes = member "notes" (member "metadata" case) in
+    Alcotest.(check (list string))
+      "PPX draw name and value"
+      [ to_string arg ]
+      (List.map ~f:to_string (to_list notes))
+  | _ -> Alcotest.fail "missing observations"
+;;
+
 (** A failing test. The generated wrapper will raise. *)
 let%hegel_test simple_fail (tc : Hegel.test_case) =
   let _ = Hegel.draw tc (Hegel.booleans ()) in
@@ -259,6 +285,7 @@ let () =
             "passing test writes sdk.jsonl"
             `Quick
             test_passing_writes_sdk_jsonl
+        ; Alcotest.test_case "per-test observer" `Quick test_observed_draw
         ; Alcotest.test_case "failing test re-raises" `Quick test_failing_reraises
         ; Alcotest.test_case "let%hegel_main" `Quick test_main_reports
         ; Alcotest.test_case

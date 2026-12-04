@@ -9,20 +9,36 @@ end
 module Base_stateful = Stateful
 
 module Make (B : S) = struct
-  let run_hegel_test ?settings ?test_location ?database_key ?failure_blobs test_fn =
+  let run_hegel_test
+        ?settings
+        ?on_observation
+        ?test_location
+        ?database_key
+        ?failure_blobs
+        test_fn
+    =
     B.run_loop (fun wait ->
       Internal.run_hegel_test
         ?settings
+        ?on_observation
         ?test_location
         ?database_key
         ?failure_blobs
         (fun tc -> wait (fun () -> test_fn tc)))
   ;;
 
-  let run_hegel_test_ppx ?settings ?test_location ?database_key ?failure_blobs test_fn =
+  let run_hegel_test_ppx
+        ?settings
+        ?on_observation
+        ?test_location
+        ?database_key
+        ?failure_blobs
+        test_fn
+    =
     B.run_loop (fun wait ->
       Internal.run_hegel_test
         ?settings
+        ?on_observation
         ?test_location
         ~rerun_hint:Attribute
         ?database_key

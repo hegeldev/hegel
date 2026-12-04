@@ -24,21 +24,199 @@ use core::task::{Context, Poll};
 
 use crate::backend::DataSource;
 use crate::control::{InternalError, hegel_internal_unwrap};
+use crate::settings::Phase;
 use crate::sys::sync::Mutex;
 
 /// A data source handed across the exchange, one per test case.
 pub(crate) type BoxedDataSource = Box<dyn DataSource + Send + Sync>;
 
+/// The shrink pass invocation a test case belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShrinkStep {
+    pub(crate) pass: &'static str,
+    pub(crate) sweep: crate::native::shrinker::SweepMode,
+    /// Numbers pass invocations within the run, from 1.
+    pub(crate) invocation: u64,
+    /// Numbers the candidates the invocation tried, from 1, counting ones the
+    /// execution cache answered.
+    pub(crate) candidate: u64,
+    /// Whether the candidate is a prefix the test extends with random
+    /// choices, rather than a full choice sequence.
+    pub(crate) probe: bool,
+}
+
+/// What the shrinker made of the execution of one candidate, known only after
+/// the test case finished.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShrinkVerdict {
+    pub(crate) invocation: u64,
+    pub(crate) candidate: u64,
+    /// Whether the choices the test made drifted from the candidate's.
+    pub(crate) misaligned: bool,
+    /// Whether the shrinker adopted the result as its new target.
+    pub(crate) accepted: bool,
+}
+
 /// One engine-to-driver handoff slot. See the module docs for the protocol.
 pub(crate) struct CaseExchange {
+    /// The search phase the run is in, or `None` once the search is over:
+    /// the final replay of each failure, or a blob reproduction.
+    pub(crate) phase: Mutex<Option<Phase>>,
+    /// Set while the engine replays a known failure inside a phase, such as
+    /// a shrink verification. The replay's time counts toward the phase.
+    replaying: Mutex<bool>,
+    /// The shrink pass invocation running, if any.
+    /// Whether observability is on. The shrink bookkeeping below costs one
+    /// load of this when it is off.
+    observing: core::sync::atomic::AtomicBool,
+    shrink_step: Mutex<Option<ShrinkStep>>,
+    invocations: Mutex<u64>,
+    verdict: Mutex<Option<ShrinkVerdict>>,
+    pub(crate) statistics: Mutex<Option<Box<crate::observability::statistics::Statistics>>>,
     slot: Mutex<Option<BoxedDataSource>>,
 }
 
 impl CaseExchange {
     pub(crate) fn new() -> Self {
         CaseExchange {
+            phase: Mutex::new(Some(Phase::Generate)),
+            replaying: Mutex::new(false),
+            observing: core::sync::atomic::AtomicBool::new(false),
+            shrink_step: Mutex::new(None),
+            invocations: Mutex::new(0),
+            verdict: Mutex::new(None),
+            statistics: Mutex::new(None),
             slot: Mutex::new(None),
         }
+    }
+
+    /// The phase observability attributes a new test case to, or `None` for
+    /// a replay, which is neither recorded nor counted.
+    pub(crate) fn observed_phase(&self) -> Option<Phase> {
+        if *self.replaying.lock() {
+            None
+        } else {
+            *self.phase.lock()
+        }
+    }
+
+    pub(crate) fn observe(&self) {
+        self.observing
+            .store(true, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn observing(&self) -> bool {
+        self.observing.load(core::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn shrink_step(&self) -> Option<ShrinkStep> {
+        *self.shrink_step.lock()
+    }
+
+    /// Start a new invocation of `pass`, returning the step it interrupts for
+    /// [`Self::leave_pass`].
+    pub(crate) fn enter_pass(
+        &self,
+        pass: &'static str,
+        sweep: crate::native::shrinker::SweepMode,
+    ) -> Option<ShrinkStep> {
+        if !self.observing() {
+            return None;
+        }
+        let mut invocations = self.invocations.lock();
+        *invocations += 1;
+        self.shrink_step.lock().replace(ShrinkStep {
+            pass,
+            sweep,
+            invocation: *invocations,
+            candidate: 0,
+            probe: false,
+        })
+    }
+
+    pub(crate) fn leave_pass(&self, previous: Option<ShrinkStep>) {
+        if !self.observing() {
+            return;
+        }
+        *self.shrink_step.lock() = previous;
+    }
+
+    /// Count a candidate of the running pass invocation.
+    pub(crate) fn next_candidate(&self, probe: bool) {
+        if !self.observing() {
+            return;
+        }
+        if let Some(step) = self.shrink_step.lock().as_mut() {
+            step.candidate += 1;
+            step.probe = probe;
+        }
+    }
+
+    /// The running candidate executed. `misaligned` is only called when
+    /// observability is on.
+    pub(crate) fn executed(&self, misaligned: impl FnOnce() -> bool) {
+        if !self.observing() {
+            return;
+        }
+        if let Some(step) = self.shrink_step() {
+            *self.verdict.lock() = Some(ShrinkVerdict {
+                invocation: step.invocation,
+                candidate: step.candidate,
+                misaligned: misaligned(),
+                accepted: false,
+            });
+        }
+    }
+
+    /// The shrinker adopted the running candidate. A candidate the execution
+    /// cache answered has no verdict to mark.
+    pub(crate) fn adopted(&self) {
+        if !self.observing() {
+            return;
+        }
+        let step = self.shrink_step();
+        if let Some(verdict) = self.verdict.lock().as_mut() {
+            if step.is_some_and(|s| {
+                (s.invocation, s.candidate) == (verdict.invocation, verdict.candidate)
+            }) {
+                verdict.accepted = true;
+            }
+        }
+    }
+
+    pub(crate) fn take_verdict(&self) -> Option<ShrinkVerdict> {
+        self.verdict.lock().take()
+    }
+
+    pub fn set_phase(&self, phase: Option<Phase>) -> Option<Phase> {
+        let previous = core::mem::replace(&mut *self.phase.lock(), phase);
+        if let Some(stats) = self.statistics.lock().as_mut() {
+            stats.enter(phase, crate::sys::Instant::now());
+        }
+        previous
+    }
+
+    /// Restore the caller's phase even when the scope returns an error.
+    pub fn scoped_phase(&self, phase: Option<Phase>) -> impl Drop + '_ {
+        struct Restore<'a>(&'a CaseExchange, Option<Phase>);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                self.0.set_phase(self.1);
+            }
+        }
+        Restore(self, self.set_phase(phase))
+    }
+
+    /// Mark the test cases until the guard drops as replays. Restore the
+    /// previous state even when the replay returns an error.
+    pub fn scoped_replay(&self) -> impl Drop + '_ {
+        struct Restore<'a>(&'a CaseExchange, bool);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                *self.0.replaying.lock() = self.1;
+            }
+        }
+        Restore(self, core::mem::replace(&mut *self.replaying.lock(), true))
     }
 
     /// Yield `ds` to the driver. The returned future stores `ds` in the
