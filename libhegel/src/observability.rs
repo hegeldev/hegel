@@ -91,28 +91,10 @@ pub(super) fn notify_listeners(line: &str) {
     }
 }
 
-struct Environment {
-    /// `HEGEL_OBSERVABILITY` turned on, for `hegel_observability_enabled`.
-    /// Runs read the setting, which also covers profiles and setters.
-    setting: bool,
-    choices: bool,
-}
-
-// The environment configures the process. Listener registrations can change between cases.
-static ENVIRONMENT: crate::sys::sync::Lazy<Environment> =
-    crate::sys::sync::Lazy::new(|| Environment {
-        setting: crate::sys::env_var("HEGEL_OBSERVABILITY").is_some_and(|value| {
-            !value.is_empty()
-                && crate::settings::Observability::parse(&value)
-                    .dir()
-                    .is_some()
-        }),
-        choices: crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES"),
-    });
-
-pub(super) fn env_enabled() -> bool {
-    ENVIRONMENT.setting
-}
+// Read once per process.
+static CHOICES: crate::sys::sync::Lazy<bool> = crate::sys::sync::Lazy::new(|| {
+    crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES")
+});
 
 fn integer(value: &BigInt) -> Value {
     // The wire format tags magnitudes of 2^63 and above, including the smallest signed 64-bit value.
@@ -293,7 +275,6 @@ pub(crate) struct Case {
     pub recorded: bool,
     choices: bool,
     pub arguments: Map<String, Value>,
-    pub coverage: Option<BTreeMap<String, Vec<u64>>>,
     pub notes: Vec<String>,
     pub record: Value,
     exchange: Option<Arc<CaseExchange>>,
@@ -311,9 +292,8 @@ impl Case {
             host: HostData::default(),
             property: observations.property().into(),
             run_start: observations.start,
-            choices: ENVIRONMENT.choices,
+            choices: *CHOICES,
             arguments: Map::new(),
-            coverage: None,
             notes: Vec::new(),
             record: Value::Null,
             exchange,
@@ -365,7 +345,8 @@ impl Case {
                 .collect(),
         );
         let host = core::mem::take(&mut self.host);
-        record["coverage"] = json!(self.coverage.take());
+        // Tyche expects the field. No frontend collects coverage.
+        record["coverage"] = Value::Null;
         if let Some(reason) = host.status_reason {
             record["status_reason"] = reason.into();
         } else if phase == Phase::Shrink

@@ -2113,6 +2113,12 @@ hegel_result_t hegel_settings_set_phases(hegel_context_t *ctx,
    will be created if it does not already exist. Observability callbacks
    receive records either way.
 
+ Files are named for the UTC date, one JSON object per line. The first
+ write each day removes files in the directory more than eight days old.
+ Browser builds write no files. Set
+ `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES` to include choice nodes and
+ spans in observed cases; the engine reads it once per process.
+
  Returns `HEGEL_OK`, or `HEGEL_E_INVALID_ARG` if `observability` is not
  valid UTF-8.
  */
@@ -2533,25 +2539,6 @@ hegel_result_t hegel_remove_observability_callback(hegel_context_t *ctx,
                                                    void *user_data);
 
 /*
- Whether any thread has registered a listener, or `HEGEL_OBSERVABILITY`
- turns on file output for the process. A run's private observation callback is local to that run, and
- an `observability` setting from a profile or
- `hegel_settings_set_observability` applies only to the runs that use it,
- so this can be false for a run that writes files. To know whether one
- test case is observed, use `hegel_test_case_wants_observation`.
-
- On native builds, file output appends one JSON object per line to
- `YYYY-MM-DD_testcases.jsonl` and run statistics to
- `YYYY-MM-DD_info.jsonl` in the `observability` directory. Dates use UTC.
- The first write each day removes files more than eight days old. Set
- `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES` to include choice nodes and
- spans in observed cases. For this function and that variable, the
- engine reads the environment once per process, before the first run or
- observability query. Browser builds deliver records through callbacks.
- */
-bool hegel_observability_enabled(void);
-
-/*
  Register a run-scoped JSON observation callback before requesting the first
  case. Pass NULL to clear it. Records are delivered during
  `hegel_next_test_case`, or when freeing a run after completing a case,
@@ -2732,8 +2719,8 @@ hegel_result_t hegel_test_case_wants_detail(hegel_context_t *ctx,
 
 /*
  Writes into `*out_wants_observation` whether the engine will record this
- test case for observability, so the frontend should pass its arguments
- and coverage to `hegel_test_case_set_observation_data`. It depends on the
+ test case for observability, so the frontend should collect its
+ arguments for `hegel_test_case_set_observation_data`. It depends on the
  run's `observability` and `observability_phases` settings and on the
  registered observability callbacks. True implies
  `hegel_test_case_wants_output`. Read it once at case start.
@@ -4268,16 +4255,13 @@ hegel_result_t hegel_target(hegel_context_t *ctx,
 /*
  Supply frontend-owned data for the current test case's observation.
  `arguments` is a JSON object mapping argument or draw names to values.
- `coverage` is an optional JSON object mapping filenames to arrays of
- distinct positive line numbers executed in each file. Pass NULL to omit
- coverage. Call before marking the case complete. Each call replaces
- previously supplied values for this case.
- With observability disabled, returns success without parsing either object.
+ Call before marking the case complete. Each call replaces the arguments
+ previously supplied for this case. When the case is not observed,
+ returns success without parsing `arguments`.
  */
 hegel_result_t hegel_test_case_set_observation_data(hegel_context_t *ctx,
                                                     hegel_test_case_t *tc,
-                                                    hegel_string_t arguments,
-                                                    const hegel_string_t *coverage);
+                                                    hegel_string_t arguments);
 
 /*
  Supply optional JSON fields known to the caller for the current observation.
