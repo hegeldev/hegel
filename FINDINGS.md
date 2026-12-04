@@ -4,9 +4,9 @@ The engine supports opt-in streaming of completed property cases to a callback o
 
 ## Run summary
 
-The final statistics record carries `run_start` and counts final replay executions in a separate phase. Its text combines invalid cases and overruns. [Run driver](libhegel/src/lib.rs) · [Statistics formatter](libhegel/src/observability/statistics.rs)
+The final statistics record carries `run_start`. It reports the reuse, generate and shrink phases. Replays are not counted in any phase, and the final replay and blob reproductions run outside every phase, so they appear nowhere in it. Its text combines invalid cases and overruns. [Run driver](libhegel/src/lib.rs) · [Statistics formatter](libhegel/src/observability/statistics.rs)
 
-The machine-readable summary needs the final verdict, total elapsed time, shrink-search time, capture-completed flag, and separate counts of valid, failing, invalid, and overrun executions. Count every execution of the property once, including confirmation, verification, and final replay. Cache hits add no executions. Keep verification and final replay outside shrink-search time.
+The machine-readable summary needs the final verdict, total elapsed time, shrink-search time, capture-completed flag, and separate counts of valid, failing, invalid, and overrun executions. Count every execution of the property once, including confirmation, verification, and final replay. Cache hits add no executions. Keep verification and final replay outside shrink-search time. The current phase durations do the opposite for verification: see [Decisions](#decisions-from-the-observability-settings-work).
 
 ## Shrink diagnostics
 
@@ -16,7 +16,7 @@ Distinguish a pass step from a candidate probe and from an execution. A cached p
 
 ## Nondeterminism handling
 
-Observability identifies the initial failure checks and subsequent evidence batches as confirmation. Pre-shrink verification, shrinking, backtracking, and final replay have their own timings. Case timings cover property executions, and the run statistics include engine work between executions in each phase. Terminal statistics also report how many measurement replays ran and how many failed across all purposes. Observability still lacks those combined measurement totals, the intended origin of each replay, and the confirmation verdict per origin. [Terminal measurement counts](libhegel/src/native/events.rs) · [Confirmation and final replay](libhegel/docs/nondeterminism.md)
+Observability no longer tells replays apart. Shrink verification, the initial failure checks, evidence batches and backtracking all run under one replay flag (`CaseExchange::scoped_replay`). Their cases are neither recorded nor counted, and their time counts toward the phase they interrupt. Backtracking only happens under nondeterminism handling: one call runs inside shrinking and two run at report time, inside the untimed final replay. Case timings cover property executions, and the run statistics include engine work between executions in each phase. Terminal statistics also report how many measurement replays ran and how many failed across all purposes. Observability still lacks those combined measurement totals, the intended origin of each replay, and the confirmation verdict per origin. [Terminal measurement counts](libhegel/src/native/events.rs) · [Confirmation and final replay](libhegel/docs/nondeterminism.md)
 
 ### Final replay
 
@@ -30,7 +30,7 @@ Replay stops at the first matching failure. “Reproduced on attempt 4” descri
 
 ## Case records and identity
 
-The current files use the property and run-start timestamp to group records. Add versioned `metadata.hegel` with a run ID, case ordinal, exact outcome, elapsed time, and execution purpose. Use the same run ID in companion records. Carry the existing phase distinctions into the execution-purpose field, link each shrink execution to its probe, and provide an entry point for explicit examples run outside the engine. Preserve repeated event values in order while keeping scalar summaries in `features`. Today a later value for the same event label overwrites the earlier one in the emitted case. [Case serialization](libhegel/src/observability.rs)
+The current files use the property and run-start timestamp to group records. Add versioned `metadata.hegel` with a run ID, case ordinal, exact outcome, elapsed time, and execution purpose. Use the same run ID in companion records. The engine dropped its separate replay phases (verify, confirmation, backtrack, final), so an execution-purpose field would need the replay kind passed to `scoped_replay` again. Link each shrink execution to its probe, and provide an entry point for explicit examples run outside the engine. Preserve repeated event values in order while keeping scalar summaries in `features`. Today a later value for the same event label overwrites the earlier one in the emitted case. [Case serialization](libhegel/src/observability.rs)
 
 ## Stateful traces
 
@@ -40,7 +40,7 @@ For concurrent cases, record workers, rounds, time intervals, peak active bodies
 
 ## Configuration and frontend support
 
-Provide `summary`, `cases`, and `detailed` capture levels across frontends, with summary-only capture as the enabled default. Native capture currently writes cases and statistics into shared daily files under `.hegel/observed/`. Add the configurable destination, profile settings and precedence, unique names for parallel runs, and separate opt-in for rendering inputs and failure diagnostics. Expose host-supplied sinks in browser frontends and check that frontends report equivalent outcomes and events. The engine reads the file, coverage, and choice flags on first use and caches them for the process. Callback registration remains dynamic. [Current capture interface](libhegel/include/hegel.h)
+Provide `summary`, `cases`, and `detailed` capture levels across frontends, with summary-only capture as the enabled default. Native capture writes cases and statistics into shared daily files in the directory the `observability` setting names, `.hegel/observed/` by default, and prunes files older than eight days in each directory it writes to. The engine has the `observability` and `observability_phases` settings on every engine surface, and the Python frontend binds both. The other frontends do not yet. Add unique names for parallel runs, and separate opt-in for rendering inputs and failure diagnostics. Expose host-supplied sinks in browser frontends and check that frontends report equivalent outcomes and events. The engine reads the file, coverage, and choice flags on first use and caches them for the process. Callback registration remains dynamic. [Current capture interface](libhegel/include/hegel.h)
 
 ## Capture overhead
 
@@ -53,3 +53,13 @@ The RFC still calls for measuring summary and detailed capture with recording en
 ## Tooling and verification
 
 Publish the case and companion schemas, field reference, and example files. Validate captures against the Hegel schema and Tyche's parser. Exercise an ordinary round-trip property across generation and replay and reproduce the issue #98 shrink profile. Prototype the viewer with ordinary, sequential stateful, and concurrent cases. Viewer release timing, generated-only capture, aggregate-only stateful counts, and cross-case machine identity remain open in the draft. [RFC rollout](https://github.com/hegeldev/internal-rfcs/blob/d3e6b2aeeb089762b2e248cf69b1492458dc8f77/0002-libhegel-observability.md#rollout-and-verification)
+
+## Decisions from the observability settings work
+
+- **Turning it on.** Hypothesis 6.170.28 has no observability setting: it writes files when `HYPOTHESIS_EXPERIMENTAL_OBSERVABILITY` is set at import, and it treats any registered callback as "on". Hegel instead has an `observability` setting shaped like `database` with the default flipped. It is disabled by default. `default` (or `true` or `1`) writes to `.hegel/observed/`, `disabled` writes nothing, and any other string is the directory. That vocabulary applies to `hegel.toml` (a string), `hegel_settings_set_from_string` and `HEGEL_OBSERVABILITY`. The C setter takes a string like `hegel_settings_set_database`: `NULL` resets it to the default (off), `""` means `.hegel/observed/`, and anything else is a path. The setting only controls files. Callbacks receive records whenever they are registered.
+- **Which phases.** `observability_phases` (`HEGEL_OBSERVABILITY_PHASES`, the `hegel_phase_t` bits in C) takes the same names as `phases` and defaults to generate and target. A case outside the selected phases still counts in the statistics, but the frontend is told not to send its arguments or coverage (`hegel_test_case_wants_observation`).
+- **No replays in the records.** Shrink verification, confirmation, backtracking, the final replay of the minimal failing case, and blob reproductions are never recorded. Replays repeat a choice sequence the engine already ran, so recording them made generators look like they produced duplicates. Reproduce is not a phase in `phases`, so it is not selectable either. A reproduction is one stored blob and says nothing about the generators.
+- **Replay time belongs to its phase.** This follows Hypothesis, whose phase duration is the wall clock of the phase minus nested phases. A replay's cases are not counted, but its time stays in the phase it interrupted, so a shrink phase's duration includes its verification replays. The final replay and blob reproductions run after the search and are in no phase's time.
+- **One phase vocabulary.** The engine tracks `Option<settings::Phase>` plus a replay flag instead of a separate `RunPhase` enum. `None` means the search is over (the final replay, or a blob reproduction). `CaseExchange::observed_phase` returns `None` while replaying. The flag names what the engine is doing, and the observability code decides what that means, so recording replays later would change one function instead of every call site.
+- **`HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES`** adds `metadata.choice_nodes` and `metadata.choice_spans` to each record. **`HEGEL_EXPERIMENTAL_OBSERVABILITY_NOCOVER`** writes files to `.hegel/observed/` with `coverage: null` when the setting names no directory. No frontend supplies coverage yet.
+
