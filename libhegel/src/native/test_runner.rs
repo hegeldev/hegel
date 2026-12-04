@@ -1853,6 +1853,8 @@ impl<'a> Engine<'a> {
         shrink_deadline: Option<crate::sys::Instant>,
         shrunk_origins: &mut crate::native::HashSet<String>,
     ) -> Result<bool, RunError> {
+        // A final replay can send a restored counterexample back through shrinking.
+        let _shrink = self.exchange.scoped_phase("shrink");
         let (initial, initial_spans) = initial;
         let choices: Vec<ChoiceValue> = initial.iter().map(|n| n.value()).collect();
         let mut probe_anchor = 0.0f64;
@@ -1860,7 +1862,10 @@ impl<'a> Engine<'a> {
             None
         } else {
             let verify_ntc = NativeTestCase::for_choices(&choices, Some(&initial), None);
-            let outcome = self.test_function(verify_ntc).await;
+            let outcome = {
+                let _verify = self.exchange.scoped_phase("verify");
+                self.test_function(verify_ntc).await
+            };
             let (verify, mismatch) = outcome?;
             if let Some(err) = mismatch {
                 return Err(err);
@@ -2214,6 +2219,7 @@ impl<'a> Engine<'a> {
         longest: usize,
         deadline: Option<crate::sys::Instant>,
     ) -> Result<NdBatch, RunError> {
+        let _confirmation = self.exchange.scoped_phase("confirmation");
         let mut evidence = self.origins.entry(origin).take_seed().unwrap_or_default();
         let mut witness = None;
         let mut grafted = (*graph).clone();
@@ -2291,6 +2297,7 @@ impl<'a> Engine<'a> {
     /// re-shrinks under the gauntlet, a too-new one anchors
     /// low or gets rejected. Every probe walks the entry's run as a graph.
     async fn backtrack(&mut self, origin: &str) -> Result<Backtrack, RunError> {
+        let _backtrack = self.exchange.scoped_phase("backtrack");
         let mut entries: Vec<(Arc<Graph>, usize, bool)> = Vec::new();
         let mut entry_values: Vec<Vec<ChoiceValue>> = Vec::new();
         let mut entry_keys: Vec<Vec<u8>> = Vec::new();
@@ -2913,6 +2920,7 @@ impl<'a> Engine<'a> {
         origin: &str,
         nodes: &[ChoiceNode],
     ) -> Result<(Option<RunError>, nd::Evidence), RunError> {
+        let _confirmation = self.exchange.scoped_phase("confirmation");
         let choices: Vec<ChoiceValue> = nodes.iter().map(|n| n.value()).collect();
         let mut evidence = nd::Evidence::default();
         for _ in 0..FIRST_CHECK_REPLAYS {

@@ -113,19 +113,14 @@ impl Statistics {
         self.finish_phase(end);
         let mut report = String::new();
         let mut previous_errors = 0;
-        for name in ["reproduce", "reuse", "generate", "shrink", "final"] {
+        for name in ["reproduce", "reuse", "generate", "shrink"] {
             let Some(phase) = self.phases.get_mut(name).filter(|p| !p.runtimes.is_empty()) else {
                 continue;
             };
             let total = phase.runtimes.len();
-            let name = if name == "final" {
-                "final replay"
-            } else {
-                name
-            };
             let _ = writeln!(
                 report,
-                "  - during {name} phase ({:.2} seconds):",
+                "  - during {name} phase ({:.4} seconds):",
                 phase.seconds
             );
             let _ = writeln!(

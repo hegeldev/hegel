@@ -2501,6 +2501,12 @@ bool hegel_observability_enabled(void);
  `gave_up`), timing in seconds, phase, printed values, notes, events,
  and target scores. Failures can include diagnostics and a
  `metadata.reproduction_blob` accepted by `hegel_run_start_blob`.
+ A failure-confirmation replay has `metadata.phase` set to `confirmation`.
+ For confirmation, pre-shrink verification, shrinking, backtracking, and
+ final replay, the timing map contains one elapsed time under `confirmation`,
+ `verify`, `shrink`, `backtrack`, or `final replay`. It measures the case
+ from handoff to completion. The phase durations in the run statistics
+ also include engine work between cases.
  After the last case, an `info` record summarizes phase durations and
  outcomes, including final replay, generation event frequencies,
  successful shrinks, best target scores, and the reason the run stopped.
