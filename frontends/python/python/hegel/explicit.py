@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from hegel.errors import InvalidArgument
 from hegel.pretty import pretty_repr
@@ -82,7 +82,7 @@ class ExplicitTestCase:
     def note(self, message: str) -> None:
         self.lines.extend(str(message).split("\n"))
 
-    def reject(self) -> None:
+    def reject(self) -> NoReturn:
         raise InvalidArgument("Explicit test cases must not be rejected")
 
     def check_consumed(self) -> None:

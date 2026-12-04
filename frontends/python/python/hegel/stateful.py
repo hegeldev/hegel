@@ -9,7 +9,7 @@ import queue
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 
 from hegel import _native
 from hegel._labels import combine_labels, label_from_name
@@ -40,6 +40,7 @@ __all__ = [
 ]
 
 T = TypeVar("T")
+F = TypeVar("F", bound=Callable[..., Any])
 
 RULE_LABEL = label_from_name("hegel.stateful.rule")
 VALUES_REUSABLE_LABEL = label_from_name("hegel.pool.values_reusable")
@@ -146,6 +147,26 @@ class Machine:
         self._min_concurrency = 1
         self._max_concurrency = 1
 
+    @overload
+    def rule(
+        self,
+        name: str,
+        apply: None = None,
+        *,
+        groups: Iterable[str] | None = None,
+        weight: float = 1.0,
+    ) -> Callable[[F], F]: ...
+
+    @overload
+    def rule(
+        self,
+        name: str,
+        apply: Callable[[TestCase], Any],
+        *,
+        groups: Iterable[str] | None = None,
+        weight: float = 1.0,
+    ) -> Machine: ...
+
     def rule(
         self,
         name: str,
@@ -189,6 +210,26 @@ class Machine:
             return add
         add(apply)
         return self
+
+    @overload
+    def invariant(
+        self,
+        name: str,
+        apply: None = None,
+        *,
+        always_run: bool = False,
+        pause_faults: bool = False,
+    ) -> Callable[[F], F]: ...
+
+    @overload
+    def invariant(
+        self,
+        name: str,
+        apply: Callable[[TestCase], Any],
+        *,
+        always_run: bool = False,
+        pause_faults: bool = False,
+    ) -> Machine: ...
 
     def invariant(
         self,
@@ -583,6 +624,26 @@ def _check_step_method(kind: str, method: Callable[..., Any]) -> None:
         pass
 
 
+@overload
+def rule(
+    fn: F,
+    *,
+    groups: Iterable[str] | None = None,
+    weight: float = 1.0,
+    name: str | None = None,
+) -> F: ...
+
+
+@overload
+def rule(
+    fn: None = None,
+    *,
+    groups: Iterable[str] | None = None,
+    weight: float = 1.0,
+    name: str | None = None,
+) -> Callable[[F], F]: ...
+
+
 def rule(
     fn: Callable[..., Any] | None = None,
     *,
@@ -615,6 +676,26 @@ def rule(
         return method
 
     return decorate if fn is None else decorate(fn)
+
+
+@overload
+def invariant(
+    fn: F,
+    *,
+    always_run: bool = False,
+    pause_faults: bool = False,
+    name: str | None = None,
+) -> F: ...
+
+
+@overload
+def invariant(
+    fn: None = None,
+    *,
+    always_run: bool = False,
+    pause_faults: bool = False,
+    name: str | None = None,
+) -> Callable[[F], F]: ...
 
 
 def invariant(
@@ -810,16 +891,16 @@ def state_machine_test(machine: type[StateMachine], **settings: Any) -> Callable
 # -- pools ------------------------------------------------------------------
 
 
-class _PoolValues(_PrintsValue[Any]):
-    def __init__(self, pool: Pool, consume: bool) -> None:
+class _PoolValues(_PrintsValue[T]):
+    def __init__(self, pool: Pool[T], consume: bool) -> None:
         self.pool = pool
         self.consume = consume
         self.label = VALUES_CONSUMED_LABEL if consume else VALUES_REUSABLE_LABEL
 
-    def do_draw(self, tc: TestCase) -> Any:
+    def do_draw(self, tc: TestCase) -> T:
         return self.pool._draw(tc, self.consume)
 
-    def filter(self, predicate: Callable[[Any], bool]) -> Generator[Any]:
+    def filter(self, predicate: Callable[[T], Any]) -> Generator[T]:
         """A filtered consuming draw consumes only the value it yields;
         see :class:`_FilteredPoolValues`. A reusable draw has nothing to
         undo, so it filters like any other generator."""
@@ -834,7 +915,7 @@ class _PoolValues(_PrintsValue[Any]):
 FILTER_ATTEMPTS = _native.FILTER_ATTEMPTS
 
 
-class _FilteredPoolValues(_PrintsValue[Any]):
+class _FilteredPoolValues(_PrintsValue[T]):
     """``values_consumed().filter(...)``: each attempt consumes an
     engine-chosen value and tests it while it is still in the pool, so a
     rejected value never leaves the pool's map. Rejected values stay
@@ -844,18 +925,18 @@ class _FilteredPoolValues(_PrintsValue[Any]):
     rejected, and the draw then rejects the test case as a filter whose
     attempts run out does."""
 
-    def __init__(self, pool: Pool, predicates: list[Callable[[Any], bool]]) -> None:
+    def __init__(self, pool: Pool[T], predicates: list[Callable[[T], Any]]) -> None:
         self.pool = pool
         self.predicates = predicates
         self.label = combine_labels([FILTER_LABEL, VALUES_CONSUMED_LABEL])
 
-    def filter(self, predicate: Callable[[Any], bool]) -> Generator[Any]:
+    def filter(self, predicate: Callable[[T], Any]) -> Generator[T]:
         return _FilteredPoolValues(self.pool, [*self.predicates, predicate])
 
-    def _accepts(self, value: Any) -> bool:
+    def _accepts(self, value: T) -> bool:
         return all(p(value) for p in self.predicates)
 
-    def do_draw(self, tc: TestCase) -> Any:
+    def do_draw(self, tc: TestCase) -> T:
         return self.pool._draw_filtered(tc, self._accepts)
 
     def __repr__(self) -> str:
@@ -868,7 +949,7 @@ _REJECTED = object()
 _EXHAUSTED = object()
 
 
-class Pool:
+class Pool(Generic[T]):
     """A pool of values a stateful test accumulates, with generators that
     draw from it: :meth:`values_reusable` leaves the value in the pool,
     :meth:`values_consumed` removes it. Drawing from an empty pool rejects
@@ -897,7 +978,7 @@ class Pool:
     def __init__(self, tc: TestCase) -> None:
         self._tc = tc
         self._handle = tc._handle.new_pool()
-        self._values: dict[int, Any] = {}
+        self._values: dict[int, T] = {}
 
     def __len__(self) -> int:
         return len(self._values)
@@ -907,7 +988,7 @@ class Pool:
         """Whether the pool has no values."""
         return not self._values
 
-    def add(self, value: Any, tc: TestCase | None = None) -> None:
+    def add(self, value: T, tc: TestCase | None = None) -> None:
         """Add ``value`` to the pool. ``tc`` is the test case of the step
         adding it, by default the one the pool was created with."""
         handle = (tc or self._tc)._handle
@@ -916,26 +997,26 @@ class Pool:
             raise InternalError("unexpected variable id in pool")
         self._values[variable_id] = value
 
-    def values_reusable(self) -> Generator[Any]:
+    def values_reusable(self) -> Generator[T]:
         """A generator of the pool's values that leaves the drawn value in
         the pool."""
         return _PoolValues(self, False)
 
-    def values_consumed(self) -> Generator[Any]:
+    def values_consumed(self) -> Generator[T]:
         """A generator of the pool's values that removes the drawn value
         from the pool, for values a step uses up (a handle it closes, say).
         The value is removed as soon as it is drawn, even if the step then
         rejects. Filtering it removes only the value that passes."""
         return _PoolValues(self, True)
 
-    def _draw(self, tc: TestCase, consume: bool) -> Any:
+    def _draw(self, tc: TestCase, consume: bool) -> T:
         tc.assume(self._values)
         variable_id = self._handle.generate(tc._handle, consume)
         if consume:
             return self._values.pop(variable_id)
         return self._values[variable_id]
 
-    def _draw_filtered(self, tc: TestCase, accepts: Callable[[Any], bool]) -> Any:
+    def _draw_filtered(self, tc: TestCase, accepts: Callable[[T], bool]) -> T:
         """A consuming draw of a value ``accepts``; see :class:`_FilteredPoolValues`.
         The ids the attempts rejected are put back however the attempts end,
         including by an error from the engine or the predicate."""
@@ -951,10 +1032,9 @@ class Pool:
             for variable_id in rejected:
                 self._handle.restore(tc._handle, variable_id)
         tc.reject()
-        raise AssertionError("unreachable")  # nocov
 
     def _filtered_attempt(
-        self, tc: TestCase, accepts: Callable[[Any], bool], rejected: list[int]
+        self, tc: TestCase, accepts: Callable[[T], bool], rejected: list[int]
     ) -> Any:
         """One attempt: the accepted value, removed from the pool, or
         ``_REJECTED`` (its id left in ``rejected``), or ``_EXHAUSTED``
@@ -980,7 +1060,7 @@ class Pool:
         return f"Pool({len(self._values)} values)"
 
 
-class ConcurrentPool(Pool):
+class ConcurrentPool(Pool[T]):
     """A :class:`Pool` safe to share between the worker threads of a
     concurrent state machine. :meth:`add` must be given the worker's test
     case (the one the rule received), or it is an
@@ -999,7 +1079,7 @@ class ConcurrentPool(Pool):
         with self._lock:
             return not self._values
 
-    def add(self, value: Any, tc: TestCase | None = None) -> None:
+    def add(self, value: T, tc: TestCase | None = None) -> None:
         if tc is None:
             raise InvalidArgument("ConcurrentPool.add needs the worker's test case: add(value, tc)")
         with self._lock:
@@ -1008,7 +1088,7 @@ class ConcurrentPool(Pool):
                 raise InternalError("unexpected variable id in pool")
             self._values[variable_id] = value
 
-    def _draw(self, tc: TestCase, consume: bool) -> Any:
+    def _draw(self, tc: TestCase, consume: bool) -> T:
         with self._lock:
             if not self._values:
                 tc.reject()
@@ -1018,7 +1098,7 @@ class ConcurrentPool(Pool):
             return self._values[variable_id]
 
     def _filtered_attempt(
-        self, tc: TestCase, accepts: Callable[[Any], bool], rejected: list[int]
+        self, tc: TestCase, accepts: Callable[[T], bool], rejected: list[int]
     ) -> Any:
         """Holds the lock from the engine draw to the map lookup, as
         ``_draw`` does, so the predicate runs under it. Other workers'
