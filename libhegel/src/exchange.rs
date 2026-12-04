@@ -29,9 +29,63 @@ use crate::sys::sync::Mutex;
 /// A data source handed across the exchange, one per test case.
 pub(crate) type BoxedDataSource = Box<dyn DataSource + Send + Sync>;
 
+/// The stage of a run that a test case executes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum RunPhase {
+    Reproduce,
+    Reuse,
+    Generate,
+    Target,
+    Shrink,
+    Verify,
+    Confirmation,
+    Backtrack,
+    Final,
+}
+
+impl RunPhase {
+    pub(crate) const ALL: [RunPhase; 9] = [
+        RunPhase::Reproduce,
+        RunPhase::Reuse,
+        RunPhase::Generate,
+        RunPhase::Target,
+        RunPhase::Shrink,
+        RunPhase::Verify,
+        RunPhase::Confirmation,
+        RunPhase::Backtrack,
+        RunPhase::Final,
+    ];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            RunPhase::Reproduce => "reproduce",
+            RunPhase::Reuse => "reuse",
+            RunPhase::Generate => "generate",
+            RunPhase::Target => "target",
+            RunPhase::Shrink => "shrink",
+            RunPhase::Verify => "verify",
+            RunPhase::Confirmation => "confirmation",
+            RunPhase::Backtrack => "backtrack",
+            RunPhase::Final => "final",
+        }
+    }
+
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|phase| phase.name() == name)
+    }
+
+    /// Replays of an already-found failure, which generate nothing new.
+    pub(crate) fn is_replay(self) -> bool {
+        matches!(
+            self,
+            RunPhase::Verify | RunPhase::Confirmation | RunPhase::Backtrack | RunPhase::Final
+        )
+    }
+}
+
 /// One engine-to-driver handoff slot. See the module docs for the protocol.
 pub(crate) struct CaseExchange {
-    pub(crate) phase: Mutex<&'static str>,
+    pub(crate) phase: Mutex<RunPhase>,
     pub(crate) statistics: Mutex<Option<Box<crate::observability::statistics::Statistics>>>,
     slot: Mutex<Option<BoxedDataSource>>,
 }
@@ -39,13 +93,13 @@ pub(crate) struct CaseExchange {
 impl CaseExchange {
     pub(crate) fn new() -> Self {
         CaseExchange {
-            phase: Mutex::new("generate"),
+            phase: Mutex::new(RunPhase::Generate),
             statistics: Mutex::new(None),
             slot: Mutex::new(None),
         }
     }
 
-    pub fn set_phase(&self, phase: &'static str) -> &'static str {
+    pub fn set_phase(&self, phase: RunPhase) -> RunPhase {
         let previous = core::mem::replace(&mut *self.phase.lock(), phase);
         if let Some(stats) = self.statistics.lock().as_mut() {
             stats.enter(phase, crate::sys::Instant::now());
@@ -55,8 +109,8 @@ impl CaseExchange {
 
     /// Confirmation and verification can interrupt several phases. Restore the
     /// caller's phase even when the replay returns an error.
-    pub fn scoped_phase(&self, phase: &'static str) -> impl Drop + '_ {
-        struct Restore<'a>(&'a CaseExchange, &'static str);
+    pub fn scoped_phase(&self, phase: RunPhase) -> impl Drop + '_ {
+        struct Restore<'a>(&'a CaseExchange, RunPhase);
         impl Drop for Restore<'_> {
             fn drop(&mut self) {
                 self.0.set_phase(self.1);

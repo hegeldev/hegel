@@ -5,6 +5,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::Write;
 
+use crate::exchange::RunPhase;
 use crate::native::HashMap;
 use crate::native::core::Status;
 use crate::sys::Instant;
@@ -23,9 +24,9 @@ struct Phase {
 }
 
 pub(crate) struct Statistics {
-    phase: &'static str,
+    phase: RunPhase,
     started: Option<Instant>,
-    phases: BTreeMap<&'static str, Phase>,
+    phases: BTreeMap<RunPhase, Phase>,
     origins: BTreeSet<String>,
     targets: BTreeMap<String, f64>,
     pub shrinks: usize,
@@ -33,7 +34,7 @@ pub(crate) struct Statistics {
 }
 
 impl Statistics {
-    pub fn new(phase: &'static str, started: Option<Instant>) -> Box<Self> {
+    pub fn new(phase: RunPhase, started: Option<Instant>) -> Box<Self> {
         Box::new(Self {
             phase: Self::report_phase(phase),
             started,
@@ -46,8 +47,12 @@ impl Statistics {
     }
 
     // Targeted cases keep their own phase label but count toward generation totals.
-    fn report_phase(phase: &'static str) -> &'static str {
-        if phase == "target" { "generate" } else { phase }
+    fn report_phase(phase: RunPhase) -> RunPhase {
+        if phase == RunPhase::Target {
+            RunPhase::Generate
+        } else {
+            phase
+        }
     }
 
     pub fn shrinker_finished(&mut self, improvements: usize, limit: usize) {
@@ -56,7 +61,7 @@ impl Statistics {
         }
     }
 
-    pub fn enter(&mut self, phase: &'static str, now: Option<Instant>) {
+    pub fn enter(&mut self, phase: RunPhase, now: Option<Instant>) {
         self.finish_phase(now);
         self.started = now;
         self.phase = Self::report_phase(phase);
@@ -96,7 +101,7 @@ impl Statistics {
                 *best = best.max(score);
             }
         }
-        if self.phase == "generate" {
+        if self.phase == RunPhase::Generate {
             // Event percentages count cases. A repeated label contributes only its last value.
             let by_label: BTreeMap<_, _> = events.iter().map(|(k, v)| (k, v)).collect();
             for (label, value) in by_label {
@@ -113,8 +118,14 @@ impl Statistics {
         self.finish_phase(end);
         let mut report = String::new();
         let mut previous_errors = 0;
-        for name in ["reproduce", "reuse", "generate", "shrink"] {
-            let Some(phase) = self.phases.get_mut(name).filter(|p| !p.runtimes.is_empty()) else {
+        for key in [
+            RunPhase::Reproduce,
+            RunPhase::Reuse,
+            RunPhase::Generate,
+            RunPhase::Shrink,
+        ] {
+            let name = key.name();
+            let Some(phase) = self.phases.get_mut(&key).filter(|p| !p.runtimes.is_empty()) else {
                 continue;
             };
             let total = phase.runtimes.len();
@@ -182,7 +193,7 @@ impl Statistics {
         report.push_str("  - Stopped because ");
         let search_stop = self.stop_reason.as_deref();
         // A final replay can reveal flakiness after the search has already hit its budget.
-        let reason = if self.phase == "final" {
+        let reason = if self.phase == RunPhase::Final {
             error.or(search_stop)
         } else {
             search_stop.or(error)

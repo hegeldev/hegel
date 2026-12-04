@@ -1,6 +1,6 @@
 pub(crate) mod statistics;
 
-use crate::exchange::CaseExchange;
+use crate::exchange::{CaseExchange, RunPhase};
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -94,6 +94,7 @@ struct Environment {
     file: bool,
     choices: bool,
     coverage: bool,
+    phases: Vec<RunPhase>,
 }
 
 // The environment configures the process. Listener registrations can change between cases.
@@ -104,6 +105,12 @@ static ENVIRONMENT: crate::sys::sync::Lazy<Environment> = crate::sys::sync::Lazy
             && (!coverage || crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY")),
         choices: crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES"),
         coverage,
+        phases: crate::sys::env_var("HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES")
+            .as_deref()
+            .unwrap_or("generate,target")
+            .split(',')
+            .filter_map(|phase| RunPhase::parse(phase.trim()))
+            .collect(),
     }
 });
 
@@ -282,7 +289,7 @@ pub(crate) struct Case {
     pub host: HostData,
     property: String,
     run_start: f64,
-    phase: &'static str,
+    phase: RunPhase,
     choices: bool,
     pub arguments: Map<String, Value>,
     pub coverage: Option<BTreeMap<String, Vec<u64>>>,
@@ -294,7 +301,7 @@ pub(crate) struct Case {
 
 impl Case {
     pub fn new(
-        phase: &'static str,
+        phase: RunPhase,
         observations: &Observations,
         exchange: Option<Arc<CaseExchange>>,
     ) -> Self {
@@ -316,8 +323,8 @@ impl Case {
     pub fn finish(&mut self, family: &FamilyShared) {
         let elapsed = family.started.map_or(0.0, |t| t.elapsed().as_secs_f64());
         let observed = family.ds.observation(self.choices);
-        let minimal = self.phase == "final" && observed.status == Status::Interesting;
-        let replay = matches!(self.phase, "confirmation" | "verify" | "backtrack" | "final");
+        let minimal = self.phase == RunPhase::Final && observed.status == Status::Interesting;
+        let replay = self.phase.is_replay();
         if replay && !minimal {
             return;
         }
@@ -344,6 +351,9 @@ impl Case {
                 );
             }
         }
+        if !minimal && !ENVIRONMENT.phases.contains(&self.phase) {
+            return;
+        }
         record["arguments"] = Value::Object(
             core::mem::take(&mut self.arguments)
                 .into_iter()
@@ -364,7 +374,7 @@ impl Case {
         };
         if let Some(reason) = host.status_reason {
             record["status_reason"] = reason.into();
-        } else if self.phase == "shrink"
+        } else if self.phase == RunPhase::Shrink
             && record["metadata"]["data_status"] == Status::EarlyStop as u8
         {
             record["status_reason"] = "exceeded size of current best test case".into();
@@ -408,12 +418,12 @@ impl Case {
         record["metadata"]["phase"] = if minimal {
             Value::Null
         } else {
-            self.phase.into()
+            self.phase.name().into()
         };
         record["how_generated"] = if minimal {
             "minimal failing test case".into()
         } else {
-            format!("during {} phase", self.phase).into()
+            format!("during {} phase", self.phase.name()).into()
         };
         record["representation"] = host
             .representation
@@ -422,8 +432,8 @@ impl Case {
         // Timing consumers sum labels across cases, so replay and shrink
         // executions each contribute their elapsed time to a single label.
         record["timing"] = match self.phase {
-            "final" => json!({"final replay": elapsed}),
-            "shrink" => json!({"shrink": elapsed}),
+            RunPhase::Final => json!({"final replay": elapsed}),
+            RunPhase::Shrink => json!({"shrink": elapsed}),
             _ => {
                 let mut timing = host.timing;
                 timing
