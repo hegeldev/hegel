@@ -3230,7 +3230,8 @@ pub unsafe extern "C" fn hegel_test_case_from_blob(
     let mut output = CaseOutput::replay(&settings);
     let observations = observability::Observations::new(handle);
     if observations.enabled() {
-        let mut case = observability::Case::new("reproduce", &observations, None);
+        let mut case =
+            observability::Case::new(crate::exchange::RunPhase::Reproduce, &observations, None);
         case.standalone = Some(observations);
         output.observation = Some(Box::new(Mutex::new(case)));
         output.wants_detail = true;

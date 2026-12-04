@@ -603,7 +603,8 @@ fn filter_too_much_fires_on_an_exhausted_space() {
 fn statistics_report_the_invalid_budget_when_generation_stops_after_one_valid_case() {
     let exchange = CaseExchange::new();
     *exchange.statistics.lock() = Some(crate::observability::statistics::Statistics::new(
-        "generate", None,
+        crate::exchange::RunPhase::Generate,
+        None,
     ));
     let settings = Settings::new()
         .database(None)
@@ -2130,7 +2131,8 @@ fn run_main_stops_shrinking_when_budget_is_exhausted() {
         .derandomize(true);
     let exchange = CaseExchange::new();
     *exchange.statistics.lock() = Some(crate::observability::statistics::Statistics::new(
-        "generate", None,
+        crate::exchange::RunPhase::Generate,
+        None,
     ));
     let exploration = crate::exchange::drive(
         &exchange,
@@ -3655,9 +3657,11 @@ fn history_records_raw_displacements_and_shrink_accepts() {
         None,
         |_ds| TestCaseResult::Valid,
         async |ctx| {
-            *ctx.exchange.statistics.lock() = Some(
-                crate::observability::statistics::Statistics::new("shrink", None),
-            );
+            *ctx.exchange.statistics.lock() =
+                Some(crate::observability::statistics::Statistics::new(
+                    crate::exchange::RunPhase::Shrink,
+                    None,
+                ));
             let origin = "Panic: bug";
             ctx.record_run(
                 &interesting_at(origin, vec![bool_node(true), bool_node(true)]),
@@ -9506,9 +9510,11 @@ fn a_graph_shrink_accept_is_installed_and_reported_at_debug_verbosity() {
             boom("bug")
         },
         async |ctx| {
-            *ctx.exchange.statistics.lock() = Some(
-                crate::observability::statistics::Statistics::new("shrink", None),
-            );
+            *ctx.exchange.statistics.lock() =
+                Some(crate::observability::statistics::Statistics::new(
+                    crate::exchange::RunPhase::Shrink,
+                    None,
+                ));
             let witness = interesting_at("Panic: bug", vec![bool_node(true)]);
             let origin = ctx.origins.entry("Panic: bug");
             origin.adopt(witness.nodes.clone(), witness.spans.clone());

@@ -177,8 +177,14 @@ fn records_for(property: &str, status: hegel_status_t, collect: bool) -> Vec<Val
             .lines()
             .map(|s| serde_json::from_str(s).unwrap())
             .collect();
-        let replays = if matches!(status, HEGEL_STATUS_INTERESTING) { 5 } else { 0 };
-        assert_eq!(rows.len(), if collect { cases + 1 - replays } else { 0 });
+        let shrinks_observed = std::env::var("HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES")
+            .is_ok_and(|phases| phases.contains("shrink"));
+        let unobserved = match status {
+            HEGEL_STATUS_INTERESTING if shrinks_observed => 5,
+            HEGEL_STATUS_INTERESTING => 15,
+            _ => 0,
+        };
+        assert_eq!(rows.len(), if collect { cases + 1 - unobserved } else { 0 });
         rows
     }
 }
@@ -414,7 +420,11 @@ fn nondeterministic_confirmation_replays_are_not_observed() {
     );
     assert_eq!(rows[0]["metadata"]["phase"], "generate");
     assert_eq!(rows[0]["status"], "failed");
-    assert!(rows[1..].iter().all(|row| row["metadata"]["phase"] != "confirmation"));
+    assert!(
+        rows[1..]
+            .iter()
+            .all(|row| row["metadata"]["phase"] != "confirmation")
+    );
 }
 
 #[test]
@@ -505,6 +515,40 @@ fn independent_callbacks_on_concurrent_runs() {
         }
         scope.spawn(|| records(HEGEL_STATUS_VALID, false));
     });
+}
+
+#[test]
+fn only_the_selected_phases_are_observed() {
+    const CHILD: &str = "HEGEL_TEST_OBSERVABILITY_PHASES_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let rows = records(HEGEL_STATUS_INTERESTING, true);
+        let phases: std::collections::BTreeSet<_> = rows
+            .iter()
+            .filter_map(|r| r["how_generated"].as_str())
+            .collect();
+        assert_eq!(
+            phases,
+            [
+                "during generate phase",
+                "during shrink phase",
+                "minimal failing test case"
+            ]
+            .into()
+        );
+        return;
+    }
+    assert!(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "only_the_selected_phases_are_observed"])
+            .env(CHILD, "1")
+            .env(
+                "HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES",
+                "generate, shrink"
+            )
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 #[test]
@@ -694,6 +738,7 @@ fn standalone_replay_is_observed_and_output_failure_preserves_the_verdict() {
             .current_dir(dir.path())
             .env(CHILD, blob)
             .env("HEGEL_EXPERIMENTAL_OBSERVABILITY", "1")
+            .env("HEGEL_EXPERIMENTAL_OBSERVABILITY_PHASES", "reproduce")
             .output()
             .unwrap();
         assert!(output.status.success());

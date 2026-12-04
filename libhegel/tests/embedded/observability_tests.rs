@@ -126,7 +126,7 @@ fn floating_point_choices_round_trip_through_serialized_records() {
 fn report_groups_phase_outcomes_and_counts_each_event_once_per_case() {
     let start = crate::sys::Instant::now().unwrap();
     let at = |millis| Some(start + core::time::Duration::from_millis(millis));
-    let mut stats = Statistics::new("reuse", at(0));
+    let mut stats = Statistics::new(crate::exchange::RunPhase::Reuse, at(0));
     let targets = HashMap::default();
     stats.record(
         Status::Interesting,
@@ -136,7 +136,7 @@ fn report_groups_phase_outcomes_and_counts_each_event_once_per_case() {
         &[],
         &targets,
     );
-    stats.enter("generate", at(250));
+    stats.enter(crate::exchange::RunPhase::Generate, at(250));
     let events = [("seen".into(), None), ("seen".into(), None)];
     stats.record(Status::Invalid, None, 0.0001, 0., &events, &targets);
     stats.record(
@@ -147,12 +147,12 @@ fn report_groups_phase_outcomes_and_counts_each_event_once_per_case() {
         &[],
         &targets,
     );
-    stats.enter("target", at(1000));
+    stats.enter(crate::exchange::RunPhase::Target, at(1000));
     stats.record(Status::Interesting, Some("third"), 0.009, 0., &[], &targets);
-    stats.enter("shrink", at(2000));
+    stats.enter(crate::exchange::RunPhase::Shrink, at(2000));
     stats.record(Status::Interesting, Some("third"), 0.001, 0., &[], &targets);
     stats.shrinks = 1;
-    stats.enter("final", at(2500));
+    stats.enter(crate::exchange::RunPhase::Final, at(2500));
     assert_eq!(
         stats.describe(None, at(3250)),
         r#"  - during reuse phase (0.2500 seconds):
@@ -178,7 +178,7 @@ fn report_groups_phase_outcomes_and_counts_each_event_once_per_case() {
 
 #[test]
 fn typical_runtimes_exclude_the_slowest_and_fastest_five_percent() {
-    let mut stats = Statistics::new("generate", None);
+    let mut stats = Statistics::new(crate::exchange::RunPhase::Generate, None);
     for n in (0..=20).rev() {
         stats.record(
             Status::Valid,
@@ -201,7 +201,7 @@ fn typical_runtimes_exclude_the_slowest_and_fastest_five_percent() {
 
 #[test]
 fn target_report_uses_the_highest_valid_score_and_quotes_labels() {
-    let mut stats = Statistics::new("generate", None);
+    let mut stats = Statistics::new(crate::exchange::RunPhase::Generate, None);
     let mut targets = HashMap::default();
     for (status, value) in [
         (Status::Valid, -1.0),
@@ -225,7 +225,7 @@ fn target_report_uses_the_highest_valid_score_and_quotes_labels() {
 
 #[test]
 fn report_orders_multiple_targets_and_reports_the_shrink_limit() {
-    let mut stats = Statistics::new("shrink", None);
+    let mut stats = Statistics::new(crate::exchange::RunPhase::Shrink, None);
     let mut targets = HashMap::default();
     targets.insert("a'\"\\\n\r\t\u{7f}".into(), 123456.);
     targets.insert("zero".into(), -0.);
