@@ -3485,6 +3485,10 @@ impl GraphProbe for EngineGraphProbe<'_, '_> {
 /// only misfit and collapse to the simplest value, and a proposal whose
 /// values were already executed to a conclusion, which would spend a case
 /// of the budget learning nothing. Both cost an attempt, not a case.
+///
+/// The groups of same-label spans are taken in the order their first span
+/// appears, so which one a probe picks follows from the shape of the test
+/// case and not from the values of its labels.
 impl<'a> Engine<'a> {
     async fn try_span_mutation(
         &mut self,
@@ -3499,8 +3503,9 @@ impl<'a> Engine<'a> {
                 .or_default()
                 .insert((span.start, span.end));
         }
-        let multi: Vec<Vec<(usize, usize)>> = by_label
-            .into_values()
+        let multi: Vec<Vec<(usize, usize)>> = spans
+            .iter()
+            .filter_map(|span| by_label.remove(&span.label))
             .filter(|v| v.len() >= 2)
             .map(|v| {
                 let mut items: Vec<(usize, usize)> = v.into_iter().collect();
