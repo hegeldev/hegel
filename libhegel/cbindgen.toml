@@ -69,7 +69,7 @@ header = """
  * to keep, so you may free or reuse the memory as soon as the call returns.
  * Run results own their data and are independent of the run they came from.
  *
- * There are two exceptions where libhegel keeps a callback and its
+ * The following functions are exceptions where libhegel keeps a callback and its
  * user_data after the call returns:
  *
  * - Output callbacks: hegel_run_start and hegel_run_start_blob keep their
@@ -77,6 +77,10 @@ header = """
  *   complete an in-flight test case and emit output);
  *   hegel_test_case_from_blob keeps them until the test case completes.
  *   See hegel_run_start and hegel_test_case_from_blob.
+ * - Observation callbacks: hegel_run_set_observability_callback keeps the
+ *   callback and user_data until replaced or the run is freed. A listener
+ *   registered with hegel_add_observability_callback retains its data
+ *   through removal and any outstanding deliveries.
  * - Zone loaders: a zone source keeps the loader and user_data given to
  *   hegel_zone_source_set_loader for as long as the source keeps the
  *   loader, and hands them back through the release callback once when it

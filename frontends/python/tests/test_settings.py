@@ -56,6 +56,12 @@ def test_coercions():
     assert settings.backend is Backend.urandom
     assert Settings(database="/tmp/x").database == "/tmp/x"
     assert Settings(database=None).database is None
+    assert Settings().observability is None
+    assert Settings().observability_phases == frozenset({Phase.generate, Phase.target})
+    assert Settings(observability=True).observability == ""
+    assert Settings(observability=False).observability is None
+    assert Settings(observability=None).observability is None
+    assert Settings(observability="/tmp/x").observability == "/tmp/x"
 
 
 def test_replace_and_parent():
@@ -127,6 +133,8 @@ def test_clearing_the_default_profile_restores_the_engine_choice():
         ({"seed": 1 << 64}, r"seed=18446744073709551616 must be between 0 and 2\*\*64 - 1"),
         ({"derandomize": 1}, "derandomize=1 must be True or False"),
         ({"database": 3}, "database=3 must be a directory path"),
+        ({"observability": 3}, "observability=3 must be a directory path"),
+        ({"observability_phases": 3}, "observability_phases=3 must be a collection of Phase"),
         ({"verbosity": "loud"}, "verbosity='loud' must be one of Verbosity.quiet"),
         ({"phases": 3}, "phases=3 must be a collection of Phase values"),
         ({"suppress_health_check": ["nope"]}, "suppress_health_check='nope' must be one of"),
@@ -143,12 +151,14 @@ def test_enum_fields_take_member_names_and_paths_are_accepted(tmp_path):
         suppress_health_check="filter_too_much",
         phases=["generate", Phase.shrink],
         database=tmp_path,
+        observability=tmp_path,
     )
     assert settings.verbosity is Verbosity.quiet
     assert settings.suppress_health_check == {HealthCheck.filter_too_much}
     assert settings.phases == {Phase.generate, Phase.shrink}
     assert settings.database == str(tmp_path)
     assert Settings(database=False).database == ""
+    assert settings.observability == str(tmp_path)
 
 
 def test_builtin_profiles():
@@ -166,6 +176,8 @@ def test_build_round_trips_every_field():
         database="",
         suppress_health_check=HealthCheck.all(),
         phases=[Phase.generate],
+        observability="records",
+        observability_phases=[Phase.shrink],
         report_multiple_failures=True,
         stop_on_first_failure=False,
         show_statistics=True,
@@ -182,6 +194,8 @@ def test_build_round_trips_every_field():
     assert native.get_database() == ""
     assert native.get_suppress_health_check() == sum(h.value for h in HealthCheck)
     assert native.get_phases() == Phase.generate.value
+    assert native.get_observability() == "records"
+    assert native.get_observability_phases() == Phase.shrink.value
     assert native.get_report_multiple_failures()
     assert not native.get_stop_on_first_failure()
     assert native.get_show_statistics()
@@ -202,6 +216,8 @@ def test_enum_helpers_and_fields():
         "database",
         "suppress_health_check",
         "phases",
+        "observability",
+        "observability_phases",
         "report_multiple_failures",
         "stop_on_first_failure",
         "show_statistics",

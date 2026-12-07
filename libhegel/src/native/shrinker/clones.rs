@@ -45,6 +45,18 @@ impl ShrinkProbe for NestedCloneProbe<'_, '_> {
         self.test_fn.candidate_adopted()
     }
 
+    fn enter_pass(
+        &mut self,
+        pass: &'static str,
+        sweep: SweepMode,
+    ) -> Option<crate::exchange::ShrinkStep> {
+        self.test_fn.enter_pass(pass, sweep)
+    }
+
+    fn leave_pass(&mut self, previous: Option<crate::exchange::ShrinkStep>) {
+        self.test_fn.leave_pass(previous);
+    }
+
     fn run<'s>(&'s mut self, req: ShrinkRun<'s>) -> super::ProbeFuture<'s> {
         Box::pin(async move {
             let i = self.i;

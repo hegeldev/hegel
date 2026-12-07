@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::backend::{DataSource, DataSourceError, Failure, RunError, TestCaseResult};
 use crate::native::bignum::BigInt;
@@ -18,6 +18,7 @@ use crate::native::draws;
 pub struct NativeDataSource {
     inner: NativeTestCaseHandle,
     aborted: AtomicBool,
+    draw_nanos: Option<Arc<AtomicU64>>,
 }
 
 impl NativeDataSource {
@@ -41,6 +42,7 @@ impl NativeDataSource {
         NativeDataSource {
             inner: handle,
             aborted: AtomicBool::new(false),
+            draw_nanos: None,
         }
     }
 
@@ -142,7 +144,17 @@ impl NativeDataSource {
             return Err(self.aborted_error());
         }
         let mut ntc = self.inner.lock();
-        f(&mut ntc).map_err(|e| match e {
+        let result = if let Some(total) = &self.draw_nanos {
+            let start = crate::sys::Instant::now();
+            let result = f(&mut ntc);
+            if let Some(start) = start {
+                total.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            }
+            result
+        } else {
+            f(&mut ntc)
+        };
+        result.map_err(|e| match e {
             EngineError::Overrun => {
                 self.aborted.store(true, Ordering::Relaxed);
                 DataSourceError::StopTest
@@ -338,7 +350,9 @@ impl DataSource for NativeDataSource {
 
     fn clone_stream(&self) -> Result<Box<dyn DataSource + Send + Sync>, DataSourceError> {
         self.with_ntc(|ntc| ntc.clone_stream()).map(|handle| {
-            Box::new(NativeDataSource::from_handle(handle)) as Box<dyn DataSource + Send + Sync>
+            let mut source = NativeDataSource::from_handle(handle);
+            source.draw_nanos.clone_from(&self.draw_nanos);
+            Box::new(source) as Box<dyn DataSource + Send + Sync>
         })
     }
 
@@ -587,6 +601,22 @@ impl DataSource for NativeDataSource {
         let mut events = family.events.lock();
         events.push((label.to_string(), value));
         Ok(())
+    }
+
+    fn enable_draw_timing(&mut self) {
+        self.draw_nanos = Some(Arc::new(AtomicU64::new(0)));
+    }
+
+    fn observation(&self, choices: bool) -> crate::observability::EngineObservation {
+        let nanos = self
+            .draw_nanos
+            .as_ref()
+            .map_or(0, |v| v.load(Ordering::Relaxed));
+        crate::observability::engine_fields(
+            &self.inner,
+            choices,
+            core::time::Duration::from_nanos(nanos).as_secs_f64(),
+        )
     }
 
     fn should_capture(&self) -> bool {

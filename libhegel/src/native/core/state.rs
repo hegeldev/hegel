@@ -2150,6 +2150,10 @@ impl NativeTestCase {
         ntc
     }
 
+    pub(crate) fn is_recorded(&self) -> bool {
+        !self.unrecorded
+    }
+
     /// Replay `choices` in order, then for every further draw resolve via
     /// `trailing` if set.
     ///

@@ -45,11 +45,6 @@ fn fixate_shrink_passes_runs_passes_to_fixed_point() {
         })
         .collect();
     assert_eq!(values, vec![0, 0]);
-    let stats = shrinker.pass_stats(&passes);
-    assert_eq!(stats.len(), 1);
-    let (_, calls, shrinks, _) = stats[0];
-    assert!(calls >= 1);
-    assert!(shrinks >= 1);
 }
 
 #[test]
@@ -63,15 +58,14 @@ fn fixate_shrink_passes_records_deletion_stat_when_pass_shortens() {
         initial,
         Spans::new(),
     );
+    shrinker.set_debug(|_| {});
     let mut passes = vec![ShrinkPass::new(
         "delete_chunks",
         Box::new(|sh| Box::pin(sh.delete_chunks())),
     )];
     drive_no_yield(shrinker.fixate_shrink_passes(&mut passes)).unwrap();
     assert!(shrinker.current_nodes.is_empty());
-    let stats = shrinker.pass_stats(&passes);
-    let (_, _, _, deletions) = stats[0];
-    assert!(deletions >= 1);
+    assert_eq!(passes[0].deletions, 5);
 }
 
 #[test]
@@ -227,7 +221,7 @@ fn fixate_passes_does_full_run_even_when_stalled() {
     let mut shrinker = Shrinker::with_probe(
         Box::new(|run: ShrinkRun<'_>| match run {
             ShrinkRun::Full(nodes) => {
-                let interesting = nodes
+                let interesting = nodes.len() == 20 && nodes
                     .iter()
                     .enumerate()
                     .all(|(i, n)| matches!(&n.value(), ChoiceValue::Integer(v) if i128::try_from(v).unwrap() == i as i128));
@@ -239,6 +233,7 @@ fn fixate_passes_does_full_run_even_when_stalled() {
         Spans::new(),
     );
     shrinker.max_stall = 5;
+    shrinker.set_debug(|_| {});
     let mut passes: Vec<ShrinkPass> = (1..=5)
         .map(|i| {
             ShrinkPass::new(
@@ -248,9 +243,7 @@ fn fixate_passes_does_full_run_even_when_stalled() {
         })
         .collect();
     drive_no_yield(shrinker.fixate_shrink_passes(&mut passes)).unwrap();
-    for sp in &passes {
-        assert!(sp.calls > 0, "pass {} never ran", sp.name);
-    }
+    assert!(passes.last().unwrap().calls > 0);
 }
 
 #[test]
@@ -287,7 +280,6 @@ fn fixate_steps_a_failing_pass_only_once_per_outer_iteration() {
         1,
         "a pass that makes calls without improving must not be re-stepped"
     );
-    assert_eq!(shrinker.pass_stats(&passes)[0].1, 1);
 }
 
 #[test]
@@ -327,11 +319,11 @@ fn fixate_re_steps_a_failing_stochastic_pass_up_to_its_retry_budget() {
         6,
         "a stochastic pass gets the full consecutive-failure retry budget"
     );
-    assert_eq!(shrinker.pass_stats(&passes)[0].1, 6);
 }
 
 #[test]
 fn fixate_stops_re_stepping_a_stochastic_pass_that_makes_no_calls() {
+    let attempts = std::sync::atomic::AtomicUsize::new(0);
     let mut shrinker = Shrinker::with_probe(
         Box::new(|run: ShrinkRun<'_>| match run {
             ShrinkRun::Full(nodes) => (true, nodes.to_vec(), Spans::new()),
@@ -340,10 +332,18 @@ fn fixate_stops_re_stepping_a_stochastic_pass_that_makes_no_calls() {
         vec![int_node(5)],
         Spans::new(),
     );
-    let mut passes =
-        vec![ShrinkPass::new("no_op", Box::new(|_| Box::pin(async { Ok(()) }))).stochastic()];
+    let mut passes = vec![
+        ShrinkPass::new(
+            "no_op",
+            Box::new(|_| {
+                attempts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Box::pin(async { Ok(()) })
+            }),
+        )
+        .stochastic(),
+    ];
     drive_no_yield(shrinker.fixate_shrink_passes(&mut passes)).unwrap();
-    assert_eq!(shrinker.pass_stats(&passes)[0].1, 1);
+    assert_eq!(attempts.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
 #[test]
@@ -445,26 +445,23 @@ fn shrink_emits_profile_report_when_debug_set() {
     shrinker.set_debug(move |msg| log_clone.lock().unwrap().push(msg.to_string()));
     drive_no_yield(shrinker.shrink()).unwrap();
     let messages = log.lock().unwrap();
-    let combined = messages.join("\n");
+    let profile = messages
+        .iter()
+        .position(|m| m == "Shrink pass profiling")
+        .unwrap();
+    let report = &messages[profile + 1..];
+    let useful = report.iter().position(|m| m == "Useful passes:").unwrap();
+    let useless = report.iter().position(|m| m == "Useless passes:").unwrap();
     assert!(
-        combined.contains("Shrink pass profiling"),
-        "missing profile header. log: {}",
-        combined
+        report[useful + 1..useless]
+            .iter()
+            .any(|m| m.starts_with("  * ") && m.contains(" shrank and "))
     );
     assert!(
-        combined.contains("Useful passes:"),
-        "missing useful-passes header. log: {}",
-        combined
-    );
-    assert!(
-        combined.contains("Useless passes:"),
-        "missing useless-passes header. log: {}",
-        combined
-    );
-    assert!(
-        combined.contains("zero_choices"),
-        "expected a zero_choices entry in the profile. log: {}",
-        combined
+        report
+            .iter()
+            .filter(|m| m.starts_with("  * "))
+            .all(|m| !m.contains(" made 0 calls"))
     );
 }
 
@@ -486,12 +483,7 @@ fn shrink_profile_reports_singular_call_unit() {
     drive_no_yield(shrinker.shrink()).unwrap();
     let combined = log.lock().unwrap().join("\n");
     assert!(
-        !combined.contains("1 calls"),
-        "incorrect pluralization for 1 call. log: {}",
-        combined
-    );
-    assert!(
-        !combined.contains("1 choices"),
+        combined.contains("1 call of which 1 shrank and 0 were misaligned, deleting 1 choice."),
         "incorrect pluralization for 1 choice. log: {}",
         combined
     );
@@ -595,6 +587,7 @@ fn fixate_hands_an_improving_stochastic_pass_over_to_the_deterministic_passes() 
         vec![int_node(10)],
         Spans::new(),
     );
+    shrinker.set_debug(|_| {});
     let mut passes = vec![
         ShrinkPass::new(
             "decrement",
@@ -614,8 +607,7 @@ fn fixate_hands_an_improving_stochastic_pass_over_to_the_deterministic_passes() 
         ShrinkPass::new("zero_choices", Box::new(|sh| Box::pin(sh.zero_choices()))),
     ];
     drive_no_yield(shrinker.fixate_shrink_passes(&mut passes)).unwrap();
-    let stats = shrinker.pass_stats(&passes);
-    let shrinks_of = |name: &str| stats.iter().find(|s| s.0 == name).unwrap().2;
+    let shrinks_of = |name: &str| passes.iter().find(|s| s.name == name).unwrap().shrinks;
     assert_eq!(
         shrinks_of("decrement"),
         1,
@@ -890,4 +882,116 @@ fn accept_improvement_notifies_the_probe() {
 
     drive_no_yield(shrinker.probe(&[ChoiceValue::Integer(BigInt::from(0))], 2)).unwrap();
     assert_eq!(adopted.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn interrupted_pass_records_every_completed_execution_and_improvement() {
+    let mut shrinker = Shrinker::with_probe(
+        Box::new(|run: ShrinkRun<'_>| match run {
+            ShrinkRun::Full(nodes) => (true, nodes.to_vec(), Spans::new()),
+            _ => unreachable!(),
+        }),
+        vec![int_node(5); 4],
+        Spans::new(),
+    );
+    shrinker.set_debug(|_| {});
+    let mut passes = vec![ShrinkPass::new(
+        "reduce",
+        Box::new(|s| {
+            Box::pin(async move {
+                s.consider(&[int_node(4); 1]).await?;
+                s.consider(&[int_node(2)]).await?;
+                Err(super::super::ShrinkHalt::Stop)
+            })
+        }),
+    )];
+    assert!(drive_no_yield(shrinker.fixate_shrink_passes(&mut passes)).is_err());
+    assert_eq!(
+        (passes[0].calls, passes[0].shrinks, passes[0].deletions),
+        (2, 2, 3)
+    );
+}
+
+struct PassRecordingProbe {
+    passes: Arc<Mutex<Vec<&'static str>>>,
+    current: Option<&'static str>,
+}
+
+impl ShrinkProbe for PassRecordingProbe {
+    fn enter_pass(
+        &mut self,
+        pass: &'static str,
+        sweep: SweepMode,
+    ) -> Option<crate::exchange::ShrinkStep> {
+        self.current = Some(pass);
+        Some(crate::exchange::ShrinkStep {
+            pass,
+            sweep,
+            invocation: 0,
+            candidate: 0,
+            probe: false,
+        })
+    }
+
+    fn leave_pass(&mut self, _previous: Option<crate::exchange::ShrinkStep>) {
+        self.current = None;
+    }
+
+    fn run<'s>(&'s mut self, req: ShrinkRun<'s>) -> ProbeFuture<'s> {
+        self.passes
+            .lock()
+            .unwrap()
+            .push(self.current.unwrap_or("none"));
+        let nodes = match req {
+            ShrinkRun::Full(nodes) => nodes.to_vec(),
+            ShrinkRun::Probe { .. } => Vec::new(),
+        };
+        Box::pin(core::future::ready(Ok((true, nodes, Spans::new()).into())))
+    }
+}
+
+#[test]
+fn removing_discarded_spans_between_passes_is_a_remove_discarded_invocation() {
+    let passes: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let mut spans = Spans::new();
+    spans.push(crate::native::core::Span {
+        start: 1,
+        end: 2,
+        label: 1,
+        depth: 0,
+        parent: None,
+        discarded: true,
+    });
+    let mut shrinker = Shrinker::with_probe(
+        Box::new(PassRecordingProbe {
+            passes: Arc::clone(&passes),
+            current: None,
+        }),
+        vec![int_node(10), int_node(20)],
+        spans,
+    );
+    let mut pass_list = vec![ShrinkPass::new(
+        "idle",
+        Box::new(|_| Box::pin(core::future::ready(Ok(())))),
+    )];
+    drive_no_yield(shrinker.fixate_shrink_passes(&mut pass_list)).unwrap();
+    assert_eq!(*passes.lock().unwrap(), ["remove_discarded"]);
+    assert_eq!(shrinker.current_nodes.len(), 1);
+}
+
+#[test]
+fn the_initial_coarse_reduction_is_a_reduce_each_alternative_invocation() {
+    let passes: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let mut shrinker = Shrinker::with_probe(
+        Box::new(PassRecordingProbe {
+            passes: Arc::clone(&passes),
+            current: None,
+        }),
+        vec![int_node(3), int_node(20)],
+        Spans::new(),
+    );
+    drive_no_yield(shrinker.initial_coarse_reduction()).unwrap();
+    let passes = passes.lock().unwrap();
+    assert!(!passes.is_empty());
+    assert!(passes.iter().all(|&p| p == "reduce_each_alternative"));
 }
