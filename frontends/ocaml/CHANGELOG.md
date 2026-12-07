@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.28.2 - 2026-12-07
+
+This release updates the bundled libhegel engine to 0.53.4.
+
 ## 0.28.1 - 2026-11-30
 
 This release updates the bundled libhegel engine to 0.53.2.
