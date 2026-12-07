@@ -2058,10 +2058,10 @@ hegel_result_t hegel_settings_set_database_key(hegel_context_t *ctx,
  with them, as one `always` assertion in the SDK format Antithesis
  collects — identified as `<class_name>::<function> passes properties` and
  located at `file:begin_line` — so the property is listed alongside the
- assertions in the system under test and flagged when it fails. Outside
- Antithesis the location is unused. Without a location nothing is
- reported. Like the database key, the location is per-test identity rather
- than a setting: `hegel_settings_register_profile` does not snapshot it.
+ assertions in the system under test and flagged when it fails. The
+ function name also appears in unsatisfiable run errors. Like the database
+ key, the location is per-test identity rather than a setting:
+ `hegel_settings_register_profile` does not snapshot it.
  Each call replaces the previous location.
  */
 hegel_result_t hegel_settings_set_test_location(hegel_context_t *ctx,

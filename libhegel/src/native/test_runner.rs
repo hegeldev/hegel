@@ -869,7 +869,7 @@ impl<'a> Engine<'a> {
         }
 
         if settings.show_statistics {
-            for line in self.statistics.render() {
+            for line in self.statistics.render(self.nd_handling()) {
                 output.line(&line);
             }
         }
@@ -907,7 +907,7 @@ impl<'a> Engine<'a> {
             self.statistics.record_case(&run.events);
         }
         if self.settings.show_statistics {
-            for line in self.statistics.render() {
+            for line in self.statistics.render(self.nd_handling()) {
                 self.settings.output.line(&line);
             }
         }
