@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.6 - 2026-12-07
+
+This release updates the bundled libhegel engine to 0.53.4.
+
 ## 0.5.5 - 2026-12-07
 
 This patch tightens the type annotations across `hegel` and `hegel.generators` so strict type checkers (`mypy --strict`, `pyright` in strict mode) preserve types through generators, combinators, decorators, and stateful pools:

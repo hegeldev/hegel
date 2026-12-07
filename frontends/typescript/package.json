@@ -1,6 +1,6 @@
 {
   "name": "@hegeldev/hegel",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "Property-based testing for TypeScript",
   "type": "module",
   "repository": {
