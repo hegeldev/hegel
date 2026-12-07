@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
 
 from hegel._labels import combine_labels, label_from_name
 from hegel.errors import InvalidArgument
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 __all__ = ["builds", "composite"]
 
 T = TypeVar("T")
+P = ParamSpec("P")
 
 COMPOSITE_LABEL = label_from_name("hegel.composite")
 BUILDS_LABEL = label_from_name("hegel.builds")
@@ -44,7 +45,7 @@ class Composite(_PrintsValue[T]):
         return f"{getattr(self.function, '__name__', 'composite')}({', '.join(parts)})"
 
 
-def composite(function: Callable[..., T]) -> Callable[..., Generator[T]]:
+def composite(function: Callable[Concatenate[TestCase, P], T]) -> Callable[P, Generator[T]]:
     """Define a generator as a function taking a :class:`~hegel.TestCase`
     first.
 
@@ -149,7 +150,9 @@ class Builds(Generator[T]):
         return f"builds({getattr(self.target, '__name__', self.target)!r}, {', '.join(parts)})"
 
 
-def builds(target: Callable[..., T], /, *args: Any, **kwargs: Any) -> Generator[T]:
+def builds(
+    target: Callable[..., T], /, *args: Generator[Any], **kwargs: Generator[Any]
+) -> Generator[T]:
     """Generate values by calling ``target`` with arguments drawn from the
     given generators: ``builds(f, gs.integers(), name=gs.text())`` draws
     ``f(n, name=s)``.

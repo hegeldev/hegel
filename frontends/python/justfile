@@ -53,7 +53,7 @@ check-ruff:
     uv run ruff check python tests scripts examples
 
 check-types:
-    uv run mypy python/hegel
+    uv run mypy python/hegel tests/test_typing.py
 
 # Python-side lints; `cargo fmt` / `cargo clippy` run from the root justfile.
 check-lint: check-format check-ruff check-types

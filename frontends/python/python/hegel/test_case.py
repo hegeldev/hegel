@@ -279,7 +279,7 @@ class TestCase:
         if not condition:
             self.reject()
 
-    def reject(self) -> None:
+    def reject(self) -> NoReturn:
         """Reject the current test case unconditionally, as
         ``tc.assume(False)`` does. It never returns: it raises
         :class:`~hegel.AssumeFailed`, which Hegel catches."""

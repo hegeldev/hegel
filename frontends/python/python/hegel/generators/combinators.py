@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import enum
 from collections.abc import Callable, Iterable, MutableSequence, Sequence
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Never, TypeVar, overload
 
 from hegel._labels import combine_labels, label_from_name
 from hegel.errors import InvalidArgument
@@ -17,6 +17,12 @@ if TYPE_CHECKING:
 __all__ = ["just", "none", "nothing", "one_of", "optional", "sampled_from"]
 
 T = TypeVar("T")
+E = TypeVar("E", bound=enum.Enum)
+T1 = TypeVar("T1")
+T2 = TypeVar("T2")
+T3 = TypeVar("T3")
+T4 = TypeVar("T4")
+T5 = TypeVar("T5")
 
 JUST_LABEL = label_from_name("hegel.just")
 NOTHING_LABEL = label_from_name("hegel.nothing")
@@ -69,18 +75,17 @@ def none() -> Generator[None]:
     return NoneGenerator()
 
 
-class Nothing(_PrintsValue[Any]):
+class Nothing(_PrintsValue[Never]):
     label = NOTHING_LABEL
 
-    def do_draw(self, tc: TestCase) -> Any:
+    def do_draw(self, tc: TestCase) -> Never:
         tc.reject()
-        raise AssertionError("unreachable")  # nocov
 
     def __repr__(self) -> str:
         return "nothing()"
 
 
-def nothing() -> Generator[Any]:
+def nothing() -> Generator[Never]:
     """A generator with no values: every draw rejects the test case, as
     :meth:`TestCase.reject <hegel.TestCase.reject>` does.
 
@@ -99,7 +104,7 @@ class SampledFrom(_PrintsValue[T]):
         index = tc._generate_integer(0, len(self.elements) - 1)
         return self.elements[index]
 
-    def filter(self, predicate: Callable[[T], bool]) -> Generator[T]:
+    def filter(self, predicate: Callable[[T], Any]) -> Generator[T]:
         """Filtering a sample narrows the elements rather than retrying
         draws, so even a predicate that accepts one element in thousands
         finds it."""
@@ -119,12 +124,12 @@ class FilteredSample(_PrintsValue[T]):
     untried elements in an engine-chosen order until one is accepted, so
     a predicate accepting one element in thousands still finds it."""
 
-    def __init__(self, source: SampledFrom[T], predicates: list[Callable[[T], bool]]) -> None:
+    def __init__(self, source: SampledFrom[T], predicates: list[Callable[[T], Any]]) -> None:
         self.source = source
         self.predicates = predicates
         self.label = combine_labels([FILTER_LABEL, source.label])
 
-    def filter(self, predicate: Callable[[T], bool]) -> Generator[T]:
+    def filter(self, predicate: Callable[[T], Any]) -> Generator[T]:
         return FilteredSample(self.source, [*self.predicates, predicate])
 
     def _accepts(self, element: T) -> bool:
@@ -143,11 +148,18 @@ class FilteredSample(_PrintsValue[T]):
             if self._accepts(element):
                 return element
         tc.reject()
-        raise AssertionError("unreachable")  # nocov
 
     def __repr__(self) -> str:
         names = (getattr(p, "__name__", repr(p)) for p in self.predicates)
         return repr(self.source) + "".join(f".filter({name})" for name in names)
+
+
+@overload
+def sampled_from(elements: type[E]) -> Generator[E]: ...
+
+
+@overload
+def sampled_from(elements: Iterable[T]) -> Generator[T]: ...
 
 
 def sampled_from(elements: Any) -> Generator[Any]:
@@ -249,6 +261,45 @@ class OneOf(Generator[Any]):
         return "one_of(" + ", ".join(repr(g) for g in self.generators) + ")"
 
 
+@overload
+def one_of(generators: Iterable[Generator[T]], /) -> Generator[T]: ...
+
+
+@overload
+def one_of(g1: Generator[T1], /) -> Generator[T1]: ...
+
+
+@overload
+def one_of(g1: Generator[T1], g2: Generator[T2], /) -> Generator[T1 | T2]: ...
+
+
+@overload
+def one_of(
+    g1: Generator[T1], g2: Generator[T2], g3: Generator[T3], /
+) -> Generator[T1 | T2 | T3]: ...
+
+
+@overload
+def one_of(
+    g1: Generator[T1], g2: Generator[T2], g3: Generator[T3], g4: Generator[T4], /
+) -> Generator[T1 | T2 | T3 | T4]: ...
+
+
+@overload
+def one_of(
+    g1: Generator[T1],
+    g2: Generator[T2],
+    g3: Generator[T3],
+    g4: Generator[T4],
+    g5: Generator[T5],
+    /,
+) -> Generator[T1 | T2 | T3 | T4 | T5]: ...
+
+
+@overload
+def one_of(*generators: Generator[T]) -> Generator[T]: ...
+
+
 def one_of(*generators: Any) -> Generator[Any]:
     """Draw from one of ``generators``, shrinking toward the earlier ones.
 
@@ -286,12 +337,12 @@ def one_of(*generators: Any) -> Generator[Any]:
     return OneOf(flat)
 
 
-class Optional(Generator[Any]):
+class Optional(Generator[T | None]):
     def __init__(self, inner: Generator[T]) -> None:
         self.inner = inner
         self.label = combine_labels([OPTIONAL_LABEL, inner.label])
 
-    def _draw(self, tc: TestCase, printer: PrettyPrinter) -> Any:
+    def _draw(self, tc: TestCase, printer: PrettyPrinter) -> T | None:
         if tc._generate_boolean(0.5):
             return tc.draw_and_print(self.inner, printer)
         printer.text("None")
