@@ -1266,6 +1266,64 @@ fn span_mutation_extends_diverged_proposals_with_random_draws() {
     );
 }
 
+/// A label only says which spans belong together: under one seed, the
+/// proposals tried for a test case are the same whatever values its two
+/// groups of spans are labelled with, including the same two values the
+/// other way round.
+#[test]
+fn span_mutation_proposals_do_not_depend_on_label_values() {
+    let proposals = |seed: u64, first: u64, second: u64| {
+        let drawn: Rc<RefCell<Vec<Vec<i64>>>> = Rc::new(RefCell::new(Vec::new()));
+        let record = drawn.clone();
+        with_counting_ctx_under(
+            Settings::new().database(None).seed(Some(seed)),
+            move |ds| {
+                let mut values = Vec::new();
+                for _ in 0..4 {
+                    match rint(ds, 0, 100) {
+                        Ok(v) => values.push(v),
+                        Err(()) => return TestCaseResult::Overrun,
+                    }
+                }
+                record.borrow_mut().push(values);
+                TestCaseResult::Valid
+            },
+            async |ctx, _count| {
+                let nodes = vec![int_node(1), int_node(2), int_node(3), int_node(4)];
+                let span = |start, end, label| Span {
+                    start,
+                    end,
+                    label,
+                    depth: 0,
+                    parent: None,
+                    discarded: false,
+                };
+                let spans = vec![
+                    span(0, 1, first),
+                    span(1, 2, first),
+                    span(2, 3, second),
+                    span(3, 4, second),
+                ];
+
+                ctx.try_span_mutation(&nodes, &spans).await.unwrap();
+            },
+        );
+        drawn.take()
+    };
+
+    for seed in 0..10u64 {
+        let expected = proposals(seed, 1, 2);
+        assert!(!expected.is_empty(), "seed {seed}");
+        for (first, second) in [(2, 1), (7, 12345), (14695981039346656037, 7)] {
+            assert_eq!(
+                proposals(seed, first, second),
+                expected,
+                "seed {seed}, labels {first} and {second}"
+            );
+        }
+    }
+}
+
 #[test]
 fn create_rng_default_backend_is_prng() {
     let settings = Settings::new().seed(Some(123));
