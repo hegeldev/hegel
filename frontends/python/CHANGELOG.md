@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.7 - 2026-12-08
+
+This patch includes the test function's name in `Unsatisfiable` errors from `@hegel.test` when its source location is available.
+
 ## 0.5.6 - 2026-12-07
 
 This release updates the bundled libhegel engine to 0.53.4.
