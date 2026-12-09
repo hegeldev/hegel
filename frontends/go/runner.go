@@ -423,6 +423,10 @@ type runOptions struct {
 	// output receives the engine's output, including what test cases print
 	// where the engine uses it, and failure reports. nil means no output.
 	output io.Writer
+
+	// replays holds the reproduction blobs to replay instead of generating
+	// test cases. See [WithReplay].
+	replays []string
 }
 
 // addSetting appends a libhegel settings mutation applied at build time.
@@ -552,6 +556,25 @@ func WithReproductionBlob(show bool) Option {
 	}
 }
 
+// WithReplay replays a reproduction blob instead of generating test cases.
+//
+// blob is the base64 string a failing run prints in its
+// hegel.WithReplay("...") line. Pass WithReplay more than once to replay
+// several blobs: each is replayed and every failure it reproduces is
+// reported. An empty blob is ignored, so WithReplay can take a value that is
+// only sometimes set, such as a command-line flag.
+//
+// The run fails with each reproduced failure, or with an error saying that
+// no blob reproduced a failure, for example because the bug was fixed. A
+// blob from a different version of Hegel may fail to decode.
+func WithReplay(blob string) Option {
+	return func(o *runOptions) {
+		if blob != "" {
+			o.replays = append(o.replays, blob)
+		}
+	}
+}
+
 // WithPhases restricts the run to the given test phases. See [Phase] and
 // [AllPhases]. The active profile supplies the default; the base profile runs all phases.
 func WithPhases(phases ...Phase) Option {
@@ -651,10 +674,53 @@ func runWithContext(ctx *libhegel.Context, fn testBody, opts runOptions) error {
 		return err
 	}
 
+	if len(opts.replays) > 0 {
+		return replayBlobs(ctx, s, fn, opts)
+	}
+
 	run, err := s.RunStart(ctx, opts.output)
 	if err != nil {
 		return err
 	}
+	return driveRun(ctx, s, run, fn, opts)
+}
+
+// replayBlobs runs each blob in opts.replays through the engine's blob replay
+// and reports every failure they reproduce.
+func replayBlobs(ctx *libhegel.Context, s *libhegel.Settings, fn testBody, opts runOptions) error {
+	var failures []error
+	for _, blob := range opts.replays {
+		run, err := s.RunStartBlob(ctx, blob, opts.output)
+		if err != nil {
+			return err
+		}
+		err = driveRun(ctx, s, run, fn, opts)
+		switch {
+		case err == nil:
+			// The blob did not reproduce. Another blob still may.
+		case errors.Is(err, errPropTestFailed):
+			failures = append(failures, err)
+		default:
+			return err
+		}
+	}
+	if len(failures) == 0 {
+		return fmt.Errorf("%w: %w", errRunFailed, errDidNotReproduce)
+	}
+	return errors.Join(failures...)
+}
+
+// errDidNotReproduce reports that no [WithReplay] blob reproduced a failure.
+var errDidNotReproduce = errors.New(
+	"WithReplay: the supplied failure blob did not reproduce a failure. " +
+		"The failure may have been fixed, or, for a nondeterministic blob, " +
+		"it may not have recurred within the replay budget " +
+		"(a bug failing 10% of the time escapes it about 5% of the time). " +
+		"Re-run to retry, or remove the WithReplay option once the failure is fixed")
+
+// driveRun runs test cases from run until the engine stops, then returns its
+// verdict. It frees run.
+func driveRun(ctx *libhegel.Context, s *libhegel.Settings, run *libhegel.Run, fn testBody, opts runOptions) error {
 	defer run.Free()
 
 	for {
@@ -860,7 +926,7 @@ func reportCapturedFailure(ctx *libhegel.Context, settings *libhegel.Settings, o
 			return err
 		}
 		if printBlob {
-			fmt.Fprintf(&report, "reproduction blob: %s\n", blob)
+			report.WriteString(reproducerLine(blob))
 		}
 	}
 	_, err := io.Copy(out, &report)
@@ -873,10 +939,17 @@ func replayFailure(state *testCase, fn testBody, out io.Writer, printBlob bool, 
 		if !printBlob || out == nil {
 			return
 		}
-		_, writeErr := fmt.Fprintf(out, "reproduction blob: %s\n", blob)
+		_, writeErr := io.WriteString(out, reproducerLine(blob))
 		err = errors.Join(err, writeErr)
 	}()
 	return state.run(fn)
+}
+
+// reproducerLine tells the user how to replay the failure encoded in blob.
+func reproducerLine(blob string) string {
+	return fmt.Sprintf(
+		"To reproduce this failure, add this option to the test:\n    hegel.WithReplay(%q)\n",
+		blob)
 }
 
 type callerLocation struct {

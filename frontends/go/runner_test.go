@@ -899,7 +899,7 @@ func TestRunWithContextPrintsReproductionBlob(t *testing.T) {
 	if !errors.Is(err, errPropTestFailed) {
 		t.Fatalf("runWithContext error = %v, want property failure", err)
 	}
-	if got := output.String(); !strings.Contains(got, "reproduction blob: blob-data") {
+	if got := output.String(); !strings.Contains(got, `hegel.WithReplay("blob-data")`) {
 		t.Fatalf("output = %q, want reproduction blob", got)
 	}
 }
@@ -988,7 +988,7 @@ func TestRunWithContextReplayPropagatesUserPanic(t *testing.T) {
 		if got := recover(); got != "replay panic" {
 			t.Fatalf("panic = %v, want replay panic", got)
 		}
-		if got := output.String(); !strings.Contains(got, "reproduction blob: blob-data") {
+		if got := output.String(); !strings.Contains(got, `hegel.WithReplay("blob-data")`) {
 			t.Fatalf("output = %q, want reproduction blob", got)
 		}
 	}()
@@ -1162,7 +1162,7 @@ func TestRunWithContextEmitsNondeterministicFailureOutput(t *testing.T) {
 				if !strings.Contains(output.String(), caveat) {
 					t.Fatalf("missing confirmation caveat: %q", output.String())
 				}
-				if got := strings.Contains(output.String(), "reproduction blob: "+blob); got != (mode == "with blob") {
+				if got := strings.Contains(output.String(), `hegel.WithReplay("`+blob+`")`); got != (mode == "with blob") {
 					t.Fatalf("blob output = %q", output.String())
 				}
 			}
