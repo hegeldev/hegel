@@ -148,6 +148,26 @@
 // Notes only appear when Hegel replays the minimal failing example, or for
 // every test case when run with [VerbosityVerbose].
 //
+// # Reproduce a failure
+//
+// A failure report ends with a line to replay it:
+//
+//	To reproduce this failure, add this option to the test:
+//	    hegel.WithReplay("AAIAAAAACgEAAABlAAoBAAAACg==")
+//
+// Add that option to the failing [Test] call and run the test again. Hegel
+// runs only the failing example, without searching. The blob encodes the
+// example's choices for this version of Hegel. Remove the option once the
+// failure is fixed: a blob that no longer fails is reported as an error.
+//
+// Locally you rarely need the blob. Hegel saves failing examples in the
+// .hegel directory and tries them first on the next run. Add .hegel to your
+// .gitignore. In CI, Hegel uses the ci settings profile: a fixed seed and no
+// saved examples. To rerun a CI failure without the blob, run the same
+// commit with CI=true:
+//
+//	CI=true go test -run '^TestName$'
+//
 // # Change the number of test cases
 //
 // When go test is run with -short, Hegel reduces the number of test cases,
@@ -170,7 +190,7 @@
 // To run a property test outside of go test — for example as a workload
 // in a soak run or fuzzing harness — use [Workload]. It parses the usual
 // CLI flags (--test-cases, --derandomize, --database,
-// --suppress-health-check) and runs the body unbounded by default.
+// --suppress-health-check, --replay) and runs the body unbounded by default.
 //
 // # Learning more
 //
