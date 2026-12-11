@@ -1,4 +1,4 @@
-(lang dune 3.16)
+(lang dune 3.18)
 
 (name hegel)
 
@@ -14,6 +14,8 @@
 (license MIT)
 
 (maintainers "Ethan Chou <ethan.chou@antithesis.com>")
+
+(maintenance_intent "(latest)")
 
 (authors "Hegel Developers <https://github.com/hegeldev>")
 

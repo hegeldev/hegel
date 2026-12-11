@@ -35,7 +35,7 @@ just ocaml::check            # lint + docs + test — what CI runs, less the com
 ## Tooling
 
 - **OCaml**: 5.2.1 in CI's main jobs; 5.1.1 and 5.5.0 in the `compat` job; the `5.2.0+ox` OxCaml compiler in the `oxcaml` job
-- **Build system**: Dune (>= 3.16)
+- **Build system**: Dune (>= 3.18)
 - **Test framework**: Alcotest
 - **Code coverage**: bisect_ppx 2.8.3 (enforced at 100% via scripts/check-coverage.py)
 - **Formatter**: OCamlFormat 0.29.0 (version pinned in .ocamlformat)

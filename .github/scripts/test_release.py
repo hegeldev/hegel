@@ -172,7 +172,7 @@ Requires .NET 8.0.1.0 or 10.1.0.
 # The OCaml frontend's version is the dune-project `(version ...)`, which
 # dune copies into each generated .opam file.
 OCAML_DUNE_PROJECT = """\
-(lang dune 3.16)
+(lang dune 3.18)
 
 (name hegel)
 
@@ -195,7 +195,7 @@ opam-version: "2.0"
 version: "0.26.3"
 synopsis: "{name}"
 depends: [
-  "dune" {{>= "3.16"}}
+  "dune" {{>= "3.18"}}
   "ctypes" {{>= "0.20"}}
 ]
 """
