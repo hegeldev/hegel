@@ -18,7 +18,7 @@ export default defineConfig({
     silent: "passed-only",
     coverage: {
       provider: "v8",
-      include: ["src/**/*.ts"],
+      include: [fileURLToPath(new URL("./src/**/*.ts", import.meta.url))],
       exclude: ["src/index.ts", "src/generators/index.ts"],
       reporter: ["text", "json", "json-summary"],
       thresholds: {
