@@ -38,13 +38,12 @@ jobs:
           - compiler: clang++-18
             cc: clang-18
             cxx: clang++-18
-            packages: clang-18
 
           - compiler: clang++-18
             cc: clang-18
             cxx: clang++-18
             stdlib: libc++
-            packages: clang-18 libc++-18-dev libc++abi-18-dev
+            packages: libc++-18-dev libc++abi-18-dev
             cmake_flags: -DCMAKE_CXX_FLAGS="-stdlib=libc++"
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -55,8 +54,10 @@ jobs:
         env:
           PACKAGES: ${{ matrix.packages }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y $PACKAGES
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          read -r -a packages <<< "$PACKAGES"
+          sudo apt-get "${apt_sources[@]}" update
+          sudo apt-get "${apt_sources[@]}" install -y "${packages[@]}"
       - uses: ./.github/actions/setup-rust
       - name: Run tests
         env:

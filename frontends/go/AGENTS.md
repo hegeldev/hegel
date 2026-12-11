@@ -8,7 +8,7 @@ just go::check-test                              # Run tests with 100% coverage 
 just go::check-test-no-coverage -run '^TestLibhegelEndToEnd$' ./internal/libhegel  # Run one named test
 just go::format                                  # Auto-format Go code
 just go::check-lint                              # Check formatting, the empty binaries, go fix, vet, and staticcheck
-just go::check-docs                              # Run go doc over the hegel and temporal packages
+just go::check-docs                              # Check public doc comments in the hegel and temporal packages
 just go::docs                                    # Serve API docs locally; open the printed URL
 just go::check                                   # Run lint, check-docs, and tests
 ```

@@ -35,7 +35,7 @@ VERSION = "0.0.0"
 BUILDS: dict[str, list[list[str]]] = {
     "rust": [["cargo", "build", "--locked"]],
     "python": [["uv", "build", "--wheel", "--out-dir", "{scratch}"]],
-    "typescript": [["npm", "ci"], ["just", "build"]],
+    "typescript": [["just", "build"]],
     # As a consumer does: CMake's FetchContent, given the archive as its URL.
     "cpp": [
         [

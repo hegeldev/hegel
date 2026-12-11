@@ -33,8 +33,6 @@ jobs:
           # bisect_ppx for the coverage gate; core and async are the opam
           # depopts the hegel.jane and hegel.jane.async suites need.
           packages: bisect_ppx.2.8.3 core async
-      - name: Build libhegel
-        run: just ocaml::build-libhegel
       - name: Run the test suite with coverage
         run: just ocaml::check-test
       - name: Mirror opam-repo-ci (isolated release build + tests)
@@ -85,8 +83,6 @@ jobs:
           cache-restore-keys: |
             opam-${{ runner.os }}-${{ matrix.ocaml }}-with-test-
           deps-flags: --with-test
-      - name: Build libhegel
-        run: just ocaml::build-libhegel
       - name: Run tests (no coverage)
         env:
           HEGEL_SKIP_JANE_TESTS: "1"
@@ -263,8 +259,6 @@ jobs:
             !~/.opam/download-cache
             !~/.opam/log
           key: ${{ steps.cache-opam.outputs.cache-primary-key }}
-      - name: Build libhegel
-        run: just ocaml::build-libhegel
       - name: Run tests
         env:
           HEGEL_SKIP_EXPECT_TESTS: "1"

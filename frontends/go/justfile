@@ -74,10 +74,9 @@ check-lint: check-format check-libs-empty
     go tool staticcheck ./...
     go build ./examples/...
 
-# Verify all exported symbols have doc comments.
+# Verify the public packages' declarations have doc comments.
 check-docs:
-    go doc -all . > /dev/null 2>&1
-    go doc -all ./temporal > /dev/null 2>&1
+    go run github.com/mgechev/revive@v1.12.0 -config revive.toml -exclude TEST -set_exit_status . ./temporal
 
 # Serve the API docs locally; open the printed URL.
 docs:

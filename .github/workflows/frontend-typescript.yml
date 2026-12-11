@@ -29,14 +29,6 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
-      - name: Set up the frontend
-        run: just typescript::setup
-      - name: Build libhegel
-        run: just typescript::build-libhegel
-      - name: Run the test suite with coverage
-        run: just typescript::check-test
-      - name: Check the packaging scripts
-        run: just typescript::check-packaging
       - name: Install the browser test fixture (bundlers, Playwright)
         working-directory: frontends/typescript/tests/browser
         run: npm ci --no-audit --no-fund
@@ -51,8 +43,8 @@ jobs:
         working-directory: frontends/typescript/tests/browser
         timeout-minutes: 25
         run: npx playwright install --with-deps --only-shell chromium
-      - name: Test the packed package in four browser bundlers
-        run: just typescript::check-browser
+      - name: Run coverage, packaging, and browser tests
+        run: just typescript::check-test typescript::check-packaging typescript::check-browser
 
   # The test suite again on a Node that has `Temporal`: the test job's Node
   # does not, so there the tests of the Temporal zone source and of
@@ -73,10 +65,6 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "26"
-      - name: Set up the frontend
-        run: just typescript::setup
-      - name: Build libhegel
-        run: just typescript::build-libhegel
       - name: Run the test suite with coverage
         run: just typescript::check-test
 
@@ -116,8 +104,6 @@ jobs:
         if: matrix.runtime == 'deno'
         with:
           deno-version: ${{ matrix.version }}
-      - name: Set up the frontend
-        run: just typescript::setup
       - name: Build the package
         run: just typescript::build
       - name: Point the fixture at the in-tree engine
@@ -158,8 +144,6 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
-      - name: Set up the frontend
-        run: just typescript::setup
       - name: Build the documentation
         run: just typescript::check-docs
 

@@ -44,18 +44,18 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      libhegel: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.libhegel == 'true' }}
-      rust: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.rust == 'true' }}
-      python: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.python == 'true' }}
-      typescript: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.typescript == 'true' }}
-      cpp: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.cpp == 'true' }}
-      java: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.java == 'true' }}
-      csharp: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.csharp == 'true' }}
-      ocaml: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.ocaml == 'true' }}
-      go: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.go == 'true' }}
-      ocaml_sources: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.ocaml_sources == 'true' }}
+      libhegel: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.libhegel == 'true' }}
+      rust: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.rust == 'true' }}
+      python: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.python == 'true' }}
+      typescript: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.typescript == 'true' }}
+      cpp: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.cpp == 'true' }}
+      java: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.java == 'true' }}
+      csharp: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.csharp == 'true' }}
+      ocaml: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.ocaml == 'true' }}
+      go: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.go == 'true' }}
+      ocaml_sources: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.ocaml_sources == 'true' }}
       website: ${{ github.event_name == 'push' || steps.filter.outputs.website == 'true' }}
-      code: ${{ steps.code.outputs.code == 'true' }}
+      code: ${{ steps.filter.outputs.all_count != steps.filter.outputs.site_count }}
     steps:
       # Outside a pull request the filter diffs with git, so it needs a
       # repository to run in.
@@ -66,7 +66,7 @@ jobs:
           # A push diffs against the commit main was at before it.
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
       - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
-        id: scope
+        id: filter
         with:
           base: ${{ github.event.merge_group.base_sha || github.event.before }}
           ref: ${{ github.event.merge_group.head_sha || github.sha }}
@@ -75,29 +75,6 @@ jobs:
               - '**'
             site:
               - 'website/**'
-      # Something outside website/ changed exactly when fewer files changed
-      # under website/ than in all.
-      - name: Check for changes outside website/
-        id: code
-        env:
-          ALL: ${{ steps.scope.outputs.all_count }}
-          SITE: ${{ steps.scope.outputs.site_count }}
-        run: |
-          if [ "$ALL" != "$SITE" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
-        if: github.event_name != 'push'
-        id: filter
-        with:
-          base: ${{ github.event.merge_group.base_sha }}
-          ref: ${{ github.event.merge_group.head_sha }}
-          # `shared` is everything the Cargo workspace members have in common:
-          # a change there re-runs every component. libhegel is a dependency
-          # of every frontend, so a libhegel change re-runs the frontends too.
-          filters: |
             shared: &shared
               - 'Cargo.toml'
               - 'Cargo.lock'
@@ -105,40 +82,60 @@ jobs:
               - 'justfile'
               - 'scripts/**'
               - 'nix/**'
-              - '.github/**'
-            libhegel:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/install-tools/**'
+            native: &native
               - *shared
+              - '.github/actions/setup-rust/**'
+            frontend: &frontend
+              - *native
+              - '.github/scripts/release.py'
+            libhegel:
+              - *native
+              - '.github/workflows/libhegel.yml'
               - 'libhegel/**'
             rust:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-rust.yml'
               - 'libhegel/**'
               - 'frontends/rust/**'
             python:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-python.yml'
+              - '.github/actions/build-python-wheels/**'
               - 'libhegel/**'
               - 'frontends/python/**'
             typescript:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-typescript.yml'
               - 'libhegel/**'
               - 'frontends/typescript/**'
             cpp:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-cpp.yml'
               - 'libhegel/**'
               - 'frontends/cpp/**'
             java:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-java.yml'
               - 'libhegel/**'
               - 'frontends/java/**'
             csharp:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-csharp.yml'
               - 'libhegel/**'
               - 'frontends/csharp/**'
             ocaml:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-ocaml.yml'
+              - '.github/actions/setup-opam/**'
+              - '.github/ocaml/**'
+              - '.github/workflows/ocaml-release.yml'
               - 'libhegel/**'
               - 'frontends/ocaml/**'
             go:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-go.yml'
               - 'libhegel/**'
               - 'frontends/go/**'
             # Only the OCaml frontend's own files: lint builds or restores
@@ -147,6 +144,7 @@ jobs:
               - 'frontends/ocaml/**'
             website:
               - *shared
+              - '.github/workflows/website.yml'
               - 'website/**'
               - 'frontends/cpp/examples/sqlite_bank/**'
               - 'frontends/go/examples/bank/**'
@@ -177,18 +175,12 @@ jobs:
           components: rustfmt clippy
           # The Python frontend's lints (ruff, mypy) run in its virtualenv.
           tools: just uv
-      - name: Set up the Python frontend
-        if: needs.changes.outputs.python == 'true'
-        run: just python::setup
       # The TypeScript frontend's lints (prettier, eslint, tsc) run from its
       # node_modules.
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         if: needs.changes.outputs.typescript == 'true'
         with:
           node-version: "22"
-      - name: Set up the TypeScript frontend
-        if: needs.changes.outputs.typescript == 'true'
-        run: just typescript::setup
       # The C++ frontend's lints are clang-format (through uvx) and
       # clang-tidy over a configured build.
       - name: Install clang-tidy
@@ -1140,8 +1132,6 @@ jobs:
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
-      - name: Set up the frontend
-        run: just typescript::setup
       - name: Build the package
         run: just typescript::build
       - name: Publish to npm
@@ -1178,8 +1168,6 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
-      - name: Set up the frontend
-        run: just typescript::setup
       - name: Build the documentation
         run: just typescript::check-docs
       # Checked out only now so that no build above sees a second copy of
