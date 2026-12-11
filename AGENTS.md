@@ -35,7 +35,7 @@ just cpp::check           # needs CMake, a C++20 compiler, uv, clang-tidy, doxyg
 just java::check          # needs a JDK 22+ and Maven
 just csharp::check        # needs the .NET 10 SDK
 just ocaml::check         # needs `just ocaml::setup` once (opam, in a switch with OCaml >= 5.1)
-just go::check            # needs Go 1.26+
+just go::check            # needs Go 1.26.12+
 just website::build       # needs `just website::setup` once (npm ci); not part of `just check`
 just --list libhegel      # a component's recipes
 ```
