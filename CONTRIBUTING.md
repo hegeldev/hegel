@@ -21,7 +21,7 @@ just cpp::check   # needs CMake and a C++20 compiler
 just java::check   # needs a JDK (22+) and Maven
 just csharp::check   # needs the .NET 10 SDK
 just ocaml::check   # needs opam, and `just ocaml::setup` once
-just go::check   # needs Go 1.26+
+just go::check   # needs Go 1.26.12+
 ```
 
 Of course, you can also run the underlying `cargo` commands if you prefer not to install `just`. The Python frontend needs [`uv`](https://docs.astral.sh/uv/) as well, and the TypeScript frontend needs [Node](https://nodejs.org/) (20.11 or later) plus the `wasm32-unknown-unknown` Rust target (`rustup target add wasm32-unknown-unknown`) to build the engine for browsers. The C++ frontend needs [CMake](https://cmake.org/) 3.14+ and a C++20 compiler (its lints, docs and coverage also want `uv`, `clang-tidy`, `doxygen` and `llvm-cov`; see `frontends/cpp/AGENTS.md`). The Java frontend needs a JDK (22 or later for the whole build; 17 suffices for `hegel-jna`) and [Maven](https://maven.apache.org/). The C# frontend needs the [.NET SDK](https://dotnet.microsoft.com/download) (10, with the .NET 8 runtime to also test the library's own target framework). The OCaml frontend needs [opam](https://opam.ocaml.org/) with a switch of OCaml 5.1 or later.
