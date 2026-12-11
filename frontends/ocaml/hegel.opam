@@ -10,7 +10,7 @@ license: "MIT"
 homepage: "https://github.com/hegeldev/hegel"
 bug-reports: "https://github.com/hegeldev/hegel/issues"
 depends: [
-  "dune" {>= "3.16"}
+  "dune" {>= "3.18"}
   "cppo" {build}
   "ocaml" {>= "5.1"}
   "sexplib0" {>= "v0.17"}
@@ -37,6 +37,7 @@ depopts: [
   "ppx_template"
 ]
 dev-repo: "git+https://github.com/hegeldev/hegel.git"
+x-maintenance-intent: ["(latest)"]
 available: arch != "riscv64"
 build: [
   ["dune" "subst"] {dev}

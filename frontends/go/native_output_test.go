@@ -376,7 +376,7 @@ func TestReplayedFailureHidesBlob(t *testing.T) {
 			tc.Fail()
 		}
 	}, opts)
-	if !errors.Is(err, errPropTestFailed) || !strings.Contains(out.String(), "test case aborted with Fail") || strings.Contains(out.String(), "reproduction blob") {
+	if !errors.Is(err, errPropTestFailed) || !strings.Contains(out.String(), "test case aborted with Fail") || strings.Contains(out.String(), "WithReplay") {
 		t.Fatalf("run = %v, report:\n%s", err, out.String())
 	}
 }
