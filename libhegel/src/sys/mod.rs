@@ -312,14 +312,6 @@ pub fn env_var(name: &str) -> Option<String> {
     imp::env_var(name)
 }
 
-#[cfg(unix)]
-pub(crate) use imp::env_var_is_set;
-
-#[cfg(not(unix))]
-pub(crate) fn env_var_is_set(name: &core::ffi::CStr) -> bool {
-    imp::env_var(&name.to_string_lossy()).is_some()
-}
-
 /// The current working directory, decoded lossily. `None` if the OS cannot
 /// report one; callers treat that as "no directory to search".
 #[cfg(not(target_family = "wasm"))]

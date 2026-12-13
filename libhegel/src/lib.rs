@@ -2062,8 +2062,8 @@ fn phases_from_bits(bits: u32) -> Vec<Phase> {
 /// Files are named for the UTC date, one JSON object per line. The first
 /// write each day removes files in the directory more than eight days old.
 /// Browser builds write no files. Set
-/// `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES` to include choice nodes and
-/// spans in observed cases; the engine reads it once per process.
+/// `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES=1` to include choice nodes and
+/// spans in observed cases. The engine reads it once per process.
 ///
 /// Returns `HEGEL_OK`, or `HEGEL_E_INVALID_ARG` if `observability` is not
 /// valid UTF-8.

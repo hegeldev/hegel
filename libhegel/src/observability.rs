@@ -93,7 +93,7 @@ fn notify_listeners(line: &str) {
 
 // Read once per process.
 static CHOICES: crate::sys::sync::Lazy<bool> = crate::sys::sync::Lazy::new(|| {
-    crate::sys::env_var_is_set(c"HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES")
+    crate::sys::env_var("HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES").as_deref() == Some("1")
 });
 
 fn integer(value: &BigInt) -> Value {

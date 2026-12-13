@@ -546,6 +546,43 @@ fn only_the_selected_phases_are_observed() {
 }
 
 #[test]
+fn choice_recording_requires_one() {
+    const FLAG: &str = "HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES";
+    const CHILD: &str = "HEGEL_TEST_EXPECT_CHOICES";
+    if let Ok(expected) = std::env::var(CHILD) {
+        let rows = records(HEGEL_STATUS_VALID, true);
+        let metadata = &rows[0]["metadata"];
+        for field in ["choice_nodes", "choice_spans"] {
+            if expected == "true" {
+                assert!(!metadata[field].as_array().unwrap().is_empty());
+            } else {
+                assert_eq!(metadata.get(field), Some(&Value::Null));
+            }
+        }
+        return;
+    }
+    for value in [
+        None,
+        Some(""),
+        Some("0"),
+        Some("true"),
+        Some("01"),
+        Some("1 "),
+        Some("1"),
+    ] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", "choice_recording_requires_one"])
+            .env(CHILD, (value == Some("1")).to_string())
+            .env_remove(FLAG);
+        if let Some(value) = value {
+            child.env(FLAG, value);
+        }
+        assert!(child.status().unwrap().success(), "{FLAG}={value:?}");
+    }
+}
+
+#[test]
 fn file_delivery_and_retention() {
     const CHILD: &str = "HEGEL_TEST_OBSERVABILITY_CHILD";
     if let Ok(first) = std::env::var(CHILD) {
