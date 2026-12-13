@@ -210,7 +210,7 @@ impl<'a> Shrinker<'a> {
                         };
                         for step in [2i128, 1] {
                             let i_capture = i;
-                            let mut search = FindInteger::new();
+                            let mut search = FindInteger::wide();
                             while let Some(n) = search.probe() {
                                 let attempt = base_after - step * (n as i128);
                                 let ok = if attempt < lo {
@@ -633,7 +633,7 @@ async fn redistribute_pair(
         Direction::RaiseLeftLowerRight
     };
 
-    let mut search = FindInteger::new();
+    let mut search = FindInteger::wide();
     while let Some(k) = search.probe() {
         let (cand_i, cand_j) = apply_delta(&num_i, &num_j, k as i128, dir);
         let ok = match cand_i.build_value() {

@@ -265,9 +265,9 @@ impl<'a> Shrinker<'a> {
             }
             for step in [2u64, 1] {
                 let base = self.distance_from(i, &target).ok_or(PassExit::NodeGone)?;
-                let mut search = FindInteger::new();
+                let mut search = FindInteger::wide();
                 while let Some(n) = search.probe() {
-                    let sub = BigInt::from(step) * BigInt::from(n as u64);
+                    let sub = BigInt::from(step) * BigInt::from(n);
                     let ok = if sub > base {
                         false
                     } else {
@@ -407,9 +407,9 @@ impl<'a> Shrinker<'a> {
 
                 if v_i > st_i {
                     let max_k = &v_i - &st_i;
-                    let mut search = FindInteger::new();
+                    let mut search = FindInteger::wide();
                     while let Some(n) = search.probe() {
-                        let k = BigInt::from(n as u64);
+                        let k = BigInt::from(n);
                         let ok = if k > max_k {
                             false
                         } else {
@@ -423,9 +423,9 @@ impl<'a> Shrinker<'a> {
 
                 if v_i < st_i {
                     let max_k = &st_i - &v_i;
-                    let mut search = FindInteger::new();
+                    let mut search = FindInteger::wide();
                     while let Some(n) = search.probe() {
-                        let k = BigInt::from(n as u64);
+                        let k = BigInt::from(n);
                         let ok = if k > max_k {
                             false
                         } else {
@@ -614,10 +614,10 @@ impl<'a> Shrinker<'a> {
                 }
             }
             if live_base(self).is_some_and(|b| b > lo) {
-                let mut search = FindInteger::new();
+                let mut search = FindInteger::wide();
                 while let Some(n) = search.probe() {
                     let base = live_base(self).ok_or(PassExit::NodeGone)?;
-                    let attempt = base - BigInt::from(n as u64);
+                    let attempt = base - BigInt::from(n);
                     let ok = group_replace(self, valid, &attempt).await?;
                     search.record(ok);
                 }
@@ -645,10 +645,10 @@ impl<'a> Shrinker<'a> {
                 }
             }
             if live_base(self).is_some_and(|b| b < neg_hi) {
-                let mut search = FindInteger::new();
+                let mut search = FindInteger::wide();
                 while let Some(n) = search.probe() {
                     let base = live_base(self).ok_or(PassExit::NodeGone)?;
-                    let attempt = base + BigInt::from(n as u64);
+                    let attempt = base + BigInt::from(n);
                     let ok = group_replace(self, valid, &attempt).await?;
                     search.record(ok);
                 }
@@ -706,9 +706,9 @@ impl<'a> Shrinker<'a> {
         let residual: Vec<BigInt> = distances.iter().map(|d| d - &offset).collect();
 
         for sign_multiplier in [1i128, -1] {
-            let mut search = FindInteger::new();
+            let mut search = FindInteger::wide();
             while let Some(n) = search.probe() {
-                let n_big = BigInt::from(n as u64);
+                let n_big = BigInt::from(n);
                 let ok = if n_big > offset {
                     false
                 } else {
