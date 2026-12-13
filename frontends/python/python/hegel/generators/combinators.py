@@ -147,7 +147,7 @@ class FilteredSample(_PrintsValue[T]):
             element = elements[index]
             if self._accepts(element):
                 return element
-        tc.reject()
+        tc._reject()
 
     def __repr__(self) -> str:
         names = (getattr(p, "__name__", repr(p)) for p in self.predicates)

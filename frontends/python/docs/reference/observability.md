@@ -118,7 +118,7 @@ provide both readable and verifiable specifications.
 | `how_generated` | `string` | How the input was generated, e.g. `during generate phase`. |
 | `features` | `object` | Runtime observations which might help explain what this test case did. Hegel includes `tc.target()` scores, tags from `tc.event()` and `tc.event_value()`, and so on. |
 | `coverage` | `null` | Hegel does not collect code coverage. |
-| `timing` | `object` | The time in seconds taken by parts of this test case. Hegel reports `execute:test` and `generate:{argname}` for each argument. During shrinking Hegel reports a single `shrink` duration. |
+| `timing` | `object` | The time in seconds taken by parts of this test case. Hegel reports `execute:test`, `overall:gc`, and `generate:{argname}` for each argument. During shrinking Hegel reports a single `shrink` duration. |
 | `metadata` | `object` | Arbitrary metadata which might be of interest, but does not semantically fit in 'features'. For example, Hegel includes the traceback for failing tests here. |
 | `property` | `string` | The name or representation of the test function we're running. |
 | `run_start` | `number` | The Unix timestamp at which we started running this test function, so that later analysis can group test cases by run. |
@@ -126,11 +126,6 @@ provide both readable and verifiable specifications.
 For values without a structured JSON representation, `arguments` uses the
 value's pretty-printed `repr`. Generator formatting such as `print_with`
 and `print_as_call` applies only to `representation`.
-
-For state machines, `generate:rule:my_rule` includes selecting the rule and
-generating its arguments. The remaining rule execution time goes under
-`execute:rule:my_rule`. An invariant `my_invariant` has the key
-`execute:invariant:my_invariant`.
 
 #### Hegel metadata
 

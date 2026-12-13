@@ -287,7 +287,7 @@ def test_minimal_failing_observation():
     assert "test_fails" in row.metadata.traceback
     assert row.metadata.reproduction_blob
     assert row.representation == "x = 1\ny = 0"
-    assert set(failures[0].timing) == {"execute:test", "generate:x", "generate:y"}
+    assert set(failures[0].timing) == {"execute:test", "overall:gc", "generate:x", "generate:y"}
 
 
 def test_all_failing_observations_have_reproduction_decorator():

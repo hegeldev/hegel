@@ -6,13 +6,12 @@ import datetime as _dt
 import inspect
 import sys
 import threading
-import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
 
 from hegel import _native
 from hegel._draw_names import DrawName, name_for_call
-from hegel._observability import _Observation
+from hegel._observability import _Observation, non_gc_time
 from hegel.errors import AssumeFailed, InternalError, InvalidArgument, LoopDone, StopTest
 from hegel.pretty import _SILENT_PRINTER, DEFAULT_MAX_WIDTH, PrettyPrinter
 
@@ -244,11 +243,11 @@ class TestCase:
         printer: PrettyPrinter = _SILENT_PRINTER,
     ) -> T:
         key = observation.argument_key(name)
-        started = time.perf_counter()
+        started = non_gc_time()
         try:
             value = self.draw_and_print(generator, printer)
         finally:
-            elapsed = time.perf_counter() - started
+            elapsed = non_gc_time() - started
             state = self._draw_state
             observation.add_time(state.rule_timing_key or key, elapsed)
             with state.lock:

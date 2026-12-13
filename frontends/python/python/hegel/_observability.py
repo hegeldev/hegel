@@ -3,17 +3,43 @@
 from __future__ import annotations
 
 import dataclasses
+import gc
 import json
 import math
 import sys
 import threading
 from collections import defaultdict
+from time import perf_counter as _perf_counter
 from types import FrameType
 from typing import Any
 
 from hegel import _native
 from hegel.observability import PredicateCounts, _predicates_to_json
 from hegel.pretty import pretty_repr
+
+_gc_start = 0.0
+_gc_cumulative_time = 0.0
+_gc_lock = threading.Lock()
+
+
+def _gc_callback(phase: str, info: dict[str, int]) -> None:
+    global _gc_start, _gc_cumulative_time
+    try:
+        now = _perf_counter()
+        if phase == "start":
+            _gc_start = now
+        elif phase == "stop" and _gc_start > 0:
+            _gc_cumulative_time += now - _gc_start
+    except RecursionError:
+        _gc_start = 0.0
+
+
+def gc_cumulative_time() -> float:
+    return _gc_cumulative_time
+
+
+def non_gc_time() -> float:
+    return _perf_counter() - gc_cumulative_time()
 
 
 def _utf8(text: str) -> str:
@@ -66,6 +92,10 @@ def _to_jsonable(value: Any, seen: frozenset[int]) -> Any:
 
 class _Observation:
     def __init__(self) -> None:
+        with _gc_lock:
+            if _gc_callback not in gc.callbacks:
+                gc.callbacks.insert(0, _gc_callback)
+        self.gc_start_time = gc_cumulative_time()
         self.arguments: dict[str, Any] = {}
         self.timing: dict[str, float] = {}
         self.counts: dict[str, int] = {}
@@ -98,6 +128,7 @@ class _Observation:
         self.arguments[key] = _to_jsonable(value, frozenset())
 
     def submit(self, handle: _native.TestCase) -> None:
+        self.timing["overall:gc"] = gc_cumulative_time() - self.gc_start_time
         argv = [_utf8(arg) for arg in sys.argv]
         metadata = {
             "sys.argv": argv,

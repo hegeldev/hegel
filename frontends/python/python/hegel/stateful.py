@@ -7,13 +7,13 @@ import inspect
 import math
 import queue
 import threading
-import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 
 from hegel import _native
 from hegel._labels import combine_labels, label_from_name
+from hegel._observability import non_gc_time
 from hegel.errors import (
     AssumeFailed,
     InternalError,
@@ -334,18 +334,18 @@ def _apply_step(tc: TestCase, step: Rule | Invariant) -> None:
         child._draw_state.rule_timing_key = f"generate:rule:{step.name}"
     else:
         kind = "invariant"
-    started = time.perf_counter()
+    started = non_gc_time()
     try:
         step.apply(child)
     finally:
-        elapsed = time.perf_counter() - started - child._draw_state.draw_time
+        elapsed = non_gc_time() - started - child._draw_state.draw_time
         observation.add_time(f"execute:{kind}:{step.name}", max(0.0, elapsed))
 
 
 def _next_rule(tc: TestCase, machine: NativeMachine, worker: int, rules: list[Rule]) -> Rule | None:
     observation = tc._global.observation
     if observation is not None:
-        started = time.perf_counter()
+        started = non_gc_time()
     index = machine.next_rule(tc._handle, worker)
     if index is None:
         return None
@@ -353,7 +353,7 @@ def _next_rule(tc: TestCase, machine: NativeMachine, worker: int, rules: list[Ru
         raise InternalError(f"state_machine_next_rule returned out-of-range rule index {index}")
     rule = rules[index]
     if observation is not None:
-        observation.add_time(f"generate:rule:{rule.name}", time.perf_counter() - started)
+        observation.add_time(f"generate:rule:{rule.name}", non_gc_time() - started)
     return rule
 
 
@@ -1055,7 +1055,7 @@ class Pool(Generic[T]):
         finally:
             for variable_id in rejected:
                 self._handle.restore(tc._handle, variable_id)
-        tc.reject()
+        tc._reject()
 
     def _filtered_attempt(
         self, tc: TestCase, accepts: Callable[[T], bool], rejected: list[int]

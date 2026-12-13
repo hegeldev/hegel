@@ -181,13 +181,17 @@ def test_filter_prints_only_accepted_value():
 
 def test_filter_rejects_after_three_attempts():
     attempts = []
+    records = []
 
     def body(tc):
         tc.draw(gs.integers(0, 1).filter(lambda v: attempts.append(v) or False))
 
-    with pytest.raises(hegel.Unsatisfiable):
+    with hegel.observe(records.append), pytest.raises(hegel.Unsatisfiable):
         run_test(body, test_cases=2, suppress_health_check=hegel.HealthCheck.all())
     assert len(attempts) >= 3
+    rejected = [r for r in records if r.type == "test_case" and r.status == "gave_up"]
+    assert rejected
+    assert all(not r.metadata.predicates for r in rejected)
 
 
 def test_filter_propagates_predicate_errors():

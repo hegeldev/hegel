@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import gc
 import sys
 import threading
 import uuid
@@ -8,7 +9,7 @@ import uuid
 import pytest
 
 import hegel
-from hegel import _native
+from hegel import _native, _observability
 from hegel import generators as gs
 from hegel._draw_names import DrawName
 from hegel.errors import AssumeFailed, InternalError, LoopDone
@@ -106,6 +107,52 @@ def test_draw_silent_and_generate_alias():
 
     error = failing(body, KeyError)
     assert notes(error) == []
+
+
+def test_observed_gc_time_excludes_collection_from_draws(monkeypatch):
+    records = []
+    now = 1.0
+
+    def collect(value):
+        nonlocal now
+
+        def advance(phase, info):
+            nonlocal now
+            if phase == "start":
+                now += 5
+
+        now += 2
+        gc.callbacks.append(advance)
+        try:
+            gc.collect(0)
+        finally:
+            gc.callbacks.remove(advance)
+        return value
+
+    @hegel.test(test_cases=1)
+    def check(tc):
+        x = tc.draw(gs.just(1).map(collect))
+        collect(x)
+
+    monkeypatch.setattr(_observability, "_perf_counter", lambda: now)
+    monkeypatch.setattr(_observability, "_gc_cumulative_time", 0.0)
+    with hegel.observe(records.append):
+        check()
+    timing = records[0].timing
+    assert timing["overall:gc"] == 10
+    assert timing["generate:x"] == 2
+
+
+def test_gc_timer_ignores_collection_if_start_hits_recursion_limit(monkeypatch):
+    def overflow():
+        raise RecursionError
+
+    before = _observability.gc_cumulative_time()
+    with monkeypatch.context() as patch:
+        patch.setattr(_observability, "_perf_counter", overflow)
+        _observability._gc_callback("start", {})
+    _observability._gc_callback("stop", {})
+    assert _observability.gc_cumulative_time() == before
 
 
 def test_observed_predicate_counts_are_per_case_and_call_site():
