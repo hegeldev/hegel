@@ -35,8 +35,10 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           tools: just uv
-      - name: Run the coverage and ported Hypothesis test suites
-        run: just python::check-coverage python::check-hypothesis-port
+      - name: Run Python tests with coverage
+        run: just python::check-coverage
+      - name: Run slow Python tests without coverage
+        run: just python::check-slow
 
   # Build the documentation as Read the Docs does, with warnings as errors.
   docs:

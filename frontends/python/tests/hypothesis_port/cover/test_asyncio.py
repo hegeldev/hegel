@@ -18,7 +18,7 @@ from hegel import generators as gs
 
 
 def test_async_test_without_an_executor_is_rejected():
-    with pytest.raises(hegel.InvalidArgument, match="does not run async tests"):
+    with pytest.raises(hegel.InvalidArgument, match="is async.*does not run async tests"):
 
         @hegel.test
         async def test(tc):

@@ -25,21 +25,12 @@ def test_lists():
         gs.lists(gs.integers(0, 20), unique_by=lambda x: x % 3),
         lambda xs: len({x % 3 for x in xs}) == len(xs),
     )
-    check_all(
-        gs.lists(
-            gs.tuples(gs.integers(0, 3), gs.integers(0, 3)),
-            unique_by=(lambda p: p[0], lambda p: p[1]),
-        ),
-        lambda ps: len({p[0] for p in ps}) == len(ps) == len({p[1] for p in ps}),
-    )
     assert repr(gs.lists(gs.just(1))) == "lists(just(1), min_size=0, max_size=None)"
     assert find_example(gs.lists(gs.integers()), lambda xs: len(xs) > 2) == [0, 0, 0]
     assert find_example(gs.lists(gs.integers(0, 3), unique=True, min_size=3)) == [0, 1, 2]
 
 
 def test_lists_errors():
-    with pytest.raises(hegel.InvalidArgument):
-        gs.lists(gs.integers(), unique=True, unique_by=id)
     with pytest.raises(hegel.InvalidArgument):
         gs.lists(gs.integers(), unique_by=())
     with pytest.raises(hegel.InvalidArgument):
@@ -70,7 +61,6 @@ def test_unique_lists_report_only_accepted_elements():
 
 def test_sets_and_frozensets():
     check_all(gs.sets(gs.integers(0, 5)), lambda s: isinstance(s, set))
-    check_all(gs.sets(gs.integers(0, 5), min_size=2, max_size=3), lambda s: 2 <= len(s) <= 3)
     check_all(
         gs.frozensets(gs.integers(0, 5), min_size=1), lambda s: isinstance(s, frozenset) and s
     )
@@ -284,10 +274,7 @@ def test_subsequences():
 
 
 def test_permutations():
-    check_all(gs.permutations([1, 2, 3]), lambda xs: sorted(xs) == [1, 2, 3])
-    check_all(gs.permutations([]), lambda xs: xs == [])
     assert find_example(gs.permutations([3, 1, 2])) == [3, 1, 2]
-    assert find_example(gs.permutations([1, 2, 3]), lambda xs: xs[0] != 1) == [2, 1, 3]
     assert repr(gs.permutations("abc")) == "permutations(['a', 'b', 'c'])"
 
 

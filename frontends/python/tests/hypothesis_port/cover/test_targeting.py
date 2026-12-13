@@ -79,12 +79,12 @@ def test_disallowed_non_finite_observations(observation):
     test()
 
 
-@pytest.mark.parametrize("observation", ["1", None, [0.0]])
+@pytest.mark.parametrize("observation", ["1", None, [0.0], True])
 def test_disallowed_non_numeric_observations(observation):
     @hegel.test
     def test(tc):
         tc.draw(gs.none())
-        with pytest.raises(hegel.InvalidArgument):
+        with pytest.raises(hegel.InvalidArgument, match="must be an int or float"):
             tc.target(observation, label="Non-float observations are invalid")
 
     test()
@@ -95,7 +95,7 @@ def test_disallowed_labels(label):
     @hegel.test
     def test(tc):
         tc.draw(gs.none())
-        with pytest.raises(hegel.InvalidArgument):
+        with pytest.raises(hegel.InvalidArgument, match="must be a string"):
             tc.target(0.0, label=label)
 
     test()

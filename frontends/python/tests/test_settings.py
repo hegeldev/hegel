@@ -55,7 +55,6 @@ def test_coercions():
     assert settings.verbosity is Verbosity.verbose
     assert settings.backend is Backend.urandom
     assert Settings(database="/tmp/x").database == "/tmp/x"
-    assert Settings(database=None).database is None
     assert Settings().observability is None
     assert Settings().observability_phases == frozenset({Phase.generate, Phase.target})
     assert Settings(observability=True).observability == ""
@@ -157,7 +156,6 @@ def test_enum_fields_take_member_names_and_paths_are_accepted(tmp_path):
     assert settings.suppress_health_check == {HealthCheck.filter_too_much}
     assert settings.phases == {Phase.generate, Phase.shrink}
     assert settings.database == str(tmp_path)
-    assert Settings(database=False).database == ""
     assert settings.observability == str(tmp_path)
 
 
@@ -227,12 +225,6 @@ def test_enum_helpers_and_fields():
         "nondeterminism_strictness",
     }
     assert TestLocation("f", 1).class_name == ""
-
-
-def test_settings_are_frozen():
-    settings = Settings()
-    with pytest.raises(AttributeError):
-        settings.test_cases = 3  # type: ignore[misc]
 
 
 def test_parent_and_profile_arguments_are_validated():

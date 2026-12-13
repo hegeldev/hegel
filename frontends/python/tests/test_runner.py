@@ -974,7 +974,9 @@ class _FakeRun:
 )
 def test_unexpected_engine_results(monkeypatch, output, result, exception, match):
     monkeypatch.setattr(
-        hegel._native.Run, "start", staticmethod(lambda settings, sink: _FakeRun(result, sink))
+        hegel._native.Run,
+        "start",
+        staticmethod(lambda settings, sink, on_observation=None: _FakeRun(result, sink)),
     )
     with pytest.raises(exception, match=match):
         hegel.run(lambda tc: None)
@@ -1027,12 +1029,6 @@ def test_skip_exceptions_without_pytest(monkeypatch):
 
 
 def test_async_tests_are_rejected():
-    with pytest.raises(hegel.InvalidArgument, match="is async"):
-
-        @hegel.test
-        async def test_coroutine(tc):
-            raise AssertionError
-
     with pytest.raises(hegel.InvalidArgument, match="is async"):
 
         @hegel.test

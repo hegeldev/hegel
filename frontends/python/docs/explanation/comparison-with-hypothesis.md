@@ -82,7 +82,7 @@ does, with a note per file of what was dropped.
   `Phase.reuse` replays it.
 - `Phase.explain` (the explain phase's comments on which parts of an input
   matter), `settings.backend` providers other than Hegel's own
-  (`crosshair`, ...), `fuzz_one_input`, and observability callbacks. The
+  (`crosshair`, ...) and `fuzz_one_input`. The
   `observability` setting writes the observability files that
   `HYPOTHESIS_EXPERIMENTAL_OBSERVABILITY` turns on in Hypothesis.
 - The `hypothesis.extra` packages (numpy, pandas, django, pytz, dateutil,
