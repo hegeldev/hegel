@@ -909,6 +909,12 @@ fn process_and_thread_listeners_have_independent_lifetimes() {
 
 #[test]
 fn shrink_records_carry_the_shrinkers_verdict() {
+    unsafe extern "C" fn listen(data: *mut core::ffi::c_void, record: hegel_string_t, _: u64) {
+        let printed = unsafe { &*data.cast::<Printed>() };
+        let (callback, sink) = printed.sink();
+        unsafe { callback.unwrap()(sink, record.data, record.len) };
+    }
+
     let rows = unsafe {
         let ctx = hegel_context_new();
         let s = make_settings_no_db(ctx);
@@ -923,6 +929,15 @@ fn shrink_records_carry_the_shrinkers_verdict() {
         let (callback, data) = printed.sink();
         ok(hegel_run_set_observability_callback(
             ctx, run, callback, data,
+        ));
+        let listener = Printed::default();
+        let (_, address) = listener.sink();
+        ok(hegel_add_observability_callback(
+            ctx,
+            Some(listen),
+            address,
+            false,
+            None,
         ));
         loop {
             let tc = next_case(ctx, run);
@@ -948,9 +963,15 @@ fn shrink_records_carry_the_shrinkers_verdict() {
         }
         ok(hegel_run_free(ctx, run));
         ok(hegel_settings_free(ctx, s));
+        ok(hegel_remove_observability_callback(
+            ctx,
+            Some(listen),
+            address,
+        ));
+        let output = printed.take();
+        assert_eq!(listener.take(), output);
         ok(hegel_context_free(ctx));
-        printed
-            .take()
+        output
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
             .filter(|row| row["type"] == "test_case")

@@ -7,6 +7,9 @@ dated JSON Lines files under `.hegel/observed/`, or give it a directory
 instead (`observability = "records"`, or `HEGEL_OBSERVABILITY=records`) to
 write them there. Register a callback with
 `hegel_run_set_observability_callback` to receive records in memory.
+Use `hegel_add_observability_callback` to listen across runs on the current
+thread or all threads. Listeners receive the same records as files and
+per-run callbacks, including the shrinker’s verdict when the run advances.
 
 By default only test cases from the generate and target phases are recorded.
 The `observability_phases` setting (`hegel_settings_set_observability_phases`,

@@ -74,11 +74,11 @@ pub(super) fn remove(listener: Listener, data: *mut core::ffi::c_void) {
     drop((global, local));
 }
 
-pub(super) fn listeners_enabled() -> bool {
+fn listeners_enabled() -> bool {
     HAS_LISTENERS.load(Ordering::Acquire)
 }
 
-pub(super) fn notify_listeners(line: &str) {
+fn notify_listeners(line: &str) {
     let thread = crate::sys::thread_id();
     // A callback can remove itself. Keep its data alive until delivery finishes.
     let listeners = LISTENERS.lock().clone();
@@ -265,8 +265,6 @@ pub(crate) struct PredicateCounts {
 
 pub(crate) struct Case {
     pub host: HostData,
-    property: String,
-    run_start: f64,
     /// `None` for a replay or a case after the search, which is neither
     /// recorded nor counted.
     phase: Option<Phase>,
@@ -296,8 +294,6 @@ impl Case {
                 .and_then(|exchange| exchange.shrink_step())
                 .filter(|_| phase == Some(Phase::Shrink)),
             host: HostData::default(),
-            property: observations.property().into(),
-            run_start: observations.start,
             choices: *CHOICES,
             arguments: Map::new(),
             notes: Vec::new(),
@@ -377,8 +373,6 @@ impl Case {
         {
             record["metadata"]["os.getpid()"] = crate::sys::pid().into();
         }
-        record["property"] = self.property.as_str().into();
-        record["run_start"] = self.run_start.into();
         record["metadata"]["status_reason_location"] = json!(host.status_reason_location);
         record["metadata"]["backend"] = Value::Object(host.backend);
         record["metadata"]["predicates"] = json!(host.predicates);
@@ -513,8 +507,7 @@ impl Observations {
         record["property"] = json!(self.property());
         let line = record.to_string();
         self.callback.line(&line);
-        // Case listeners run at submission so thread-local listeners see their own cases.
-        if record["type"] != "test_case" {
+        if listeners_enabled() {
             notify_listeners(&line);
         }
         #[cfg(not(target_family = "wasm"))]

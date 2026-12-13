@@ -983,7 +983,7 @@ impl FamilyShared {
     /// on the data source; every later call — a racing clone, or the run
     /// tearing down an in-flight case — is a no-op. This is the single home
     /// of the exactly-once completion protocol.
-    fn complete(&self, outcome: &TestCaseResult, submitted: bool) {
+    fn complete(&self, outcome: &TestCaseResult) {
         if self
             .completed
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -994,14 +994,6 @@ impl FamilyShared {
                 reporter.report(!matches!(outcome, TestCaseResult::Interesting(_)));
             }
             self.finish_output(outcome);
-            if submitted && observability::listeners_enabled() {
-                if let Some(case) = &self.output.observation {
-                    let record = &case.lock().record;
-                    if !record.is_null() {
-                        observability::notify_listeners(&record.to_string());
-                    }
-                }
-            }
             self.finished.store(true, Ordering::Release);
         }
     }
@@ -3339,7 +3331,7 @@ pub unsafe extern "C" fn hegel_run_free(
                 run.observations.deliver_case(record, None);
             }
         } else {
-            family.complete(&TestCaseResult::Valid, false);
+            family.complete(&TestCaseResult::Valid);
         }
     }
 
@@ -9081,7 +9073,7 @@ pub unsafe extern "C" fn hegel_mark_complete(
         *tc.family.output.failure.lock() = failure_text;
     }
 
-    tc.family.complete(&outcome, true);
+    tc.family.complete(&outcome);
     HEGEL_OK
 }
 
