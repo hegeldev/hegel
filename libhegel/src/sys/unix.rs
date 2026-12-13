@@ -125,6 +125,11 @@ pub(super) fn write(path: &str, data: &[u8]) -> Result<(), Error> {
 
 /// Append `data` to the file at `path`, creating it if it does not exist.
 pub(super) fn append(path: &str, data: &[u8]) -> Result<(), Error> {
+    let fd = open_append(path)?;
+    write_all(data, |chunk| rustix::io::write(&fd, chunk))
+}
+
+pub(super) fn open_append(path: &str) -> Result<rustix::fd::OwnedFd, Error> {
     let fd = retry_intr(|| {
         rustix::fs::open(
             path,
@@ -132,7 +137,8 @@ pub(super) fn append(path: &str, data: &[u8]) -> Result<(), Error> {
             Mode::from_bits_truncate(0o666),
         )
     })?;
-    write_all(data, |chunk| rustix::io::write(&fd, chunk))
+    retry_intr(|| rustix::fs::flock(&fd, rustix::fs::FlockOperation::LockExclusive))?;
+    Ok(fd)
 }
 
 /// Create a single directory level at `path`.

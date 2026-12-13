@@ -33,6 +33,26 @@ fn fs_append_creates_then_extends_a_file() {
 }
 
 #[test]
+#[cfg(unix)]
+fn append_holds_the_lock_across_short_writes() {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    let dir = TempDir::new().unwrap();
+    let path = temp_path(&dir, "file");
+    let writer = imp::open_append(&path).unwrap();
+    let other = open(&path, OFlags::WRONLY, Mode::empty()).unwrap();
+    let try_lock = || flock(&other, FlockOperation::NonBlockingLockExclusive);
+    imp::write_all(b"record\n", |chunk| {
+        assert_eq!(try_lock(), Err(rustix::io::Errno::WOULDBLOCK));
+        rustix::io::write(&writer, &chunk[..1])
+    })
+    .unwrap();
+    drop(writer);
+    try_lock().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"record\n");
+}
+
+#[test]
 fn fs_append_into_missing_directory_fails() {
     let dir = TempDir::new().unwrap();
     assert!(fs::append(&temp_path(&dir, "missing/file"), b"data").is_err());

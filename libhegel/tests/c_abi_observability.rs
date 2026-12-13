@@ -548,9 +548,10 @@ fn only_the_selected_phases_are_observed() {
 #[test]
 fn file_delivery_and_retention() {
     const CHILD: &str = "HEGEL_TEST_OBSERVABILITY_CHILD";
-    if std::env::var_os(CHILD).is_some() {
+    if let Ok(first) = std::env::var(CHILD) {
+        let first = first.parse::<usize>().unwrap();
         std::thread::scope(|scope| {
-            for worker in 0..8 {
+            for worker in first..first + 4 {
                 scope.spawn(move || records_for(&worker.to_string(), HEGEL_STATUS_VALID, false));
             }
         });
@@ -573,17 +574,19 @@ fn file_delivery_and_retention() {
     for file in [old.as_str(), recent.as_str(), "keep.jsonl"] {
         std::fs::write(dir.join(file), "").unwrap();
     }
-    assert!(
+    let children = [0, 4].map(|first| {
         std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "file_delivery_and_retention"])
             .current_dir(temp.path())
-            .env(CHILD, "1")
+            .env(CHILD, first.to_string())
             .env("HEGEL_OBSERVABILITY", "1")
             .env("HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES", "1")
-            .status()
+            .spawn()
             .unwrap()
-            .success()
-    );
+    });
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
     assert!(!dir.join(old).exists());
     assert!(dir.join(recent).exists());
     assert!(dir.join("keep.jsonl").exists());
