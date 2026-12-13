@@ -32,66 +32,9 @@ enum members also accepts a single one. The names are also the vocabulary of
 
 ## Observing runs
 
-To collect observability data from runs, wrap the calls in
-{func}`hegel.observe`. By default, it observes runs on the current thread
-inside the `with` block. Each run produces its own `info` summary.
-
-```python
-import hegel
-from hegel import generators as gs
-
-@hegel.test(test_cases=1)
-def check_number(tc):
-    tc.draw(gs.integers())
-
-@hegel.test(test_cases=1)
-def check_text(tc):
-    tc.draw(gs.text())
-
-records = []
-with hegel.observe(records.append):
-    check_number()
-    check_text()
-
-summaries = [r for r in records if r.type == "info"]
-assert len(summaries) == 2
-assert summaries[0].property.endswith("check_number")
-assert summaries[1].property.endswith("check_text")
-```
-
-The callback receives frozen dataclasses. Each observed case produces a
-{class}`hegel.TestCaseObservation` with {class}`hegel.ObservationMetadata`
-in `case.metadata`. The summary is a {class}`hegel.InfoObservation`.
-
-To observe all threads, use `hegel.observe(callback, all_threads=True)`.
-Hegel calls `callback(observation, thread_id)` on the thread that produced
-the observation.
-
-The `representation` field contains the test case as Hegel prints it in
-the terminal. The `arguments` field maps top-level draw names to JSON-compatible
-values captured at draw time.
-
-Numbers, strings, booleans, and `None` keep their JSON types. Tuples and
-sets become arrays. Named tuples and dataclasses become objects. Hegel
-also tries `to_json()` and supports attrs and Pydantic models. For other
-values Hegel uses the value's pretty-printed `repr`. Generator formatting
-such as `print_with` and `print_as_call` applies only to `representation`.
-
-Integers with magnitude at least 2⁶³ become floating-point
-numbers, clamped to the finite range. Non-finite floats become strings.
-
-Top-level draw durations appear in `timing` under `generate:` keys.
-For state machines, `generate:rule:add` combines time spent selecting the
-`add` rule and generating its draws, across all
-steps in the test case. The values still appear in `arguments`. The remaining
-rule execution time goes under `execute:rule:add` and invariant checks under
-keys such as `execute:invariant:nonnegative`. During shrinking the engine
-reports a single `shrink` duration instead.
-
-If you include `Phase.shrink` in `observability_phases`, callbacks and JSON
-Lines files include the shrinker's decision in `metadata.shrink`.
-`accepted` tells you whether the shrinker adopted the result, and
-`misaligned` tells you whether the test's choices diverged from the candidate.
+See {doc}`observability` to collect test cases with {func}`hegel.observe`,
+write JSON Lines files, and interpret the records. The `observability_phases`
+setting applies to both callbacks and files.
 
 ## Where settings come from
 

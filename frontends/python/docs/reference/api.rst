@@ -27,6 +27,8 @@ The test case
 Observability
 -------------
 
+See :doc:`observability` for examples and the fields in each record.
+
 .. autofunction:: hegel.observe
 
 .. autofunction:: hegel.add_observability_callback
