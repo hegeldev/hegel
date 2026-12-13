@@ -216,7 +216,7 @@ fn observations_include_notes_features_status_and_run_statistics() {
         assert_eq!(rows.last(), Some(info));
         let cases: Vec<_> = rows.iter().filter(|r| r["type"] == "test_case").collect();
         assert!(!cases.is_empty());
-        assert_eq!(info["title"], "Hypothesis Statistics");
+        assert_eq!(info["title"], "Hegel Statistics");
         assert!(cases.iter().any(|r| r["status"] == name));
         for row in &cases {
             assert_eq!(
@@ -294,7 +294,7 @@ fn observations_include_notes_features_status_and_run_statistics() {
   - Highest target scores:
                   -1  (label='')
                    4  (label='length')
-  - Stopped because settings.max_examples=5"#
+  - Stopped because settings.test_cases=5"#
             }
             HEGEL_STATUS_INVALID => {
                 r#"  - during generate phase ([elapsed] seconds):

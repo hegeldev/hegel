@@ -502,7 +502,7 @@ impl Observations {
         if self.enabled() {
             let stats = exchange.statistics.lock().take();
             if let Some(stats) = stats {
-                let record = json!({"type":"info","title":"Hypothesis Statistics","content":stats.describe(error, crate::sys::Instant::now())});
+                let record = json!({"type":"info","title":"Hegel Statistics","content":stats.describe(error, crate::sys::Instant::now())});
                 self.deliver(record, "info");
             }
         }

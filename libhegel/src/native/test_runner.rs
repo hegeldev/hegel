@@ -714,10 +714,10 @@ impl<'a> Engine<'a> {
 
         if let Some(stats) = self.exchange.statistics.lock().as_mut() {
             if self.budget_used() >= max_test_cases {
-                stats.stop_reason = Some(format!("settings.max_examples={max_test_cases}"));
+                stats.stop_reason = Some(format!("settings.test_cases={max_test_cases}"));
             } else if !self.within_invalid_budget(invalid_budget) {
                 stats.stop_reason = Some(format!(
-                    "settings.max_examples={max_test_cases}, but < 1% of test cases satisfied assumptions"
+                    "settings.test_cases={max_test_cases}, but < 1% of test cases satisfied assumptions"
                 ));
             }
         }

@@ -638,7 +638,7 @@ fn statistics_report_the_invalid_budget_when_generation_stops_after_one_valid_ca
             .unwrap()
             .stop_reason
             .as_deref(),
-        Some("settings.max_examples=100, but < 1% of test cases satisfied assumptions")
+        Some("settings.test_cases=100, but < 1% of test cases satisfied assumptions")
     );
 }
 
