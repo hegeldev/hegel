@@ -108,6 +108,33 @@ def test_draw_silent_and_generate_alias():
     assert notes(error) == []
 
 
+def test_observed_predicate_counts_are_per_case_and_call_site():
+    records = []
+
+    @hegel.test(seed=42)
+    def check(tc):
+        x = tc.draw(gs.integers(0, 2))
+        for condition in (True, True, x):
+            tc.assume(condition)
+        if x == 1:
+            tc.reject()
+
+    with hegel.observe(records.append):
+        check()
+
+    cases = {r.arguments["x"]: r.metadata for r in records if r.type == "test_case"}
+    assume_line = cases[0].status_reason_location.rsplit(":", 1)[1]
+    reject_line = cases[1].status_reason_location.rsplit(":", 1)[1]
+    assume = f"assume() in check (line {assume_line})"
+    reject = f"reject() in check (line {reject_line})"
+    assert cases[0].predicates == {assume: hegel.PredicateCounts(2, 1)}
+    assert cases[1].predicates == {
+        assume: hegel.PredicateCounts(3, 0),
+        reject: hegel.PredicateCounts(0, 1),
+    }
+    assert cases[2].predicates == {assume: hegel.PredicateCounts(3, 0)}
+
+
 def test_note_assume_reject(output):
     seen = []
 

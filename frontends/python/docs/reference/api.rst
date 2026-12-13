@@ -44,6 +44,8 @@ See :doc:`observability` for examples and the fields in each record.
 .. autoclass:: hegel.ObservationMetadata()
    :members: to_json
 
+.. autoclass:: hegel.PredicateCounts
+
 Settings
 --------
 

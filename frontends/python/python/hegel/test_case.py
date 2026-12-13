@@ -312,13 +312,21 @@ class TestCase:
         ``filter_too_much`` health check; a generator that only produces
         valid inputs is better where one is easy to write.
         """
-        if not condition:
-            self.reject()
+        satisfied = bool(condition)
+        if (observation := self._global.observation) is not None:
+            observation.record_predicate("assume", sys._getframe(1), satisfied)
+        if not satisfied:
+            self._reject()
 
     def reject(self) -> NoReturn:
         """Reject the current test case unconditionally, as
         ``tc.assume(False)`` does. It never returns: it raises
         :class:`~hegel.AssumeFailed`, which Hegel catches."""
+        if (observation := self._global.observation) is not None:
+            observation.record_predicate("reject", sys._getframe(1), False)
+        self._reject()
+
+    def _reject(self) -> NoReturn:
         explicit = self._global.explicit
         if explicit is not None:
             explicit.reject()

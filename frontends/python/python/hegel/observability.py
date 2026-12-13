@@ -13,6 +13,27 @@ from hegel import _native
 from hegel.errors import InvalidArgument
 
 
+@dataclass(slots=True, frozen=False)
+class PredicateCounts:
+    """Evaluations of one assumption or rejection site in a single test case."""
+
+    satisfied: int = 0
+    unsatisfied: int = 0
+
+    def update_count(self, *, condition: bool) -> None:
+        if condition:
+            self.satisfied += 1
+        else:
+            self.unsatisfied += 1
+
+
+def _predicates_to_json(predicates: dict[str, PredicateCounts]) -> dict[str, dict[str, int]]:
+    return {
+        label: {"satisfied": counts.satisfied, "unsatisfied": counts.unsatisfied}
+        for label, counts in predicates.items()
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class ObservationMetadata:
     """Details of a test case, including its notes, phase and optional shrink step."""
@@ -20,7 +41,7 @@ class ObservationMetadata:
     traceback: str | None
     reproduction_blob: str | None
     notes: list[str]
-    predicates: dict[str, dict[str, int]]
+    predicates: dict[str, PredicateCounts]
     backend: dict[str, Any]
     sys_argv: list[str]
     os_getpid: int
@@ -36,6 +57,7 @@ class ObservationMetadata:
     def to_json(self) -> dict[str, Any]:
         """Return the metadata with the field names used in JSON Lines files."""
         data = {field.name: getattr(self, field.name) for field in fields(self)}
+        data["predicates"] = _predicates_to_json(self.predicates)
         data["sys.argv"] = data.pop("sys_argv")
         data["os.getpid()"] = data.pop("os_getpid")
         if self.shrink is None:
@@ -92,6 +114,9 @@ def _decode(line: str) -> Observation:
     metadata = data["metadata"]
     metadata["sys_argv"] = metadata.pop("sys.argv")
     metadata["os_getpid"] = metadata.pop("os.getpid()")
+    metadata["predicates"] = {
+        label: PredicateCounts(**counts) for label, counts in metadata["predicates"].items()
+    }
     data["metadata"] = ObservationMetadata(**metadata)
     return TestCaseObservation(**data)
 

@@ -7,9 +7,12 @@ import json
 import math
 import sys
 import threading
+from collections import defaultdict
+from types import FrameType
 from typing import Any
 
 from hegel import _native
+from hegel.observability import PredicateCounts, _predicates_to_json
 from hegel.pretty import pretty_repr
 
 
@@ -68,7 +71,13 @@ class _Observation:
         self.counts: dict[str, int] = {}
         self.argument_keys: set[str] = set()
         self.lock = threading.Lock()
+        self.predicates: defaultdict[str, PredicateCounts] = defaultdict(PredicateCounts)
         self.metadata: dict[str, Any] = {}
+
+    def record_predicate(self, method: str, caller: FrameType, satisfied: bool) -> None:
+        label = f"{method}() in {caller.f_code.co_name} (line {caller.f_lineno})"
+        with self.lock:
+            self.predicates[label].update_count(condition=satisfied)
 
     def add_time(self, key: str, seconds: float) -> None:
         with self.lock:
@@ -90,7 +99,12 @@ class _Observation:
 
     def submit(self, handle: _native.TestCase) -> None:
         argv = [_utf8(arg) for arg in sys.argv]
-        metadata = {"sys.argv": argv, "timing": self.timing, **self.metadata}
+        metadata = {
+            "sys.argv": argv,
+            "timing": self.timing,
+            "predicates": _predicates_to_json(self.predicates),
+            **self.metadata,
+        }
         handle.set_observation_data(
             json.dumps(self.arguments, allow_nan=False), json.dumps(metadata)
         )

@@ -143,7 +143,7 @@ JSON keys `sys.argv` and `os.getpid()`.
 |---|---|---|
 | `traceback` | `string`, `null` | The traceback for failing tests, if available. |
 | `notes` | `array` | The values recorded by calls to `tc.note()`, in order. |
-| `predicates` | `object` | The number of times each predicate was satisfied and not satisfied, if available. |
+| `predicates` | `object` | Counts of satisfied and unsatisfied `tc.assume()` calls by function and line. |
 | `backend` | `object` | Backend-specific observations, if available. |
 | `sys.argv` | `array` | The result of `sys.argv`. |
 | `os.getpid()` | `integer` | The result of `os.getpid()`. |

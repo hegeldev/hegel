@@ -6,3 +6,5 @@ Use `with hegel.observe(records.append):` to collect frozen dataclasses
 for test cases and run summaries across one or more runs. The `arguments` field
 contains JSON-compatible values for top-level draws. Values without a structured
 conversion use the value's pretty-printed `repr`. The `representation` field uses Hegel's terminal output. Notes are also available in `metadata.notes`.
+`metadata.predicates` counts satisfied and unsatisfied assumptions and
+explicit rejections at each call site within a test case.

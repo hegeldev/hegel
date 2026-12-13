@@ -70,7 +70,7 @@
             },
             "predicates": {
               "type": "object",
-              "description": "The number of times each predicate was satisfied and not satisfied, if available.",
+              "description": "Counts of satisfied and unsatisfied `tc.assume()` calls by function and line.",
               "additionalProperties": {
                 "type": "object",
                 "properties": {
