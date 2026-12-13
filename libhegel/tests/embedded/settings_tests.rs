@@ -467,6 +467,8 @@ fn env_overrides_observability_and_its_phases() {
         ("default", Observability::Default),
         ("true", Observability::Default),
         ("disabled", Observability::Disabled),
+        ("false", Observability::Disabled),
+        ("0", Observability::Disabled),
         ("no", Observability::Path("no".into())),
         ("records", Observability::Path("records".into())),
         ("", Observability::Disabled),

@@ -4221,6 +4221,25 @@ fn settings_getters_read_back_every_setter() {
             ptr::null(),
         ));
         assert_eq!(read_settings(ctx, s).observability, None);
+        for (value, expected) in [
+            ("default", Some("")),
+            ("true", Some("")),
+            ("1", Some("")),
+            ("disabled", None),
+            ("false", None),
+            ("0", None),
+        ] {
+            ok(hegel_c::hegel_settings_set_observability(
+                ctx,
+                s,
+                &value.into(),
+            ));
+            assert_eq!(
+                read_settings(ctx, s).observability.as_deref(),
+                expected,
+                "{value}"
+            );
+        }
         ok(hegel_c::hegel_settings_set_observability(
             ctx,
             s,

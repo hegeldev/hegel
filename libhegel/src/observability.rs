@@ -433,6 +433,9 @@ pub(crate) struct Observations {
     start: f64,
     /// The directory records are written to, or `None` for no files.
     dir: Option<String>,
+    /// Whether this run has created `dir`.
+    #[cfg(not(target_family = "wasm"))]
+    dir_created: bool,
     phases: Vec<crate::settings::Phase>,
 }
 
@@ -459,6 +462,8 @@ impl Observations {
                 .dir()
                 .filter(|_| !cfg!(target_family = "wasm"))
                 .map(str::to_string),
+            #[cfg(not(target_family = "wasm"))]
+            dir_created: false,
             phases: settings.inner.observability_phases.clone(),
         }
     }
@@ -514,7 +519,16 @@ impl Observations {
         }
         #[cfg(not(target_family = "wasm"))]
         if let Some(dir) = &self.dir {
-            if write_record(dir, crate::sys::unix_seconds(), _kind, &line).is_err() {
+            let written = write_record(
+                dir,
+                !self.dir_created,
+                crate::sys::unix_seconds(),
+                _kind,
+                &line,
+            );
+            if written.is_ok() {
+                self.dir_created = true;
+            } else {
                 crate::sys::stderr_line(&format!(
                     "Failed to append an observability record in {dir}"
                 ));
@@ -525,21 +539,35 @@ impl Observations {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn write_record(dir: &str, seconds: f64, kind: &str, line: &str) -> Result<(), crate::sys::Error> {
+fn write_record(
+    dir: &str,
+    create: bool,
+    seconds: f64,
+    kind: &str,
+    line: &str,
+) -> Result<(), crate::sys::Error> {
     use crate::sys::{fs, sync::Mutex};
-    // The directory and day whose old files were last pruned.
+    /// The directory and day whose old files were last pruned.
     static LAST_PRUNED: Mutex<Option<(String, i64)>> = Mutex::new(None);
     let day = (seconds as i64).div_euclid(86400);
     let date = |day| {
         let date = crate::native::draws::special::civil_from_days(day);
         format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)
     };
-    let mut last_pruned = LAST_PRUNED.lock();
-    fs::create_dir_all(dir)?;
-    if last_pruned
-        .as_ref()
-        .is_none_or(|(d, last)| d != dir || *last != day)
-    {
+    if create {
+        fs::create_dir_all(dir)?;
+    }
+    let prune = {
+        let mut last_pruned = LAST_PRUNED.lock();
+        let stale = last_pruned
+            .as_ref()
+            .is_none_or(|(d, last)| d != dir || *last != day);
+        if stale {
+            *last_pruned = Some((dir.to_string(), day));
+        }
+        stale
+    };
+    if prune {
         let cutoff = date(day - 8);
         for name in fs::read_dir(dir)? {
             if let Some(prefix) = name
@@ -560,7 +588,6 @@ fn write_record(dir: &str, seconds: f64, kind: &str, line: &str) -> Result<(), c
                 }
             }
         }
-        *last_pruned = Some((dir.to_string(), day));
     }
     fs::append(
         &format!("{dir}/{}_{kind}.jsonl", date(day)),

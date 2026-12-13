@@ -1484,8 +1484,8 @@ fn cstring_lossy(s: &str) -> CString {
 ///   `test_cases_too_large`, `large_initial_test_case`), `all` for every
 ///   check, or `none` for no checks.
 /// - `HEGEL_OBSERVABILITY`: `default`, `true` or `1` writes observability
-///   records to `.hegel/observed/`; `disabled` writes none; any other value
-///   is the directory to write them to.
+///   records to `.hegel/observed/`; `disabled`, `false` or `0` writes none;
+///   any other value is the directory to write them to.
 /// - `HEGEL_OBSERVABILITY_PHASES`: the `observability_phases` value as
 ///   comma-separated phase names, as for `HEGEL_PHASES`.
 ///
@@ -2059,11 +2059,13 @@ fn phases_from_bits(bits: u32) -> Vec<Phase> {
 /// Parameters:
 /// `observability`: Where to write a JSON record of each observed test case,
 ///   in `YYYY-MM-DD_testcases.jsonl`, and the run statistics, in
-///   `YYYY-MM-DD_info.jsonl`. NULL sets it to the default, writing no files,
-///   including resetting a value the handle already carries. `""` writes to
-///   `./.hegel/observed/`. Anything else is used as the directory, which
-///   will be created if it does not already exist. Observability callbacks
-///   receive records either way.
+///   `YYYY-MM-DD_info.jsonl`. It takes the `observability` vocabulary of
+///   `hegel.toml` and `HEGEL_OBSERVABILITY`: `"disabled"`, `"false"` or
+///   `"0"` writes no files; `"default"`, `"true"`, `"1"` or `""` writes to
+///   `./.hegel/observed/`; anything else is used as the directory, which
+///   will be created if it does not already exist. NULL sets it to the
+///   default, writing no files, including resetting a value the handle
+///   already carries. Observability callbacks receive records either way.
 ///
 /// Files are named for the UTC date, one JSON object per line. The first
 /// write each day removes files in the directory more than eight days old.
@@ -2089,7 +2091,7 @@ pub unsafe extern "C" fn hegel_settings_set_observability(
     } else {
         match unsafe { (*observability).as_str() } {
             Ok("") => Observability::Default,
-            Ok(path) => Observability::Path(path.to_string()),
+            Ok(value) => Observability::parse(value),
             Err(_) => {
                 set_last_error(
                     ctx,
@@ -7726,8 +7728,11 @@ pub unsafe extern "C" fn hegel_test_case_set_observation_data(
 /// `predicates` maps labels to objects with unsigned `satisfied` and
 /// `unsatisfied` counts. `backend` is a JSON object.
 /// Call before marking the case complete. Each successful call replaces the
-/// previous metadata. Observed cases reject unknown fields. When observability
-/// is disabled, the engine skips parsing the object.
+/// previous metadata. Unknown fields are rejected. In an observed run the
+/// engine parses it for every case, recorded or not, because the run
+/// statistics take each case's draw time from its `generate:<name>`
+/// timings. When observability is disabled, the engine skips parsing the
+/// object.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hegel_test_case_set_observation_metadata(
     ctx: *mut HegelContext,
@@ -7740,18 +7745,19 @@ pub unsafe extern "C" fn hegel_test_case_set_observation_metadata(
             Ok(pair) => pair,
             Err(rc) => return rc,
         };
-    if let Some(case) = &tc.family.output.observation {
-        let Some(host) = (unsafe { metadata.as_str() })
-            .ok()
-            .filter(|s| s.trim_start().starts_with('{'))
-            .and_then(|s| serde_json::from_str::<observability::HostData>(s).ok())
-            .filter(|host| host.timing.values().all(|&seconds| seconds >= 0.0))
-        else {
-            set_last_error(ctx, "invalid observation metadata");
-            return HEGEL_E_INVALID_ARG;
-        };
-        case.lock().host = host;
-    }
+    let Some(case) = tc.family.output.observation.as_ref() else {
+        return HEGEL_OK;
+    };
+    let Some(host) = (unsafe { metadata.as_str() })
+        .ok()
+        .filter(|s| s.trim_start().starts_with('{'))
+        .and_then(|s| serde_json::from_str::<observability::HostData>(s).ok())
+        .filter(|host| host.timing.values().all(|&seconds| seconds >= 0.0))
+    else {
+        set_last_error(ctx, "invalid observation metadata");
+        return HEGEL_E_INVALID_ARG;
+    };
+    case.lock().host = host;
     HEGEL_OK
 }
 

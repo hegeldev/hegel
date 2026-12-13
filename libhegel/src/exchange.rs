@@ -65,10 +65,10 @@ pub(crate) struct CaseExchange {
     /// Set while the engine replays a known failure inside a phase, such as
     /// a shrink verification. The replay's time counts toward the phase.
     replaying: Mutex<bool>,
-    /// The shrink pass invocation running, if any.
     /// Whether observability is on. The shrink bookkeeping below costs one
     /// load of this when it is off.
     observing: core::sync::atomic::AtomicBool,
+    /// The shrink pass invocation running, if any.
     shrink_step: Mutex<Option<ShrinkStep>>,
     invocations: Mutex<u64>,
     verdict: Mutex<Option<ShrinkVerdict>>,

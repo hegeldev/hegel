@@ -793,11 +793,12 @@ pub enum Observability {
 
 impl Observability {
     /// The `observability` vocabulary, the `database` one with the default
-    /// flipped: `disabled`, `default` (or `true` or `1`) for
-    /// `.hegel/observed/`, or any other string as the directory.
+    /// flipped: `disabled` (or `false` or `0`) for no files, `default` (or
+    /// `true` or `1`) for `.hegel/observed/`, or any other string as the
+    /// directory.
     pub(crate) fn parse(s: &str) -> Self {
         match s {
-            "disabled" => Self::Disabled,
+            "disabled" | "false" | "0" => Self::Disabled,
             "default" | "true" | "1" => Self::Default,
             path => Self::Path(path.into()),
         }

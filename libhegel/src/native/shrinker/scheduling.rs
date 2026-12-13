@@ -202,11 +202,12 @@ impl<'a> Shrinker<'a> {
                     self.test_fn.leave_pass(previous);
                     if let Some(((calls, misaligned), old_size)) = profile {
                         let (new_calls, new_misaligned) = self.execution_counts();
-                        passes[idx].calls += new_calls - calls;
-                        passes[idx].misaligned += new_misaligned - misaligned;
+                        passes[idx].calls += new_calls.saturating_sub(calls);
+                        passes[idx].misaligned += new_misaligned.saturating_sub(misaligned);
                         passes[idx].shrinks += self.improvements - epoch_before_iter;
-                        passes[idx].deletions +=
-                            old_size - crate::native::core::flattened_len(&self.current_nodes);
+                        passes[idx].deletions += old_size.saturating_sub(
+                            crate::native::core::flattened_len(&self.current_nodes),
+                        );
                     }
                     result?;
                     if self.improvements > epoch_before_iter {

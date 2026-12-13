@@ -402,8 +402,9 @@ fn parse_database(s: &str) -> Result<Database, String> {
     }
 }
 
-/// The `observability` vocabulary: `disabled`, `default` (or `true` or
-/// `1`), or any other non-empty string as the directory.
+/// The `observability` vocabulary: `disabled` (or `false` or `0`),
+/// `default` (or `true` or `1`), or any other non-empty string as the
+/// directory.
 fn parse_observability(s: &str) -> Result<Observability, String> {
     if s.is_empty() {
         return Err(

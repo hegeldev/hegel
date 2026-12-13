@@ -263,8 +263,9 @@ class Settings:
         The :class:`Phase` members to run (default all).
     ``observability``
         Where to write a JSON Lines record of each observed test case and
-        the run statistics: ``None`` (the default) for no files, ``""``
-        (or ``True``) for the engine's default directory
+        the run statistics: ``None`` (the default), ``"disabled"``,
+        ``"false"`` or ``"0"`` for no files, ``""``, ``"default"``,
+        ``"true"``, ``"1"`` (or ``True``) for the engine's default directory
         (``.hegel/observed``), or a directory path.
     ``observability_phases``
         The :class:`Phase` members whose test cases are observed (default

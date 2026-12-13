@@ -135,8 +135,8 @@ impl Settings {
     }
 
     /// `None` writes no observability files, `""` writes them to the
-    /// engine's default directory, and any other string is used as the
-    /// directory.
+    /// engine's default directory, and any other string takes the
+    /// `hegel.toml` `observability` vocabulary.
     #[pyo3(signature = (observability))]
     fn set_observability(&self, observability: Option<&str>) -> PyResult<()> {
         let s = observability.map(hstr);

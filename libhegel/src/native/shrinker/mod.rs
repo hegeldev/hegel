@@ -669,10 +669,11 @@ impl<'a> Shrinker<'a> {
             if n == 1 { "" } else { "s" }
         }
         let (calls, misaligned) = self.execution_counts();
-        let total_calls = calls - self.initial_counts.0;
-        let misaligned = misaligned - self.initial_counts.1;
+        let total_calls = calls.saturating_sub(self.initial_counts.0);
+        let misaligned = misaligned.saturating_sub(self.initial_counts.1);
         let initial_size = self.initial_size;
-        let total_deleted = initial_size - crate::native::core::flattened_len(&self.current_nodes);
+        let total_deleted =
+            initial_size.saturating_sub(crate::native::core::flattened_len(&self.current_nodes));
         let shrinks = self.improvements;
         self.debug_msg("---------------------");
         self.debug_msg("Shrink pass profiling");
@@ -680,8 +681,9 @@ impl<'a> Shrinker<'a> {
         self.debug_msg("");
         self.debug_msg(&format!(
             "Shrinking made a total of {total_calls} call{} of which {shrinks} shrank and {misaligned} were misaligned. \
-             This deleted {total_deleted} choices out of {initial_size}.",
+             This deleted {total_deleted} choice{} out of {initial_size}.",
             s(total_calls),
+            s(total_deleted),
         ));
         for useful in [true, false] {
             self.debug_msg("");

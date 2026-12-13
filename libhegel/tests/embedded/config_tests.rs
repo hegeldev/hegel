@@ -471,6 +471,7 @@ fn rejects_empty_database_strings() {
 fn observability_takes_disabled_default_or_a_directory() {
     for (value, expected) in [
         ("\"disabled\"", Observability::Disabled),
+        ("\"0\"", Observability::Disabled),
         ("\"1\"", Observability::Default),
         ("\"records\"", Observability::Path("records".into())),
     ] {

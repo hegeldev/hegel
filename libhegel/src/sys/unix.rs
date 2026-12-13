@@ -481,6 +481,12 @@ pub(crate) fn unix_seconds() -> f64 {
     ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
 }
 
+unsafe extern "C" {
+    fn pthread_self() -> usize;
+}
+
 pub(crate) fn thread_id() -> u64 {
-    unsafe { libc::pthread_self() as usize as u64 }
+    // SAFETY: `pthread_self` has no preconditions. `pthread_t` is an
+    // integer or pointer the size of `usize` on every supported Unix.
+    unsafe { pthread_self() as u64 }
 }

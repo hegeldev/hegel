@@ -449,7 +449,6 @@ dependencies = [
  "is-terminal",
  "jiff",
  "jiff-tzdb",
- "libc",
  "libloading",
  "libm",
  "miniz_oxide",
