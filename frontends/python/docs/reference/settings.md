@@ -17,6 +17,8 @@ combine, and how the *profile* a run starts from is chosen.
 | `phases` | collection of {class}`~hegel.Phase` | all five | Which parts of the run happen; leaving out `shrink`, say, reports the first failure found as it is. See {doc}`../explanation/how-hegel-works`. |
 | `report_multiple_failures` | boolean | `False` | Report every distinct failure a run finds, as a {class}`~hegel.MultipleFailures`, rather than only the smallest. |
 | `stop_on_first_failure` | boolean | `True` | Stop generating once a failure is found. When `False`, the run uses its whole `test_cases` budget before reporting; every failure found is saved to the database, and with `report_multiple_failures` off only the smallest is shrunk and reported. |
+| `observability` | directory path, `True`, or `None` | `None` | Write JSON Lines files for observed cases and run statistics. `True` selects `.hegel/observed/`. |
+| `observability_phases` | collection of {class}`hegel.Phase` | `generate`, `target` | Select the engine phases to record in files and callbacks. Failure replays are excluded. |
 | `show_statistics` | boolean | `False` | Print the end-of-run statistics report for events recorded with {meth}`~hegel.TestCase.event` and {meth}`~hegel.TestCase.event_value`. |
 | `unbounded_choices` | boolean | `False` | Let a test case make any number of choices. Otherwise a test case making more than 2<sup>20</sup> choices is stopped and discarded. A long-running test case, such as a concurrent state machine driven for hours, needs the limit removed; the cost is the memory to record every choice. Suppressing the `test_cases_too_large` health check removes the limit too. |
 | `print_blob` | boolean | `True` | On failure, print a `@hegel.reproduce_failure("...")` line to replay it. |
@@ -27,6 +29,69 @@ In Python, a setting whose value is an enum takes either the member
 (`Verbosity.verbose`) or its name (`"verbose"`), and one taking a collection of
 enum members also accepts a single one. The names are also the vocabulary of
 `hegel.toml`.
+
+## Observing runs
+
+To collect observability data from runs, wrap the calls in
+{func}`hegel.observe`. By default, it observes runs on the current thread
+inside the `with` block. Each run produces its own `info` summary.
+
+```python
+import hegel
+from hegel import generators as gs
+
+@hegel.test(test_cases=1)
+def check_number(tc):
+    tc.draw(gs.integers())
+
+@hegel.test(test_cases=1)
+def check_text(tc):
+    tc.draw(gs.text())
+
+records = []
+with hegel.observe(records.append):
+    check_number()
+    check_text()
+
+summaries = [r for r in records if r.type == "info"]
+assert len(summaries) == 2
+assert summaries[0].property.endswith("check_number")
+assert summaries[1].property.endswith("check_text")
+```
+
+The callback receives frozen dataclasses. Each observed case produces a
+{class}`hegel.TestCaseObservation` with {class}`hegel.ObservationMetadata`
+in `case.metadata`. The summary is a {class}`hegel.InfoObservation`.
+
+To observe all threads, use `hegel.observe(callback, all_threads=True)`.
+Hegel calls `callback(observation, thread_id)` on the thread that produced
+the observation.
+
+The `representation` field contains the test case as Hegel prints it in
+the terminal. The `arguments` field maps top-level draw names to JSON-compatible
+values captured at draw time.
+
+Numbers, strings, booleans, and `None` keep their JSON types. Tuples and
+sets become arrays. Named tuples and dataclasses become objects. Hegel
+also tries `to_json()` and supports attrs and Pydantic models. For other
+values Hegel uses the value's pretty-printed `repr`. Generator formatting
+such as `print_with` and `print_as_call` applies only to `representation`.
+
+Integers with magnitude at least 2⁶³ become floating-point
+numbers, clamped to the finite range. Non-finite floats become strings.
+
+Top-level draw durations appear in `timing` under `generate:` keys.
+For state machines, `generate:rule:add` combines time spent selecting the
+`add` rule and generating its draws, across all
+steps in the test case. The values still appear in `arguments`. The remaining
+rule execution time goes under `execute:rule:add` and invariant checks under
+keys such as `execute:invariant:nonnegative`. During shrinking the engine
+reports a single `shrink` duration instead.
+
+If you include `Phase.shrink` in `observability_phases`, callbacks and JSON
+Lines files include the shrinker's decision in `metadata.shrink`.
+`accepted` tells you whether the shrinker adopted the result, and
+`misaligned` tells you whether the test's choices diverged from the candidate.
 
 ## Where settings come from
 
@@ -47,6 +112,8 @@ below it set and leaves the rest alone:
    |---|---|
    | `HEGEL_TEST_CASES` | Sets `test_cases`. Must be a positive integer. |
    | `HEGEL_DATABASE` | Sets `database`: `disabled` turns it off, any other value is the path. |
+   | `HEGEL_OBSERVABILITY` | Sets `observability` to a directory, `default`, or `disabled`. |
+   | `HEGEL_OBSERVABILITY_PHASES` | Sets `observability_phases` to comma-separated phase names. |
    | `HEGEL_STATISTICS` | Anything but `0` or the empty string turns `show_statistics` on. |
    | `HEGEL_SEED` | Sets `seed`: an integer is the seed, `none` clears one the profile set. |
    | `HEGEL_DERANDOMIZE` | Sets `derandomize`: `true`, `1` or `yes`, or `false`, `0` or `no`. |
@@ -303,6 +370,8 @@ and so sees them whenever they are made before it runs.
 | `HEGEL_CONFIG` | The path of the `hegel.toml` to load instead of searching for one. |
 | `HEGEL_TEST_CASES` | Sets `test_cases` over the resolved profile. |
 | `HEGEL_DATABASE` | Sets `database` over the resolved profile. |
+| `HEGEL_OBSERVABILITY` | Sets `observability` over the resolved profile. |
+| `HEGEL_OBSERVABILITY_PHASES` | Sets `observability_phases` over the resolved profile. |
 | `HEGEL_STATISTICS` | Turns `show_statistics` on over the resolved profile. |
 | `HEGEL_SEED` | Sets `seed` over the resolved profile. |
 | `HEGEL_DERANDOMIZE` | Sets `derandomize` over the resolved profile. |

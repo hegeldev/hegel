@@ -24,6 +24,24 @@ The test case
 .. autoclass:: hegel.TestCase()
    :members: draw, draw_silent, assume, reject, note, target, event, event_value, repeat, clone, set_worker
 
+Observability
+-------------
+
+.. autofunction:: hegel.observe
+
+.. autofunction:: hegel.add_observability_callback
+
+.. autofunction:: hegel.remove_observability_callback
+
+.. autofunction:: hegel.observability_enabled
+
+.. autoclass:: hegel.TestCaseObservation()
+
+.. autoclass:: hegel.InfoObservation()
+
+.. autoclass:: hegel.ObservationMetadata()
+   :members: to_json
+
 Settings
 --------
 

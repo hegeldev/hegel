@@ -19,13 +19,13 @@ import functools
 import sys
 from collections import defaultdict, namedtuple
 from dataclasses import dataclass
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 import hegel
 from hegel import generators as gs
+from hegel._observability import _to_jsonable
 from hegel.errors import InvalidArgument, Unsatisfiable
 from tests.hypothesis_port.common.debug import assert_simple_property, check_can_generate_examples
 
@@ -83,36 +83,11 @@ def test_or_draws_from_either_operand(tc):
 
 
 def to_jsonable(obj):
-    records = []
-    hegel.run(lambda tc: tc.draw_silent(gs.just(obj)), test_cases=1, on_observation=records.append)
-    return records[0]["arguments"]["draw_silent"]
+    return _to_jsonable(obj, frozenset())
 
 
 def test_jsonable():
     assert isinstance(to_jsonable(object()), str)
-
-    class Unprintable:
-        def __repr__(self):
-            raise ValueError
-
-    records = []
-    generator = gs.just([Unprintable()]).print_with(lambda xs, printer: printer.text("[custom]"))
-    hegel.run(lambda tc: tc.draw(generator), test_cases=1, on_observation=records.append)
-    assert records[0]["arguments"]["draw_1"] == "[custom]"
-
-
-def test_jsonable_attrs(monkeypatch):
-    class AttrsClass:
-        __attrs_attrs__ = [SimpleNamespace(name="n")]
-        n = 10
-
-    class Model:
-        def model_dump(self):
-            return {"n": 10}
-
-    monkeypatch.setitem(sys.modules, "pydantic", SimpleNamespace(BaseModel=Model))
-    assert to_jsonable(AttrsClass()) == {"n": 10}
-    assert to_jsonable(Model()) == {"n": 10}
 
 
 @dataclass

@@ -16,6 +16,7 @@ from types import TracebackType
 from typing import Any, Concatenate, NoReturn, ParamSpec, Protocol, TypeVar, overload
 
 from hegel import _native
+from hegel._observability import _Observation
 from hegel.errors import (
     AssumeFailed,
     DidNotReproduce,
@@ -215,12 +216,17 @@ def _run_test_case(handle: _native.TestCase, test_fn: Callable[[TestCase], Any])
     wants_output = handle.wants_output()
     wants_detail = handle.wants_detail()
     tc = TestCase(handle, wants_output)
+    observation = _Observation() if handle.wants_observation() else None
+    tc._global.observation = observation
     outcome = _CaseOutcome(_native.STATUS_VALID, None, None, wants_output)
     try:
         _call_test(test_fn, tc)
     except (AssumeFailed, LoopDone) as signal:
         if isinstance(signal, AssumeFailed):
             outcome.status = _native.STATUS_INVALID
+            if observation is not None:
+                observation.metadata["status_reason"] = "failed to satisfy an assumption"
+                observation.metadata["status_reason_location"] = _user_location(signal)
     except StopTest:
         outcome.status = _native.STATUS_OVERRUN
     except (InvalidArgument, InternalError, KeyboardInterrupt, SystemExit):
@@ -236,6 +242,8 @@ def _run_test_case(handle: _native.TestCase, test_fn: Callable[[TestCase], Any])
         summary = _summary(outcome.exception)
         if wants_detail:
             detail = _format_exception(outcome.exception)
+    if observation is not None:
+        observation.submit(handle)
     handle.mark_complete(outcome.status, outcome.origin, summary, detail)
     return outcome
 

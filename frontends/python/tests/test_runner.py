@@ -976,7 +976,7 @@ def test_unexpected_engine_results(monkeypatch, output, result, exception, match
     monkeypatch.setattr(
         hegel._native.Run,
         "start",
-        staticmethod(lambda settings, sink, on_observation=None: _FakeRun(result, sink)),
+        staticmethod(lambda settings, sink: _FakeRun(result, sink)),
     )
     with pytest.raises(exception, match=match):
         hegel.run(lambda tc: None)

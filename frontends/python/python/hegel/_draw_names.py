@@ -1,12 +1,13 @@
 """Infer the name of a draw from the assignment it appears in.
 
 ``x = tc.draw(...)`` reports as ``x = <value>``: the caller's source file is
-parsed once and every line of a ``draw`` call that is the whole right-hand
-side of a single-target assignment is mapped to that target's name.
+parsed once and every line of a ``draw`` or ``draw_silent`` call that is the
+whole right-hand side of a single-target assignment is mapped to that
+target's name.
 
 As in the Rust library's ``#[hegel::test]``, a name is *repeatable* when its
 draw can run more than once per test case: it is assigned inside a loop or
-comprehension, by more than one draw in the same function, or inside a
+comprehension, by multiple calls to the same draw method in a function, or inside a
 function nested in a ``@hegel.test`` function (the ``step`` of a
 ``tc.repeat(step)``, say), which may be called any number of times. A
 repeatable name is reported numbered from one (``x_1``, ``x_2``, ...); any
@@ -18,6 +19,7 @@ from __future__ import annotations
 import ast
 import linecache
 import threading
+from collections import Counter
 from dataclasses import dataclass, field
 
 __all__ = ["DrawName", "name_for_call"]
@@ -53,17 +55,8 @@ def _target_name(node: ast.AST) -> str | None:
     return None
 
 
-def _is_draw_call(node: ast.AST) -> bool:
-    return (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "draw"
-    )
-
-
-def _draw_assignment(node: ast.AST) -> tuple[str, ast.expr] | None:
-    """The target name and draw call of a single-target assignment whose
-    whole right-hand side is a ``draw`` call."""
+def _draw_assignment(node: ast.AST) -> tuple[str, str, ast.Call] | None:
+    """The target name, method and call of a single-target draw assignment."""
     if isinstance(node, ast.Assign):
         if len(node.targets) != 1:
             return None
@@ -72,10 +65,14 @@ def _draw_assignment(node: ast.AST) -> tuple[str, ast.expr] | None:
         target, value = node.target, node.value
     else:
         return None
-    if not _is_draw_call(value):
+    if not (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Attribute)
+        and value.func.attr in ("draw", "draw_silent")
+    ):
         return None
     name = _target_name(target)
-    return None if name is None else (name, value)
+    return None if name is None else (name, value.func.attr, value)
 
 
 def _is_hegel_test(node: ast.AST) -> bool:
@@ -94,7 +91,7 @@ def _is_hegel_test(node: ast.AST) -> bool:
 @dataclass
 class _Scope:
     nested: bool = False
-    assignments: list[tuple[str, ast.expr, bool]] = field(default_factory=list)
+    assignments: list[tuple[str, str, ast.Call, bool]] = field(default_factory=list)
 
 
 class _Collector(ast.NodeVisitor):
@@ -129,9 +126,8 @@ class _Collector(ast.NodeVisitor):
     def generic_visit(self, node: ast.AST) -> None:
         found = _draw_assignment(node)
         if found is not None:
-            name, value = found
             scope = self.scopes[-1]
-            scope.assignments.append((name, value, scope.nested or self.loop_depth > 0))
+            scope.assignments.append((*found, scope.nested or self.loop_depth > 0))
         super().generic_visit(node)
 
 
@@ -147,14 +143,9 @@ def _index_file(filename: str) -> dict[int, DrawName]:
     collector = _Collector()
     collector.visit(tree)
     for scope in [*collector.finished, *collector.scopes]:
-        counts: dict[str, int] = {}
-        for name, _, _ in scope.assignments:
-            counts[name] = counts.get(name, 0) + 1
-        repeatable = {name for name, _, in_loop in scope.assignments if in_loop} | {
-            name for name, count in counts.items() if count > 1
-        }
-        for name, value, _ in scope.assignments:
-            draw_name = DrawName(name, name in repeatable)
+        counts = Counter((name, method) for name, method, _, _ in scope.assignments)
+        for name, method, value, in_loop in scope.assignments:
+            draw_name = DrawName(name, in_loop or counts[name, method] > 1)
             for line in range(value.lineno, (value.end_lineno or value.lineno) + 1):
                 names.setdefault(line, draw_name)
     return names

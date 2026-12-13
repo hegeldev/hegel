@@ -17,6 +17,31 @@ from hegel.test_case import SHALLOW_SPANS, Collection, TestCase
 from tests.helpers import failing, notes, run_test
 
 
+def test_observed_attrs_and_pydantic_arguments(monkeypatch):
+    from types import SimpleNamespace
+
+    class AttrsClass:
+        __attrs_attrs__ = [SimpleNamespace(name="n")]
+        n = 10
+
+    class Model:
+        def model_dump(self):
+            return {"n": 10}
+
+    monkeypatch.setitem(sys.modules, "pydantic", SimpleNamespace(BaseModel=Model))
+    records = []
+
+    @hegel.test(test_cases=1)
+    def check(tc):
+        attrs_value = tc.draw_silent(gs.just(AttrsClass()))
+        model = tc.draw_silent(gs.just(Model()))
+        assert attrs_value.n == model.model_dump()["n"]
+
+    with hegel.observe(records.append):
+        check()
+    assert records[0].arguments == {"attrs_value": {"n": 10}, "model": {"n": 10}}
+
+
 def test_draw_reports_values_with_inferred_names():
     def body(tc):
         xs = tc.draw(gs.lists(gs.integers()))
@@ -127,8 +152,12 @@ def test_repeat_runs_body_and_reports_repetitions():
         tc.repeat(step)
         counts.append(n)  # unreachable: repeat raises LoopDone
 
-    with pytest.raises(AssertionError) as info:
+    records = []
+    with hegel.observe(records.append), pytest.raises(AssertionError) as info:
         body()
+    assert any(
+        "# Repetition #1" in row.representation for row in records if row.type == "test_case"
+    )
     error = info.value
     assert counts == []
     text = notes(error)[0]
