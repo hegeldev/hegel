@@ -48,8 +48,10 @@ def test_can_find_nested():
 
 
 def test_recursive_call_validates_expand_returns_strategies():
-    with pytest.raises(InvalidArgument):
-        check_can_generate_examples(gs.recursive(gs.booleans(), lambda x: 1))
+    with pytest.raises(
+        InvalidArgument, match=r"expected a Generator but got \[<subtrees of recursive"
+    ):
+        check_can_generate_examples(gs.recursive(gs.booleans(), lambda x: [x]))
 
 
 def test_recursive_call_validates_base_is_strategy():

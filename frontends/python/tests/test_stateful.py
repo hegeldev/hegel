@@ -340,8 +340,11 @@ def test_invariant_failure_is_reported():
         def fails(self, tc):
             raise KeyError("inv")
 
-    with pytest.raises(KeyError) as info:
+    records = []
+    with hegel.observe(records.append), pytest.raises(KeyError) as info:
         hegel.state_machine_test(Bad)()
+    assert "execute:invariant:fails" in records[0].timing
+    assert not any(key.startswith("generate:") for key in records[0].timing)
     assert notes(info.value)[0].endswith("Invariant fails failed:")
 
 

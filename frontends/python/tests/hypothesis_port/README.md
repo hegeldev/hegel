@@ -8,7 +8,7 @@ API: `@given(st.integers())` on `def test(x)` becomes `@hegel.test` on
 Conventions:
 
 - Tests of Hypothesis internals (`hypothesis.internal.*`, conjecture, the
-  shrinker, observability, the database backend, ghostwriter, extras) and of
+  shrinker, the database backend, ghostwriter, extras) and of
   features Hegel does not have (`deadline`, `find`, `.example()`, `@seed`,
   `shared`, `randoms`, `Bundle`-specific stateful features, ...) are not
   ported; each file notes what was dropped from the original and why.
@@ -21,4 +21,6 @@ Conventions:
   search a generator by running a Hegel test, and `utils.capture_out` collects
   Hegel's output.
 
-Run them with `just python::check-hypothesis-port`.
+`just python::check-coverage` includes these ports except for tests marked
+`slow`. The full check and CI run those separately with `just python::check-slow`.
+Use `just python::check-hypothesis-port` to run the ports alone.

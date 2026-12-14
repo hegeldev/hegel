@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 
 from hegel import _native
 from hegel._labels import combine_labels, label_from_name
+from hegel._observability import non_gc_time
 from hegel.errors import (
     AssumeFailed,
     InternalError,
@@ -322,6 +323,40 @@ def _note_trailer(tc: TestCase, exception: BaseException, trailer: str) -> None:
         tc.note(trailer)
 
 
+def _apply_step(tc: TestCase, step: Rule | Invariant) -> None:
+    child = tc._child(2)
+    observation = tc._global.observation
+    if observation is None:
+        step.apply(child)
+        return
+    if isinstance(step, Rule):
+        kind = "rule"
+        child._draw_state.rule_timing_key = f"generate:rule:{step.name}"
+    else:
+        kind = "invariant"
+    started = non_gc_time()
+    try:
+        step.apply(child)
+    finally:
+        elapsed = non_gc_time() - started - child._draw_state.draw_time
+        observation.add_time(f"execute:{kind}:{step.name}", max(0.0, elapsed))
+
+
+def _next_rule(tc: TestCase, machine: NativeMachine, worker: int, rules: list[Rule]) -> Rule | None:
+    observation = tc._global.observation
+    if observation is not None:
+        started = non_gc_time()
+    index = machine.next_rule(tc._handle, worker)
+    if index is None:
+        return None
+    if not 0 <= index < len(rules):  # nocov
+        raise InternalError(f"state_machine_next_rule returned out-of-range rule index {index}")
+    rule = rules[index]
+    if observation is not None:
+        observation.add_time(f"generate:rule:{rule.name}", non_gc_time() - started)
+    return rule
+
+
 def _check_invariants(
     tc: TestCase,
     invariants: list[Invariant],
@@ -339,11 +374,11 @@ def _check_invariants(
 
 def _apply_invariant(tc: TestCase, inv: Invariant) -> None:
     if not inv.pause_faults:
-        inv.apply(tc._child(2))
+        _apply_step(tc, inv)
         return
     tc._handle.pause_faults()
     try:
-        inv.apply(tc._child(2))
+        _apply_step(tc, inv)
     finally:
         tc._handle.unpause_faults()
 
@@ -385,16 +420,11 @@ def _run_sequential(
             tc.stop_span(False)
             break
         round_rejected = False
-        while (rule_index := machine.next_rule(tc._handle, 0)) is not None:
-            if not 0 <= rule_index < len(rules):  # nocov
-                raise InternalError(
-                    f"state_machine_next_rule returned out-of-range rule index {rule_index}"
-                )
-            current = rules[rule_index]
+        while (current := _next_rule(tc, machine, 0, rules)) is not None:
             tc.note(f"Step {steps_attempted + 1}: {current.name} {{")
             steps_attempted += 1
             try:
-                current.apply(tc._child(2))
+                _apply_step(tc, current)
             except AssumeFailed:
                 machine.rule_rejected(tc._handle, 0)
                 round_rejected = True
@@ -435,20 +465,14 @@ def _classify(exception: BaseException) -> _Event:
 def _worker_round(worker: int, tc: TestCase, rules: list[Rule], machine: NativeMachine) -> _Event:
     while True:
         try:
-            rule_index = machine.next_rule(tc._handle, worker)
-            if rule_index is not None and not 0 <= rule_index < len(rules):  # nocov
-                raise InternalError(
-                    f"state_machine_next_rule returned out-of-range rule index {rule_index}"
-                )
+            current = _next_rule(tc, machine, worker, rules)
         except BaseException as exception:  # nocov - the engine abandoned the case
             return _classify(exception)
-        if rule_index is None:
+        if current is None:
             return _Event("done")
-        current = rules[rule_index]
         tc.note(f"Rule: {current.name} {{")
-        rule_tc = tc._child(2)
         try:
-            current.apply(rule_tc)
+            _apply_step(tc, current)
         except BaseException as exception:
             event = _classify(exception)
             if event.kind == "invalid":
@@ -1031,7 +1055,7 @@ class Pool(Generic[T]):
         finally:
             for variable_id in rejected:
                 self._handle.restore(tc._handle, variable_id)
-        tc.reject()
+        tc._reject()
 
     def _filtered_attempt(
         self, tc: TestCase, accepts: Callable[[T], bool], rejected: list[int]

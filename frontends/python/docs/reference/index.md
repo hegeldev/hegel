@@ -11,6 +11,7 @@ generators
 low-level
 stateful
 settings
+observability
 errors
 pytest
 printing

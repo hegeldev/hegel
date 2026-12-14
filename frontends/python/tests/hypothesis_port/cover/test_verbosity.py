@@ -37,7 +37,7 @@ def test_notes_are_not_printed_twice_in_debug_mode():
         tc.draw(booleans())
         tc.note("this is a note")
 
-    with capture_out() as o:
+    with capture_out() as o, hegel.observe(lambda record: None):
         test_works()
     assert o.getvalue().count("this is a note") == 1
 

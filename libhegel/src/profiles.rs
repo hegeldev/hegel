@@ -45,7 +45,8 @@
 //! `HEGEL_STOP_ON_FIRST_FAILURE`, `HEGEL_UNBOUNDED_CHOICES`,
 //! `HEGEL_REPORT_MULTIPLE_FAILURES`, `HEGEL_NONDETERMINISM_STRICTNESS`,
 //! `HEGEL_VERBOSITY`, `HEGEL_BACKEND`, `HEGEL_PHASES`,
-//! `HEGEL_SUPPRESS_HEALTH_CHECK`; see
+//! `HEGEL_SUPPRESS_HEALTH_CHECK`, `HEGEL_OBSERVABILITY`,
+//! `HEGEL_OBSERVABILITY_PHASES`; see
 //! [`Settings::with_env_overrides_from`]) are applied over the result, so
 //! a settings handle starts from the profile as the environment adjusts
 //! it, and the setters called on it afterwards have the last word.
@@ -56,7 +57,8 @@ use alloc::vec::Vec;
 
 use crate::config::{self, ConfigFile};
 use crate::settings::{
-    Backend, Database, HealthCheck, NondeterminismStrictness, Phase, Settings, Verbosity,
+    Backend, Database, HealthCheck, NondeterminismStrictness, Observability, Phase, Settings,
+    Verbosity,
 };
 use crate::sys::sync::{Lazy, Mutex};
 
@@ -100,6 +102,8 @@ pub(crate) struct ProfileDelta {
     pub(crate) backend: Option<Backend>,
     pub(crate) nondeterminism_strictness: Option<NondeterminismStrictness>,
     pub(crate) unbounded_choices: Option<bool>,
+    pub(crate) observability: Option<Observability>,
+    pub(crate) observability_phases: Option<Vec<Phase>>,
 }
 
 impl ProfileDelta {
@@ -147,6 +151,12 @@ impl ProfileDelta {
         if let Some(v) = self.unbounded_choices {
             settings.unbounded_choices = v;
         }
+        if let Some(v) = &self.observability {
+            settings.observability = v.clone();
+        }
+        if let Some(v) = &self.observability_phases {
+            settings.observability_phases = v.clone();
+        }
     }
 
     /// A delta that reproduces `settings` exactly when applied over any
@@ -168,6 +178,8 @@ impl ProfileDelta {
             backend: Some(settings.backend),
             nondeterminism_strictness: Some(settings.nondeterminism_strictness),
             unbounded_choices: Some(settings.unbounded_choices),
+            observability: Some(settings.observability.clone()),
+            observability_phases: Some(settings.observability_phases.clone()),
         }
     }
 }

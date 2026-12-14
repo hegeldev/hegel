@@ -359,7 +359,7 @@ class Filtered(Generator[T_co]):
                 return value
             speculation.abort()
             tc.stop_span(True)
-        tc.reject()
+        tc._reject()
 
     def do_draw(self, tc: TestCase) -> T_co:
         return self._draw(tc, _SILENT_PRINTER, True)

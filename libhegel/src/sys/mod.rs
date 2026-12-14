@@ -29,6 +29,12 @@ use core::time::Duration;
 #[cfg(all(feature = "runtime", not(feature = "std"), not(test)))]
 mod runtime;
 pub mod sync;
+pub(crate) use imp::{thread_id, timestamp};
+
+pub(crate) fn imported_at() -> f64 {
+    static FIRST_OBSERVATION: sync::Lazy<f64> = sync::Lazy::new(timestamp);
+    *FIRST_OBSERVATION
+}
 
 #[cfg(unix)]
 #[path = "unix.rs"]

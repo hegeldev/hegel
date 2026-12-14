@@ -28,6 +28,7 @@ jobs:
         include: ${{ fromJSON(github.event_name == 'pull_request' && '[]' || '[{"os":"macos-latest","python":"3.11"}]') }}
     env:
       UV_PYTHON: ${{ matrix.python }}
+      UV_MANAGED_PYTHON: "true"
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -35,8 +36,10 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           tools: just uv
-      - name: Run the coverage and ported Hypothesis test suites
-        run: just python::check-coverage python::check-hypothesis-port
+      - name: Run Python tests with coverage
+        run: just python::check-coverage
+      - name: Run slow Python tests without coverage
+        run: just python::check-slow
 
   # Build the documentation as Read the Docs does, with warnings as errors.
   docs:

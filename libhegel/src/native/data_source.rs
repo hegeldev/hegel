@@ -589,6 +589,10 @@ impl DataSource for NativeDataSource {
         Ok(())
     }
 
+    fn observation(&self) -> crate::observability::EngineObservationData {
+        crate::observability::collect_engine_data(&self.inner)
+    }
+
     fn should_capture(&self) -> bool {
         self.inner.lock().should_capture()
     }

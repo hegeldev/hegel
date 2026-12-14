@@ -76,10 +76,6 @@ pub struct RunResult {
     /// `tc.target()` observations recorded during the test case, keyed by
     /// label. Empty for tests that don't call `tc.target()`.
     pub target_observations: HashMap<String, f64>,
-    /// `tc.event()` / `tc.event_value()` observations from this execution,
-    /// in recording order. Empty for tests that record no events and on a
-    /// result served from the execution cache.
-    pub events: Vec<(String, Option<f64>)>,
     /// Where the replay first left its stored counterexample: `None` for a
     /// run every draw of which the stored state served —
     /// a run that stayed on its counterexample — and for fresh generation
@@ -254,6 +250,7 @@ pub(crate) async fn reproduce_blob(
     blob: crate::native::blob::DecodedBlob,
     exchange: &CaseExchange,
 ) -> Result<TestRunResult, RunError> {
+    exchange.set_phase(None);
     match blob {
         crate::native::blob::DecodedBlob::Choices(choices) => {
             let mut failures = Vec::new();
@@ -353,9 +350,25 @@ async fn run_main(
     too_slow_threshold: core::time::Duration,
     shrink_budget: core::time::Duration,
 ) -> Result<TestRunResult, RunError> {
-    Engine::new(settings, database_key, exchange)?
-        .run(too_slow_threshold, shrink_budget)
-        .await
+    let mut engine = Engine::new(settings, database_key, exchange)?;
+    let result = engine.run(too_slow_threshold, shrink_budget).await;
+    let mut statistics = exchange.statistics.lock().take();
+    if let Some(stats) = &mut statistics {
+        stats.nondeterministic = engine.nd_handling();
+        if settings.show_statistics {
+            let error = result.as_ref().err().map(|e| match e {
+                RunError::Flaky(_) => "test was flaky".to_string(),
+                _ => e.to_string(),
+            });
+            let report = stats.describe(error.as_deref(), crate::sys::Instant::now());
+            for line in report.lines() {
+                settings.output.line(line);
+            }
+            stats.printed = Some(report);
+        }
+    }
+    *exchange.statistics.lock() = statistics;
+    result
 }
 
 impl<'a> Engine<'a> {
@@ -405,6 +418,7 @@ impl<'a> Engine<'a> {
 
         if settings.phases.contains(&Phase::Reuse) {
             if let (Some(_), Some(key)) = (self.db(), database_key) {
+                self.exchange.set_phase(Some(Phase::Reuse));
                 log_phase("Reuse", "Start");
                 let key_bytes = key.as_bytes().to_vec();
                 let secondary_key = crate::native::database::sub_key(&key_bytes, b"secondary");
@@ -552,7 +566,8 @@ impl<'a> Engine<'a> {
         if actually_generate {
             log_phase("Generate", "Start");
         }
-        self.collect_statistics = true;
+        self.exchange.set_phase(Some(Phase::Generate));
+        self.generating = true;
 
         if settings.phases.contains(&Phase::Generate)
             && !self.test_is_trivial
@@ -677,6 +692,7 @@ impl<'a> Engine<'a> {
                     && target_schedule.should_fire(self.valid_test_cases, self.targeting.version())
                 {
                     let start_valid = self.valid_test_cases;
+                    self.exchange.set_phase(Some(Phase::Target));
                     let improved = if self.nd_active {
                         self.optimise_targets_nd().await?
                     } else {
@@ -687,6 +703,7 @@ impl<'a> Engine<'a> {
                         };
                         optimiser.optimise_targets().await?
                     };
+                    self.exchange.set_phase(Some(Phase::Generate));
                     target_schedule.pass_finished(
                         self.valid_test_cases,
                         self.valid_test_cases - start_valid,
@@ -704,6 +721,16 @@ impl<'a> Engine<'a> {
 
                 self.first_check_sweep().await?;
                 self.nd_discovery_sweep(verbosity, &output).await?;
+            }
+        }
+
+        if let Some(stats) = self.exchange.statistics.lock().as_mut() {
+            if self.budget_used() >= max_test_cases {
+                stats.stop_reason = Some(format!("settings.test_cases={max_test_cases}"));
+            } else if !self.within_invalid_budget(invalid_budget) {
+                stats.stop_reason = Some(format!(
+                    "settings.test_cases={max_test_cases}, but < 1% of test cases satisfied assumptions"
+                ));
             }
         }
 
@@ -733,7 +760,7 @@ impl<'a> Engine<'a> {
         if actually_generate {
             log_phase("Generate", "End");
         }
-        self.collect_statistics = false;
+        self.generating = false;
 
         if let Some(before) = reuse_incumbents {
             if self.live_fingerprints()? != before {
@@ -743,6 +770,7 @@ impl<'a> Engine<'a> {
 
         let mut shrink_deadline: Option<crate::sys::Instant> = None;
         if self.origins.any_live() && !replay_aligned && shrink_phase {
+            self.exchange.set_phase(Some(Phase::Shrink));
             log_phase("Shrink", "Start");
             if verbosity == Verbosity::Debug {
                 let total: usize = self.origins.live().map(|(_, n)| n.len()).sum();
@@ -837,6 +865,11 @@ impl<'a> Engine<'a> {
                     .await?;
             }
 
+            if shrink_timed_out {
+                if let Some(stats) = self.exchange.statistics.lock().as_mut() {
+                    stats.stop_reason = Some("shrinking was very slow".into());
+                }
+            }
             if shrink_timed_out && verbosity != Verbosity::Quiet {
                 output.line(&slow_shrink_warning());
             }
@@ -856,6 +889,7 @@ impl<'a> Engine<'a> {
 
         let final_deadline =
             shrink_deadline.or_else(|| crate::sys::Instant::now().map(|now| now + shrink_budget));
+        self.exchange.set_phase(None);
         self.final_replay(verbosity, &output, final_deadline, shrink_phase)
             .await?;
 
@@ -866,12 +900,6 @@ impl<'a> Engine<'a> {
                 "Test done. interesting_test_cases={}",
                 self.origins.live().count()
             ));
-        }
-
-        if settings.show_statistics {
-            for line in self.statistics.render(self.nd_handling()) {
-                output.line(&line);
-            }
         }
 
         Ok(self.build_report()?)
@@ -902,15 +930,7 @@ impl<'a> Engine<'a> {
         let mut rng = self.rng.spawn();
         let params = crate::native::core::GenerationParameters::draw(&mut rng)?;
         let ntc = NativeTestCase::new_unrecorded(rng, params, self.choice_bound());
-        let run = self.execute(ntc).await?;
-        if matches!(run.status, Status::Valid | Status::Interesting) {
-            self.statistics.record_case(&run.events);
-        }
-        if self.settings.show_statistics {
-            for line in self.statistics.render(self.nd_handling()) {
-                self.settings.output.line(&line);
-            }
-        }
+        let (run, _) = self.execute(ntc, false).await?;
         let (rejected, overran) = match run.status {
             Status::Valid => {
                 return Ok(TestRunResult {
@@ -1564,14 +1584,10 @@ pub(crate) struct Engine<'a> {
     /// surface each one.
     pub(crate) origins: Counterexamples,
     pub(crate) targeting: crate::native::targeting::TargetingState,
-    /// Event statistics for the end-of-run report, folded in by
-    /// [`Self::record_run`] while [`Self::collect_statistics`] is set.
-    pub(crate) statistics: crate::native::events::RunStatistics,
-    /// Set for the duration of the generation phase, the only phase whose
-    /// cases feed [`Self::statistics`]: shrinking replays the same target
-    /// over and over and would swamp the reported distributions.
-    pub(crate) collect_statistics: bool,
+    pub(crate) generating: bool,
     pub(crate) calls: u64,
+    replay_executions: usize,
+    misaligned_replays: usize,
     pub(crate) valid_test_cases: u64,
     pub(crate) invalid_test_cases: u64,
     pub(crate) overrun_test_cases: u64,
@@ -1634,6 +1650,9 @@ impl<'a> Engine<'a> {
         };
         #[cfg(target_family = "wasm")]
         let db: Option<Box<dyn TestCaseDatabase>> = None;
+        if settings.show_statistics {
+            exchange.enable_statistics();
+        }
         Ok(Engine {
             settings,
             database_key,
@@ -1644,9 +1663,10 @@ impl<'a> Engine<'a> {
             kind_ledger: KindLedger::default(),
             origins: Counterexamples::default(),
             targeting: crate::native::targeting::TargetingState::new(),
-            statistics: crate::native::events::RunStatistics::default(),
-            collect_statistics: false,
+            generating: false,
             calls: 0,
+            replay_executions: 0,
+            misaligned_replays: 0,
             valid_test_cases: 0,
             invalid_test_cases: 0,
             overrun_test_cases: 0,
@@ -1827,6 +1847,8 @@ impl<'a> Engine<'a> {
         shrink_deadline: Option<crate::sys::Instant>,
         shrunk_origins: &mut crate::native::HashSet<String>,
     ) -> Result<bool, RunError> {
+        // A final replay can send a restored counterexample back through shrinking.
+        let _shrink = self.exchange.scoped_phase(Some(Phase::Shrink));
         let (initial, initial_spans) = initial;
         let choices: Vec<ChoiceValue> = initial.iter().map(|n| n.value()).collect();
         let mut probe_anchor = 0.0f64;
@@ -1834,7 +1856,10 @@ impl<'a> Engine<'a> {
             None
         } else {
             let verify_ntc = NativeTestCase::for_choices(&choices, Some(&initial), None);
-            let outcome = self.test_function(verify_ntc).await;
+            let outcome = {
+                let _verify = self.exchange.scoped_replay();
+                self.test_function(verify_ntc).await
+            };
             let (verify, mismatch) = outcome?;
             if let Some(err) = mismatch {
                 return Err(err);
@@ -1950,6 +1975,7 @@ impl<'a> Engine<'a> {
             shrunk_origins.insert(origin);
             shrinker.timed_out
         } else {
+            let exchange = self.exchange;
             let (shrunk, shrunk_spans, timed_out) = {
                 let probe = EngineShrinkProbe {
                     engine: &mut *self,
@@ -1964,6 +1990,9 @@ impl<'a> Engine<'a> {
                     shrinker.set_debug(move |msg| output.line(msg));
                 }
                 shrinker.shrink().await?;
+                if let Some(stats) = exchange.statistics.lock().as_mut() {
+                    stats.shrinker_finished(shrinker.improvements, shrinker.max_improvements);
+                }
                 (
                     core::mem::take(&mut shrinker.current_nodes),
                     core::mem::take(&mut shrinker.current_spans).into_vec(),
@@ -2010,6 +2039,7 @@ impl<'a> Engine<'a> {
         let mut replayed: Vec<String> = Vec::new();
         while !pending.is_empty() {
             let origin = pending.remove(0);
+            self.exchange.final_failures.lock().begin(&origin);
             let nodes = self
                 .origins
                 .incumbent(&origin)
@@ -2184,6 +2214,7 @@ impl<'a> Engine<'a> {
         longest: usize,
         deadline: Option<crate::sys::Instant>,
     ) -> Result<NdBatch, RunError> {
+        let _confirmation = self.exchange.scoped_replay();
         let mut evidence = self.origins.entry(origin).take_seed().unwrap_or_default();
         let mut witness = None;
         let mut grafted = (*graph).clone();
@@ -2261,6 +2292,7 @@ impl<'a> Engine<'a> {
     /// re-shrinks under the gauntlet, a too-new one anchors
     /// low or gets rejected. Every probe walks the entry's run as a graph.
     async fn backtrack(&mut self, origin: &str) -> Result<Backtrack, RunError> {
+        let _backtrack = self.exchange.scoped_replay();
         let mut entries: Vec<(Arc<Graph>, usize, bool)> = Vec::new();
         let mut entry_values: Vec<Vec<ChoiceValue>> = Vec::new();
         let mut entry_keys: Vec<Vec<u8>> = Vec::new();
@@ -2883,6 +2915,7 @@ impl<'a> Engine<'a> {
         origin: &str,
         nodes: &[ChoiceNode],
     ) -> Result<(Option<RunError>, nd::Evidence), RunError> {
+        let _confirmation = self.exchange.scoped_replay();
         let choices: Vec<ChoiceValue> = nodes.iter().map(|n| n.value()).collect();
         let mut evidence = nd::Evidence::default();
         for _ in 0..FIRST_CHECK_REPLAYS {
@@ -3071,9 +3104,7 @@ impl<'a> Engine<'a> {
         if self.capture_replays || (self.nd_active && self.capture_discoveries && !measurement) {
             ntc.set_should_capture();
         }
-        let tc_start = crate::sys::Instant::now();
-        let run = self.execute(ntc).await?;
-        let elapsed = tc_start.map_or(core::time::Duration::ZERO, |start| start.elapsed());
+        let (run, elapsed) = self.execute(ntc, measurement).await?;
         let mut mismatch = self.record_run(&run, elapsed, measurement)?;
         if mismatch.is_some()
             && self.settings.nondeterminism_strictness != NondeterminismStrictness::Error
@@ -3107,8 +3138,9 @@ impl<'a> Engine<'a> {
         };
         if measurement {
             if self.nd_active || self.check_window {
-                self.statistics
-                    .record_measurement(run.status == Status::Interesting);
+                if let Some(stats) = self.exchange.statistics.lock().as_mut() {
+                    stats.record_measurement(run.status == Status::Interesting);
+                }
             }
         } else {
             self.calls += 1;
@@ -3119,10 +3151,6 @@ impl<'a> Engine<'a> {
             if run.status >= Status::Valid && !run.target_observations.is_empty() {
                 let choices: Vec<ChoiceValue> = run.nodes.iter().map(|n| n.value()).collect();
                 self.targeting.record(&choices, &run.target_observations);
-            }
-            if self.collect_statistics && matches!(run.status, Status::Valid | Status::Interesting)
-            {
-                self.statistics.record_case(&run.events);
             }
             match run.status {
                 Status::Valid => self.valid_test_cases += 1,
@@ -3144,7 +3172,13 @@ impl<'a> Engine<'a> {
                 if !measurement || self.reuse_replays {
                     self.persister.record(&origin, &run.nodes)?;
                     let counterexample = self.origins.entry(&origin);
+                    let existing = counterexample.incumbent().is_some();
                     let accept = counterexample.adopt(run.nodes.clone(), run.spans.clone());
+                    if existing && accept {
+                        if let Some(stats) = self.exchange.statistics.lock().as_mut() {
+                            stats.shrinks += 1;
+                        }
+                    }
                     counterexample.record_sighting(&run.nodes, &run.spans, accept)?;
                 }
             } else if self.origins.incumbent(&origin).is_none() {
@@ -3190,7 +3224,7 @@ impl<'a> Engine<'a> {
             run.origin.as_deref(),
             &run.nodes,
             &run.spans,
-            !self.collect_statistics,
+            !self.generating,
         );
         if !recorded.verdict_mismatch {
             return Ok((None, None));
@@ -3219,7 +3253,12 @@ impl<'a> Engine<'a> {
     /// execution. `Err` means the driver violated the run contract by
     /// resuming the engine without concluding the offered case (see
     /// [`NativeDataSource::take_outcome`]).
-    async fn execute(&mut self, ntc: NativeTestCase) -> Result<RunResult, RunError> {
+    async fn execute(
+        &mut self,
+        ntc: NativeTestCase,
+        measurement: bool,
+    ) -> Result<(RunResult, core::time::Duration), RunError> {
+        let tc_start = crate::sys::Instant::now();
         if matches!(
             self.settings.verbosity,
             Verbosity::Verbose | Verbosity::Debug
@@ -3231,7 +3270,6 @@ impl<'a> Engine<'a> {
         let nodes = NativeDataSource::take_nodes(&handle);
         let spans = NativeDataSource::take_spans(&handle);
         let target_observations = NativeDataSource::take_target_observations(&handle);
-        let events = NativeDataSource::take_events(&handle);
         let divergence = NativeDataSource::take_divergence(&handle);
         let settled = NativeDataSource::take_settled(&handle);
         let ended = NativeDataSource::take_ended(&handle);
@@ -3244,17 +3282,31 @@ impl<'a> Engine<'a> {
             TestCaseResult::Interesting(f) => (Status::Interesting, Some(f.origin)),
         };
 
-        Ok(RunResult {
-            status,
-            nodes,
-            spans,
-            origin,
-            target_observations,
-            events,
-            divergence,
-            settled,
-            ended,
-        })
+        let elapsed = tc_start.map_or(core::time::Duration::ZERO, |start| start.elapsed());
+        if let Some(stats) = self.exchange.statistics.lock().as_mut() {
+            if self.exchange.observed_phase().is_some() {
+                stats.record(
+                    status,
+                    origin.as_deref(),
+                    elapsed.as_secs_f64(),
+                    (!measurement).then_some(&handle.lock().family().events.lock()),
+                    &target_observations,
+                );
+            }
+        }
+        Ok((
+            RunResult {
+                status,
+                nodes,
+                spans,
+                origin,
+                target_observations,
+                divergence,
+                settled,
+                ended,
+            },
+            elapsed,
+        ))
     }
 
     /// The single replay chokepoint — Hypothesis's `cached_test_function` —
@@ -3296,7 +3348,6 @@ impl<'a> Engine<'a> {
                     spans: hit.spans,
                     origin: hit.origin,
                     target_observations: HashMap::default(),
-                    events: Vec::new(),
                     divergence: None,
                     settled: Vec::new(),
                     ended: false,
@@ -3309,12 +3360,38 @@ impl<'a> Engine<'a> {
             let budget = crate::native::core::flattened_values_len(choices).saturating_add(extend);
             NativeTestCase::for_probe(choices, self.rng_spawn(), budget)?
         };
+        let profiling = self.settings.verbosity == Verbosity::Debug;
+        if profiling {
+            self.replay_executions += 1;
+        }
         let (run, mismatch) = self.test_function(ntc).await?;
+        if profiling {
+            self.misaligned_replays += usize::from(misaligned_replay(choices, &run.nodes));
+        }
+        self.exchange
+            .shrinking
+            .executed(|| misaligned_replay(choices, &run.nodes));
         if let Some(err) = mismatch {
             return Err(err);
         }
         Ok(run)
     }
+}
+
+fn misaligned_replay(prefix: &[ChoiceValue], nodes: &[ChoiceNode]) -> bool {
+    use crate::native::core::ChoiceData;
+    prefix
+        .iter()
+        .zip(nodes)
+        .any(|(value, node)| match (&node.data, value) {
+            (ChoiceData::Clone(stream), ChoiceValue::Clone(record)) => {
+                misaligned_replay(&record.owned_values(), stream.nodes())
+            }
+            (ChoiceData::Boolean(kind, _), ChoiceValue::Boolean(value)) => {
+                (kind.p == 0.0 && *value) || (kind.p == 1.0 && !*value)
+            }
+            _ => node.data.value_ref() != *value && node.data.with_value(value).is_none(),
+        })
 }
 
 /// The realized values of a run.
@@ -3362,11 +3439,39 @@ struct EngineShrinkProbe<'e, 'a> {
 /// discarded when the origin is requeued for the gauntleted shrink, and
 /// the shrink deadline they would spend is the one that requeue inherits.
 impl ShrinkProbe for EngineShrinkProbe<'_, '_> {
+    fn execution_counts(&self) -> Option<(usize, usize)> {
+        Some((
+            self.engine.replay_executions,
+            self.engine.misaligned_replays,
+        ))
+    }
+
+    fn enter_pass(
+        &mut self,
+        pass: &'static str,
+        sweep: crate::native::shrinker::SweepMode,
+    ) -> Option<crate::observability::shrinking::ShrinkStep> {
+        self.engine.exchange.shrinking.enter_pass(pass, sweep)
+    }
+
+    fn leave_pass(&mut self, previous: Option<crate::observability::shrinking::ShrinkStep>) {
+        self.engine.exchange.shrinking.leave_pass(previous);
+    }
+
+    fn candidate_adopted(&mut self) -> Result<(), crate::control::InternalError> {
+        self.engine.exchange.shrinking.adopted();
+        Ok(())
+    }
+
     fn run<'s>(&'s mut self, req: ShrinkRun<'s>) -> crate::native::shrinker::ProbeFuture<'s> {
         Box::pin(async move {
             if self.engine.nd_active {
                 return Err(ShrinkHalt::Stop);
             }
+            self.engine
+                .exchange
+                .shrinking
+                .next_candidate(matches!(req, ShrinkRun::Probe { .. }));
             let run = match req {
                 ShrinkRun::Full(nodes) => {
                     let choices: Vec<ChoiceValue> = nodes.iter().map(|n| n.value()).collect();
@@ -3442,6 +3547,9 @@ impl GraphProbe for EngineGraphProbe<'_, '_> {
                 self.origin,
                 graph.edge_count()
             ));
+        }
+        if let Some(stats) = self.engine.exchange.statistics.lock().as_mut() {
+            stats.shrinks += 1;
         }
         self.engine.origins.entry(&self.origin).install(
             graph.clone(),

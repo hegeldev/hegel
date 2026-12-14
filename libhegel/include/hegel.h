@@ -67,7 +67,7 @@
  * to keep, so you may free or reuse the memory as soon as the call returns.
  * Run results own their data and are independent of the run they came from.
  *
- * There are two exceptions where libhegel keeps a callback and its
+ * The following functions are exceptions where libhegel keeps a callback and its
  * user_data after the call returns:
  *
  * - Output callbacks: hegel_run_start and hegel_run_start_blob keep their
@@ -75,6 +75,10 @@
  *   complete an in-flight test case and emit output);
  *   hegel_test_case_from_blob keeps them until the test case completes.
  *   See hegel_run_start and hegel_test_case_from_blob.
+ * - Observation callbacks: hegel_run_set_observability_callback keeps the
+ *   callback and user_data until replaced or the run is freed. A listener
+ *   registered with hegel_add_observability_callback retains its data
+ *   through removal and any outstanding deliveries.
  * - Zone loaders: a zone source keeps the loader and user_data given to
  *   hegel_zone_source_set_loader for as long as the source keeps the
  *   loader, and hands them back through the release callback once when it
@@ -1279,6 +1283,18 @@ typedef struct {
 } hegel_string_t;
 
 /*
+ Receives a borrowed observation and the identity of its delivery thread.
+ */
+typedef void (*hegel_observability_callback_t)(void *user_data,
+                                               hegel_string_t record,
+                                               uint64_t thread_id);
+
+/*
+ Releases the data of one registration after its last delivery finishes.
+ */
+typedef void (*hegel_observability_release_t)(void *user_data);
+
+/*
  An engine-allocated byte buffer returned by `hegel_generate_bytes`.
 
  The caller owns the buffer and must release it with
@@ -1844,6 +1860,11 @@ hegel_string_t hegel_context_last_error(const hegel_context_t *ctx);
    comma-separated check names (`filter_too_much`, `too_slow`,
    `test_cases_too_large`, `large_initial_test_case`), `all` for every
    check, or `none` for no checks.
+ - `HEGEL_OBSERVABILITY`: `default`, `true` or `1` writes observability
+   records to `.hegel/observed/`; `disabled`, `false` or `0` writes none;
+   any other value is the directory to write them to.
+ - `HEGEL_OBSERVABILITY_PHASES`: the `observability_phases` value as
+   comma-separated phase names, as for `HEGEL_PHASES`.
 
  An empty variable is ignored. A malformed one makes this function (and
  `hegel_settings_new_for_profile`) fail with `HEGEL_E_INVALID_ARG` and a
@@ -1986,8 +2007,11 @@ hegel_result_t hegel_settings_set_stop_on_first_failure(hegel_context_t *ctx,
 /*
  Parameters:
  `yes`: When `true`, libhegel prints a statistics block on the run's
-   output at the end of the run: for each label recorded with
-   `hegel_event`, the fraction of generation-phase test cases it
+   output at the end of the run. It reports phase durations, typical
+   runtimes, outcomes, shrink attempts, target scores, nondeterminism
+   measurements and the stop reason. Draw times are included for phases
+   where every case supplied draw timings. For each label recorded with
+   `hegel_event`, it reports the fraction of passing or failing generation cases it
    occurred in, and for each label recorded with `hegel_event_value`, a
    distribution summary of the observed values. Defaults to off.
 
@@ -2059,8 +2083,9 @@ hegel_result_t hegel_settings_set_database_key(hegel_context_t *ctx,
  collects — identified as `<class_name>::<function> passes properties` and
  located at `file:begin_line` — so the property is listed alongside the
  assertions in the system under test and flagged when it fails. The
- function name also appears in unsatisfiable run errors. Like the database
- key, the location is per-test identity rather than a setting:
+ function name also appears in unsatisfiable run errors, and the location
+ identifies the property in observations. Like the database key, the
+ location is per-test identity rather than a setting:
  `hegel_settings_register_profile` does not snapshot it.
  Each call replaces the previous location.
  */
@@ -2081,6 +2106,45 @@ hegel_result_t hegel_settings_set_test_location(hegel_context_t *ctx,
 hegel_result_t hegel_settings_set_phases(hegel_context_t *ctx,
                                          hegel_settings_t *s,
                                          uint32_t phases);
+
+/*
+ Parameters:
+ `observability`: Where to write a JSON record of each observed test case,
+   in `YYYY-MM-DD_testcases.jsonl`, and the run statistics, in
+   `YYYY-MM-DD_info.jsonl`. It takes the `observability` vocabulary of
+   `hegel.toml` and `HEGEL_OBSERVABILITY`: `"disabled"`, `"false"` or
+   `"0"` writes no files; `"default"`, `"true"`, `"1"` or `""` writes to
+   `./.hegel/observed/`; anything else is used as the directory, which
+   will be created if it does not already exist. NULL sets it to the
+   default, writing no files, including resetting a value the handle
+   already carries. Observability callbacks receive records either way.
+
+ Files are named for the UTC date, one JSON object per line. The first
+ write each day removes files in the directory more than eight days old.
+ Browser builds write no files. Set
+ `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES=1` to include choice nodes and
+ spans in observed cases. The engine reads it once per process.
+
+ Returns `HEGEL_OK`, or `HEGEL_E_INVALID_ARG` if `observability` is not
+ valid UTF-8.
+ */
+hegel_result_t hegel_settings_set_observability(hegel_context_t *ctx,
+                                                hegel_settings_t *s,
+                                                const hegel_string_t *observability);
+
+/*
+ Parameters:
+ `phases`: A bitwise OR of `hegel_phase_t` values naming the phases whose
+   test cases are observed. The default is `HEGEL_PHASE_GENERATE |
+   HEGEL_PHASE_TARGET`. `HEGEL_PHASE_EXPLICIT` has no effect here.
+   Each reproduced final failure is recorded separately regardless of
+   this mask. Other replays and blob reproductions are excluded.
+
+ Returns `HEGEL_OK`.
+ */
+hegel_result_t hegel_settings_set_observability_phases(hegel_context_t *ctx,
+                                                       hegel_settings_t *s,
+                                                       uint32_t phases);
 
 /*
  Parameters:
@@ -2287,6 +2351,32 @@ hegel_result_t hegel_settings_get_phases(hegel_context_t *ctx,
 
 /*
  Parameters:
+ `out`: Receives NULL when no files are written, a pointer to an empty
+   string for `./.hegel/observed/`, or a pointer to the directory string.
+   The string borrows the handle and stays valid until the next
+   `hegel_settings_set_observability` call on it, the next
+   `hegel_settings_set_from_string` call on it that sets `observability`,
+   or `hegel_settings_free`.
+
+ Returns `HEGEL_OK`.
+ */
+hegel_result_t hegel_settings_get_observability(hegel_context_t *ctx,
+                                                const hegel_settings_t *s,
+                                                const hegel_string_t **out);
+
+/*
+ Parameters:
+ `out`: Receives the observed phases as a bitwise OR of `hegel_phase_t`
+   values.
+
+ Returns `HEGEL_OK`.
+ */
+hegel_result_t hegel_settings_get_observability_phases(hegel_context_t *ctx,
+                                                       const hegel_settings_t *s,
+                                                       uint32_t *out);
+
+/*
+ Parameters:
  `out`: Receives the suppressed health checks as a bitwise OR of
    `hegel_health_check_t` values, as resolved from the profile and any
    `hegel_settings_set_suppress_health_check` call.
@@ -2431,6 +2521,62 @@ hegel_result_t hegel_run_start_blob(hegel_context_t *ctx,
                                     hegel_run_t **out_run);
 
 /*
+ Register a listener for observations on this thread, or on every thread
+ when `all_threads` is true. Multiple registrations receive independent
+ deliveries, in registration order within each scope. Thread-local listeners
+ run first. The callback and release function must support concurrent use
+ on their delivery threads. Without a release function, the caller keeps
+ user_data valid through removal and any in-flight deliveries.
+ Callbacks must not re-enter or free the run or case delivering the record.
+ */
+hegel_result_t hegel_add_observability_callback(hegel_context_t *ctx,
+                                                hegel_observability_callback_t callback,
+                                                void *user_data,
+                                                bool all_threads,
+                                                hegel_observability_release_t release);
+
+/*
+ Remove the first matching callback and data pair in each of the current
+ thread and all-thread scopes. Removing an absent listener has no effect.
+ A delivery already in progress may finish after removal.
+ */
+hegel_result_t hegel_remove_observability_callback(hegel_context_t *ctx,
+                                                   hegel_observability_callback_t callback,
+                                                   void *user_data);
+
+/*
+ Register a run-scoped JSON observation callback before requesting the first
+ case. Pass NULL to clear it. Records are delivered during
+ `hegel_next_test_case`, or when freeing a run after completing a case,
+ on the calling thread. Each record is UTF-8 JSON
+ borrowed for the duration of the callback. Keep user_data valid until
+ the run is freed or the callback is replaced. Do not re-enter the run.
+ Listeners and file output receive the same record format. Group records
+ by `property` and `run_start`. The latter is measured in seconds since
+ the Unix epoch on native builds and by the host monotonic clock in browsers.
+ Each `test_case` record includes a status (`passed`, `failed`, or
+ `gave_up`), timing in seconds, phase, printed values, notes, events,
+ and target scores. Failures can include diagnostics and a
+ `metadata.reproduction_blob` accepted by `hegel_run_start_blob`.
+ `metadata.phase` is the phase the case ran in. The engine records cases
+ from the run's `observability_phases` (see
+ `hegel_settings_set_observability_phases`). Each reproduced final failure
+ also gets a record with `how_generated` set to `minimal failing test case`
+ and a null phase. These records do not count toward search statistics.
+ Other replays and blob reproductions are excluded.
+ A shrink case has one timing entry, `shrink`, the time
+ from handoff to completion. The phase durations in the run statistics
+ include engine work between cases, and cover every phase, recorded or not.
+ After the last case, an `info` record summarizes phase durations and
+ outcomes, generation event frequencies,
+ successful shrinks, best target scores, and the reason the run stopped.
+ */
+hegel_result_t hegel_run_set_observability_callback(hegel_context_t *ctx,
+                                                    hegel_run_t *run,
+                                                    hegel_output_callback_t callback,
+                                                    void *user_data);
+
+/*
  Parameters:
  `out_test_case`: Receives a handle for the next test case, or NULL
    once the run is finished.
@@ -2543,7 +2689,8 @@ hegel_result_t hegel_test_case_free(hegel_context_t *ctx, hegel_test_case_t *tc)
  is false, printing draws and notes is wasted work, and so is rendering
  a failure's diagnostic. Read it once at case start.
 
- A quiet run prints and keeps nothing, but a test case it stamps still
+ Every observed case requests output. Otherwise a quiet run
+ prints and keeps nothing, but a test case it stamps still
  reports true: it is the execution the failure report represents.
 
  The engine guarantees that each failure it reports is the last test case
@@ -2565,9 +2712,8 @@ hegel_result_t hegel_test_case_wants_output(hegel_context_t *ctx,
  printed after the test case's output, and for a test case stamped for
  capture it is kept for the failure report (`hegel_failure_diagnostic`).
  It is true for every test case of a debug run, and in a normal or
- verbose run for the test cases stamped for capture; never in a quiet
- run, nor when the run has no output destination and the case is not
- stamped. When it is true, a failing test case must pass a `detail` to
+ verbose run for the test cases stamped for capture. The engine also
+ requests the diagnostic for each observed case. When it is true, a failing test case must pass a `detail` to
  `hegel_mark_complete`; when it is false, rendering one (a stack trace, a
  backtrace) is wasted work. True implies `hegel_test_case_wants_output`.
  Read it once at case start.
@@ -2578,6 +2724,23 @@ hegel_result_t hegel_test_case_wants_output(hegel_context_t *ctx,
 hegel_result_t hegel_test_case_wants_detail(hegel_context_t *ctx,
                                             const hegel_test_case_t *tc,
                                             bool *out_wants_detail);
+
+/*
+ Writes into `*out_wants_observation` whether the engine will record this
+ test case for observability, so the frontend should collect its
+ arguments for `hegel_test_case_set_observation_data`. Frontends may
+ also supply `generate:<name>` timings through
+ `hegel_test_case_set_observation_metadata`. The result depends on the
+ run's `observability` and `observability_phases` settings and on the
+ registered observability callbacks. True implies
+ `hegel_test_case_wants_output`. Read it once at case start.
+
+ Returns `HEGEL_OK`, or `HEGEL_E_INVALID_ARG` for a NULL
+ `out_wants_observation`.
+ */
+hegel_result_t hegel_test_case_wants_observation(hegel_context_t *ctx,
+                                                 const hegel_test_case_t *tc,
+                                                 bool *out_wants_observation);
 
 /*
  Parameters:
@@ -4098,6 +4261,37 @@ hegel_result_t hegel_target(hegel_context_t *ctx,
                             hegel_test_case_t *tc,
                             double value,
                             hegel_string_t label);
+
+/*
+ Supply frontend-owned data for the current test case's observation.
+ `arguments` is a JSON object mapping argument or draw names to values.
+ Call before marking the case complete. Each call replaces the arguments
+ previously supplied for this case. When the case is not observed,
+ returns success without parsing `arguments`.
+ */
+hegel_result_t hegel_test_case_set_observation_data(hegel_context_t *ctx,
+                                                    hegel_test_case_t *tc,
+                                                    hegel_string_t arguments);
+
+/*
+ Supply frontend fields for the current observation. See `hegel_test_case_wants_observation`.
+ Supply `sys.argv` as the host's ordered array of argument strings,
+ including empty arguments. It defaults to an empty array. Supply the
+ frontend import time in seconds as `imported_at`. It defaults to the
+ timestamp of the first observation that needs the fallback, shared across runs.
+
+ `representation`, `status_reason`, and `status_reason_location` are
+ strings. `timing` maps labels to nonnegative seconds. Use `generate:<name>`
+ for a draw and `execute:test` for time spent in the test body.
+ `predicates` maps labels to objects with unsigned `satisfied` and
+ `unsatisfied` counts. `backend` is a JSON object.
+ Call before marking the case complete. Each successful call replaces the
+ previous metadata. Unknown fields are rejected. The engine skips parsing
+ metadata for unobserved cases.
+ */
+hegel_result_t hegel_test_case_set_observation_metadata(hegel_context_t *ctx,
+                                                        hegel_test_case_t *tc,
+                                                        hegel_string_t metadata);
 
 /*
  Record an event for the current test case, for the end-of-run

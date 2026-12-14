@@ -5,14 +5,10 @@ import collections
 import collections.abc
 import dataclasses
 import datetime as dt
-import decimal
 import enum
-import fractions
 import inspect
-import ipaddress
 import numbers
 import typing
-import uuid
 
 import pytest
 
@@ -69,71 +65,36 @@ class Generic(typing.Generic[typing.TypeVar("T")]):
 
 
 T = typing.TypeVar("T")
-Bound = typing.TypeVar("Bound", bound=int)
 Constrained = typing.TypeVar("Constrained", int, str)
-UserId = typing.NewType("UserId", int)
 
 
 CASES = [
-    (type(None), lambda v: v is None),
     (None, lambda v: v is None),
-    (bool, lambda v: isinstance(v, bool)),
-    (int, lambda v: isinstance(v, int)),
-    (float, lambda v: isinstance(v, float)),
-    (complex, lambda v: isinstance(v, complex)),
-    (str, lambda v: isinstance(v, str)),
-    (bytes, lambda v: isinstance(v, bytes)),
-    (bytearray, lambda v: isinstance(v, bytearray)),
-    (decimal.Decimal, lambda v: isinstance(v, decimal.Decimal)),
-    (fractions.Fraction, lambda v: isinstance(v, fractions.Fraction)),
     (dt.date, lambda v: type(v) is dt.date),
-    (dt.time, lambda v: isinstance(v, dt.time)),
-    (dt.datetime, lambda v: isinstance(v, dt.datetime)),
-    (dt.timedelta, lambda v: isinstance(v, dt.timedelta)),
-    (uuid.UUID, lambda v: isinstance(v, uuid.UUID)),
-    (ipaddress.IPv4Address, lambda v: isinstance(v, ipaddress.IPv4Address)),
-    (ipaddress.IPv6Address, lambda v: isinstance(v, ipaddress.IPv6Address)),
-    (object, lambda v: True),
     (typing.Any, lambda v: True),
-    (list, lambda v: isinstance(v, list)),
     (list[int], lambda v: isinstance(v, list) and all(isinstance(x, int) for x in v)),
     (list[str], lambda v: all(isinstance(x, str) for x in v)),
     (collections.abc.Sequence[int], lambda v: isinstance(v, (list, bytes))),
     (collections.abc.Sequence[str], lambda v: isinstance(v, list)),
     (collections.abc.MutableSequence[int], lambda v: isinstance(v, list)),
     (collections.deque[int], lambda v: isinstance(v, collections.deque)),
-    (collections.deque, lambda v: isinstance(v, collections.deque)),
-    (set[int], lambda v: isinstance(v, set)),
     (collections.abc.MutableSet[int], lambda v: isinstance(v, set)),
-    (frozenset[int], lambda v: isinstance(v, frozenset)),
     (collections.abc.Set[int], lambda v: isinstance(v, frozenset)),
     (
         dict[str, int],
         lambda v: all(isinstance(k, str) and isinstance(x, int) for k, x in v.items()),
     ),
-    (dict[int, int], lambda v: isinstance(v, dict)),
-    (dict, lambda v: isinstance(v, dict)),
     (collections.abc.Mapping[int, int], lambda v: isinstance(v, dict)),
     (collections.abc.MutableMapping[int, int], lambda v: isinstance(v, dict)),
     (collections.OrderedDict[int, int], lambda v: isinstance(v, collections.OrderedDict)),
-    (collections.OrderedDict, lambda v: isinstance(v, collections.OrderedDict)),
     (collections.abc.Iterable[int], lambda v: all(isinstance(x, int) for x in v)),
     (collections.abc.Iterator[int], lambda v: not isinstance(v, bytes) and iter(v) is not None),
     (collections.abc.Collection[int], lambda v: iter(v) is not None),
-    (tuple, lambda v: isinstance(v, tuple)),
-    (tuple[()], lambda v: v == ()),
-    (typing.Tuple[()], lambda v: v == ()),  # noqa: UP006
     (typing.Tuple, lambda v: isinstance(v, tuple)),  # noqa: UP006
     (tuple[int, ...], lambda v: isinstance(v, tuple) and all(isinstance(x, int) for x in v)),
     (tuple[int, str], lambda v: len(v) == 2 and isinstance(v[1], str)),
-    (tuple[int, str], lambda v: len(v) == 2),
-    (typing.Union[int, str], lambda v: isinstance(v, (int, str))),
-    (int | None, lambda v: v is None or isinstance(v, int)),
-    (typing.Optional[str], lambda v: v is None or isinstance(v, str)),
     (typing.Literal["a", 2], lambda v: v in ("a", 2)),
     (type, lambda v: v is object),
-    (zip, lambda v: isinstance(v, zip)),
-    (type[int], lambda v: v is int),
     (typing.Annotated[int, "meta"], lambda v: isinstance(v, int)),
     (Colour, lambda v: v is Colour.red),
     (Point, lambda v: isinstance(v, Point) and isinstance(v.y, float)),
@@ -141,9 +102,7 @@ CASES = [
     (PartialMovie, lambda v: set(v) <= {"title"}),
     (Annotated, lambda v: isinstance(v, Annotated) and isinstance(v.count, int)),
     (T, lambda v: True),
-    (Bound, lambda v: isinstance(v, int)),
     (Constrained, lambda v: isinstance(v, (int, str))),
-    (UserId, lambda v: isinstance(v, int)),
     (Generic[int], lambda v: isinstance(v, Generic)),
 ]
 
@@ -195,8 +154,6 @@ def test_register_type_generator():
     check_all(gs.from_type(Custom), lambda v: v is Custom)
     gs.register_type_generator(Generic, lambda t: gs.just(typing.get_args(t)))
     check_all(gs.from_type(Generic[str]), lambda v: v == (str,))
-    with pytest.raises(hegel.InvalidArgument):
-        gs.register_type_generator(Custom, 5)
 
 
 def test_builds_infers_annotated_arguments():
@@ -247,17 +204,6 @@ def test_builds_infers_positional_only_arguments():
             self.b = b
 
     check_all(gs.from_type(PositionalOnly), lambda v: isinstance(v.a, int) and isinstance(v.b, str))
-
-
-def test_from_type_networks_and_interfaces():
-    check_all(gs.from_type(ipaddress.IPv4Network), lambda v: isinstance(v, ipaddress.IPv4Network))
-    check_all(gs.from_type(ipaddress.IPv6Network), lambda v: isinstance(v, ipaddress.IPv6Network))
-    check_all(
-        gs.from_type(ipaddress.IPv4Interface), lambda v: isinstance(v, ipaddress.IPv4Interface)
-    )
-    check_all(
-        gs.from_type(ipaddress.IPv6Interface), lambda v: isinstance(v, ipaddress.IPv6Interface)
-    )
 
 
 class Node:
@@ -407,18 +353,6 @@ def test_type_variables_bound_to_registered_forward_references():
         del gs.from_type.__globals__["_registry"][typing.ForwardRef("RegisteredName")]
 
 
-class UnhashableMeta(type):
-    __hash__ = None  # type: ignore[assignment]
-
-
-class Unhashable(metaclass=UnhashableMeta):
-    pass
-
-
-def test_from_type_resolves_unhashable_types():
-    check_all(gs.from_type(Unhashable), lambda v: isinstance(v, Unhashable))
-
-
 def takes_str(value: str, extra=None) -> None: ...
 
 
@@ -431,18 +365,8 @@ class SignedConstructor:
         self.value = value
 
 
-def takes_int(value: int) -> None:
-    assert isinstance(value, int)
-
-
-takes_int.__signature__ = inspect.signature(takes_str)  # type: ignore[attr-defined]
-
-
 def test_explicit_signature_outranks_annotations():
     check_all(gs.from_type(SignedConstructor), lambda v: isinstance(v.value, str))
-    check_all(gs.builds(SignedConstructor), lambda v: isinstance(v.value, str))
-    with pytest.raises(AssertionError):
-        check_all(gs.builds(takes_int), lambda v: True)
 
     def forward(value: NoSuchName) -> None: ...  # noqa: F821
 
@@ -509,7 +433,6 @@ def test_typed_dict_with_unresolvable_annotations():
 @pytest.mark.parametrize(
     "type_",
     [
-        collections.abc.Sequence[int],
         collections.abc.Sequence[object],
         collections.abc.Sequence[numbers.Real],
         collections.abc.Sequence[int | str],

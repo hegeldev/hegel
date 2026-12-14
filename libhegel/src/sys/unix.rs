@@ -125,6 +125,11 @@ pub(super) fn write(path: &str, data: &[u8]) -> Result<(), Error> {
 
 /// Append `data` to the file at `path`, creating it if it does not exist.
 pub(super) fn append(path: &str, data: &[u8]) -> Result<(), Error> {
+    let fd = open_append(path)?;
+    write_all(data, |chunk| rustix::io::write(&fd, chunk))
+}
+
+pub(super) fn open_append(path: &str) -> Result<rustix::fd::OwnedFd, Error> {
     let fd = retry_intr(|| {
         rustix::fs::open(
             path,
@@ -132,7 +137,8 @@ pub(super) fn append(path: &str, data: &[u8]) -> Result<(), Error> {
             Mode::from_bits_truncate(0o666),
         )
     })?;
-    write_all(data, |chunk| rustix::io::write(&fd, chunk))
+    retry_intr(|| rustix::fs::flock(&fd, rustix::fs::FlockOperation::LockExclusive))?;
+    Ok(fd)
 }
 
 /// Create a single directory level at `path`.
@@ -470,4 +476,19 @@ pub(super) unsafe fn dealloc(ptr: *mut u8, _layout: core::alloc::Layout) {
 pub(super) fn abort_process() -> ! {
     // SAFETY: `abort` has no preconditions.
     unsafe { abort() }
+}
+
+pub(crate) fn timestamp() -> f64 {
+    let ts = rustix::time::clock_gettime(rustix::time::ClockId::Realtime);
+    ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+}
+
+unsafe extern "C" {
+    fn pthread_self() -> usize;
+}
+
+pub(crate) fn thread_id() -> u64 {
+    // SAFETY: `pthread_self` has no preconditions. `pthread_t` is an
+    // integer or pointer the size of `usize` on every supported Unix.
+    unsafe { pthread_self() as u64 }
 }

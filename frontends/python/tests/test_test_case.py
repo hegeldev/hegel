@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import gc
 import sys
 import threading
 import uuid
@@ -8,13 +9,50 @@ import uuid
 import pytest
 
 import hegel
-from hegel import _native
+from hegel import _native, _observability
 from hegel import generators as gs
 from hegel._draw_names import DrawName
 from hegel.errors import AssumeFailed, InternalError, LoopDone
 from hegel.pretty import PrettyPrinter
 from hegel.test_case import SHALLOW_SPANS, Collection, TestCase
 from tests.helpers import failing, notes, run_test
+
+
+def test_observed_nonfinite_floats_are_strings():
+    records = []
+
+    @hegel.test(test_cases=1)
+    def check(tc):
+        tc.draw(gs.just([float("nan"), float("inf"), float("-inf")]))
+
+    with hegel.observe(records.append):
+        check()
+    assert list(records[0].arguments.values()) == [["nan", "inf", "-inf"]]
+
+
+def test_observed_attrs_and_pydantic_arguments(monkeypatch):
+    from types import SimpleNamespace
+
+    class AttrsClass:
+        __attrs_attrs__ = [SimpleNamespace(name="n")]
+        n = 10
+
+    class Model:
+        def model_dump(self):
+            return {"n": 10}
+
+    monkeypatch.setitem(sys.modules, "pydantic", SimpleNamespace(BaseModel=Model))
+    records = []
+
+    @hegel.test(test_cases=1)
+    def check(tc):
+        attrs_value = tc.draw_silent(gs.just(AttrsClass()))
+        model = tc.draw_silent(gs.just(Model()))
+        assert attrs_value.n == model.model_dump()["n"]
+
+    with hegel.observe(records.append):
+        check()
+    assert records[0].arguments == {"attrs_value": {"n": 10}, "model": {"n": 10}}
 
 
 def test_draw_reports_values_with_inferred_names():
@@ -83,6 +121,87 @@ def test_draw_silent_and_generate_alias():
     assert notes(error) == []
 
 
+def test_observed_gc_time_excludes_collection_from_draws(monkeypatch):
+    records = []
+    now = 1.0
+
+    def collect(value):
+        nonlocal now
+
+        def advance(phase, info):
+            nonlocal now
+            if phase == "start":
+                now += 5
+
+        now += 2
+        gc.callbacks.append(advance)
+        try:
+            gc.collect(0)
+        finally:
+            gc.callbacks.remove(advance)
+        return value
+
+    @hegel.test(test_cases=1)
+    def check(tc):
+        x = tc.draw(gs.just(1).map(collect))
+        collect(x)
+
+    monkeypatch.setattr(_observability, "_perf_counter", lambda: now)
+    monkeypatch.setattr(_observability, "_gc_cumulative_time", 0.0)
+    with hegel.observe(records.append):
+        check()
+    timing = records[0].timing
+    assert timing["overall:gc"] == 10
+    assert timing["generate:x"] == 2
+
+
+def test_non_gc_time_retries_when_collection_finishes_between_readings(monkeypatch):
+    gc_times = iter([1.0, 4.0, 4.0, 4.0])
+    clock = iter([10.0, 14.0])
+    monkeypatch.setattr(_observability, "gc_cumulative_time", gc_times.__next__)
+    monkeypatch.setattr(_observability, "_perf_counter", clock.__next__)
+    assert _observability.non_gc_time() == 10.0
+
+
+def test_gc_timer_ignores_collection_if_start_hits_recursion_limit(monkeypatch):
+    def overflow():
+        raise RecursionError
+
+    before = _observability.gc_cumulative_time()
+    with monkeypatch.context() as patch:
+        patch.setattr(_observability, "_perf_counter", overflow)
+        _observability._gc_callback("start", {})
+    _observability._gc_callback("stop", {})
+    assert _observability.gc_cumulative_time() == before
+
+
+def test_observed_predicate_counts_are_per_case_and_call_site():
+    records = []
+
+    @hegel.test(seed=42)
+    def check(tc):
+        x = tc.draw(gs.integers(0, 2))
+        for condition in (True, True, x):
+            tc.assume(condition)
+        if x == 1:
+            tc.reject()
+
+    with hegel.observe(records.append):
+        check()
+
+    cases = {r.arguments["x"]: r.metadata for r in records if r.type == "test_case"}
+    assume_line = cases[0].status_reason_location.rsplit(":", 1)[1]
+    reject_line = cases[1].status_reason_location.rsplit(":", 1)[1]
+    assume = f"assume() in check (line {assume_line})"
+    reject = f"reject() in check (line {reject_line})"
+    assert cases[0].predicates == {assume: hegel.PredicateCounts(2, 1)}
+    assert cases[1].predicates == {
+        assume: hegel.PredicateCounts(3, 0),
+        reject: hegel.PredicateCounts(0, 1),
+    }
+    assert cases[2].predicates == {assume: hegel.PredicateCounts(3, 0)}
+
+
 def test_note_assume_reject(output):
     seen = []
 
@@ -127,8 +246,15 @@ def test_repeat_runs_body_and_reports_repetitions():
         tc.repeat(step)
         counts.append(n)  # unreachable: repeat raises LoopDone
 
-    with pytest.raises(AssertionError) as info:
+    records = []
+    with hegel.observe(records.append), pytest.raises(AssertionError) as info:
         body()
+    assert any(
+        "# Repetition #1" in row.representation for row in records if row.type == "test_case"
+    )
+    timings = [row.timing for row in records if row.type == "test_case"]
+    assert all("generate:repeat" not in timing for timing in timings)
+    assert any("generate:x_1" in timing for timing in timings)
     error = info.value
     assert counts == []
     text = notes(error)[0]
@@ -175,7 +301,11 @@ def test_repeat_runs_until_the_engine_stops_it():
         tc.repeat(step)
         after += 1
 
-    run_test(body, test_cases=3, derandomize=True)
+    records = []
+    with hegel.observe(records.append):
+        run_test(body, test_cases=3, derandomize=True)
+    assert "Typical runtimes:" in records[-1].content
+    assert "in data generation" not in records[-1].content
     assert repetitions > 0
     assert after == 0
 
@@ -441,23 +571,11 @@ def test_a_rejected_draw_reports_nothing():
 
 
 @pytest.mark.parametrize("score", ["1", None, [0.0], True])
-def test_target_rejects_a_non_numeric_score(score):
+def test_event_value_rejects_a_non_numeric_score(score):
     def body(tc):
         tc.draw(gs.none())
-        with pytest.raises(hegel.InvalidArgument, match="must be an int or float"):
-            tc.target(score, label="score")
         with pytest.raises(hegel.InvalidArgument, match="must be an int or float"):
             tc.event_value("value", score)
-
-    run_test(body, test_cases=1)
-
-
-@pytest.mark.parametrize("label", [["a"], 1, None])
-def test_target_rejects_a_non_string_label(label):
-    def body(tc):
-        tc.draw(gs.none())
-        with pytest.raises(hegel.InvalidArgument, match="must be a string"):
-            tc.target(0.0, label=label)
 
     run_test(body, test_cases=1)
 

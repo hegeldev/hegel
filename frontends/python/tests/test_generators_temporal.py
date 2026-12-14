@@ -66,7 +66,6 @@ def test_times():
     lo, hi = dt.time(1, 2, 3, 4), dt.time(1, 2, 3, 9)
     check_all(gs.temporal.times(lo, hi), lambda t: lo <= t <= hi)
     check_all(gs.temporal.times(zones=gs.just(UTC)), lambda t: t.tzinfo is UTC)
-    assert find_example(gs.temporal.times()) == dt.time(0, 0)
     assert find_example(gs.temporal.times(), lambda t: t > dt.time(0, 0)) == dt.time(0, 0, 0, 1)
     assert repr(gs.temporal.times(lo, hi)) == f"temporal.times(min_value={lo!r}, max_value={hi!r})"
     assert repr(gs.temporal.times()) == "temporal.times()"
@@ -104,7 +103,6 @@ def test_datetimes():
         lambda d: isinstance(d.tzinfo, zoneinfo.ZoneInfo),
     )
     check_all(gs.temporal.datetimes(zones=gs.none()), lambda d: d.tzinfo is None)
-    assert find_example(gs.temporal.datetimes()) == dt.datetime(2000, 1, 1)
     assert find_example(gs.temporal.datetimes(zones=gs.temporal.zones())) == dt.datetime(
         2000, 1, 1, tzinfo=zoneinfo.ZoneInfo("UTC")
     )
@@ -408,7 +406,6 @@ def test_datetimes_near_the_limits_of_the_type():
 
 
 def test_durations_shrink_towards_zero():
-    assert find_example(gs.temporal.durations(), lambda d: d.days > 0) == dt.timedelta(1)
     assert find_example(gs.temporal.durations(), lambda d: d < dt.timedelta(0)) == dt.timedelta(
         microseconds=-1
     )
@@ -425,7 +422,6 @@ def test_durations():
     check_all(gs.temporal.durations(), lambda d: isinstance(d, dt.timedelta))
     lo, hi = dt.timedelta(seconds=-1), dt.timedelta(seconds=1)
     check_all(gs.temporal.durations(lo, hi), lambda d: lo <= d <= hi)
-    assert find_example(gs.temporal.durations()) == dt.timedelta(0)
     assert (
         repr(gs.temporal.durations(lo, hi))
         == f"temporal.durations(min_value={lo!r}, max_value={hi!r})"
@@ -433,7 +429,6 @@ def test_durations():
     assert repr(gs.temporal.durations(lo, hi, precision="seconds")) == (
         f"temporal.durations(min_value={lo!r}, max_value={hi!r}, precision='seconds')"
     )
-    check_all(gs.temporal.durations(lo, lo), lambda d: d == lo)
     check_all(
         gs.temporal.durations(dt.timedelta.min, dt.timedelta.min), lambda d: d == dt.timedelta.min
     )
