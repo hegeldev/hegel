@@ -42,12 +42,6 @@ record with `how_generated` set to `minimal failing test case` and `metadata.pha
 set to `None`, even when shrinking is excluded. Other replays and blob
 reproductions are excluded.
 
-Run statistics include draw times from all search phases, including phases
-omitted from the case records. Draw time includes the generator's calls into
-libhegel. The `generate:repeat` and `generate:state_machine` entries measure
-repetition and state-machine scheduling. Hegel reports garbage collection separately. Final failures do
-not add to the search counts or timings.
-
 ### Collecting more information
 
 If you want to record more information about your test cases than the arguments and
@@ -113,6 +107,10 @@ provide both readable and verifiable specifications.
 | `property` | `string` | The name or representation of the test function we're running. |
 | `run_start` | `number` | The Unix timestamp at which we started running this test function, so that later analysis can group test cases by run. |
 
+Run statistics show total runtimes for every search phase. A phase also
+shows time spent drawing data when Hegel observed all its cases. Generation
+and targeting share one row, so if both ran, select both to see draw times.
+
 ### Test case
 
 {class}`hegel.TestCaseObservation`
@@ -127,7 +125,7 @@ provide both readable and verifiable specifications.
 | `how_generated` | `string` | How the input was generated, e.g. `during generate phase`. |
 | `features` | `object` | Runtime observations which might help explain what this test case did. Hegel includes `tc.target()` scores, tags from `tc.event()` and `tc.event_value()`, and so on. |
 | `coverage` | `null` | Hegel does not collect code coverage. |
-| `timing` | `object` | The time in seconds taken by parts of this test case. Hegel reports `execute:test`, `overall:gc`, and `generate:{argname}` for each argument. During shrinking Hegel reports a single `shrink` duration. |
+| `timing` | `object` | Time in seconds spent on each part of the test case. See [Test case timing](#test-case-timing). |
 | `metadata` | `object` | Arbitrary metadata which might be of interest, but does not semantically fit in 'features'. For example, Hegel includes the traceback for failing tests here. |
 | `property` | `string` | The name or representation of the test function we're running. |
 | `run_start` | `number` | The Unix timestamp at which we started running this test function, so that later analysis can group test cases by run. |
@@ -135,6 +133,23 @@ provide both readable and verifiable specifications.
 For values without a structured JSON representation, `arguments` uses the
 value's pretty-printed `repr`. Generator formatting such as `print_with`
 and `print_as_call` applies only to `representation`.
+
+(test-case-timing)=
+#### Test case timing
+
+Hegel reports time spent running the test body under `execute:test`, drawing
+each argument under `generate:{argname}`, and garbage collection under `overall:gc`.
+
+- `generate:repeat` measures how long the engine takes to decide whether to
+  run the body of {meth}`~hegel.TestCase.repeat` again.
+- `generate:state_machine` measures time spent starting the state machine and
+  deciding whether to run another round. For concurrent tests, this includes
+  choosing the worker count and which group of rules runs next.
+- `generate:rule:{name}` measures time spent selecting a rule and drawing its
+  arguments. `execute:rule:{name}` measures time spent running the rule.
+
+Each shrink attempt has a single `shrink` duration. The run statistics still
+show the draw-time breakdown when you observe the shrink phase.
 
 #### Hegel metadata
 

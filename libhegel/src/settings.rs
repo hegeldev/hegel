@@ -607,7 +607,7 @@ impl Settings {
 
     /// Print run statistics, including phase durations, outcomes, event
     /// distributions, target scores and the stopping reason. Draw times
-    /// are included when observability is enabled. Defaults to off.
+    /// are included for fully observed phases. Defaults to off.
     pub fn show_statistics(mut self, show_statistics: bool) -> Self {
         self.show_statistics = show_statistics;
         self

@@ -1103,14 +1103,8 @@ impl CaseOutput {
         }
     }
 
-    fn observed(&self) -> bool {
-        self.observation
-            .as_ref()
-            .is_some_and(|case| case.lock().should_record)
-    }
-
     fn wants_output(&self) -> bool {
-        self.observed() || self.live.is_some() || self.stamped
+        self.observation.is_some() || self.live.is_some() || self.stamped
     }
 
     fn deliver(&self, text: &str) {
@@ -1118,7 +1112,7 @@ impl CaseOutput {
             if let Some(live) = &self.live {
                 live.line(line);
             }
-            if self.capture.is_some() || self.observed() {
+            if self.capture.is_some() || self.observation.is_some() {
                 self.kept.lock().push(line.to_string());
             }
         }
@@ -1833,8 +1827,8 @@ pub unsafe extern "C" fn hegel_settings_set_stop_on_first_failure(
 /// `yes`: When `true`, libhegel prints a statistics block on the run's
 ///   output at the end of the run. It reports phase durations, typical
 ///   runtimes, outcomes, shrink attempts, target scores, nondeterminism
-///   measurements and the stop reason. Draw times are included when
-///   observability is enabled. For each label recorded with
+///   measurements and the stop reason. Draw times are included for phases
+///   where every case was observed. For each label recorded with
 ///   `hegel_event`, it reports the fraction of passing or failing generation cases it
 ///   occurred in, and for each label recorded with `hegel_event_value`, a
 ///   distribution summary of the observed values. Defaults to off.
@@ -3207,14 +3201,12 @@ unsafe fn advance(
             Ok(ds) => {
                 let mut output = run.output.case(ds.should_capture());
                 if run.observations.enabled() {
-                    let phase = run.exchange.observed_phase();
-                    let case = observability::TestCaseObservation::new(
-                        phase,
+                    if let Some(case) = observability::TestCaseObservation::new(
+                        run.exchange.observed_phase(),
                         &run.observations,
-                        Arc::clone(&run.exchange),
-                    );
-                    output.wants_detail |= case.should_record;
-                    if case.should_record || phase.is_some() {
+                        &run.exchange,
+                    ) {
+                        output.wants_detail = true;
                         output.observation = Some(Box::new(Mutex::new(case)));
                     }
                 }
@@ -3452,7 +3444,7 @@ pub unsafe extern "C" fn hegel_test_case_free(
 /// is false, printing draws and notes is wasted work, and so is rendering
 /// a failure's diagnostic. Read it once at case start.
 ///
-/// Observability requests output for every case. Otherwise a quiet run
+/// Every observed case requests output. Otherwise a quiet run
 /// prints and keeps nothing, but a test case it stamps still
 /// reports true: it is the execution the failure report represents.
 ///
@@ -3488,8 +3480,8 @@ pub unsafe extern "C" fn hegel_test_case_wants_output(
 /// printed after the test case's output, and for a test case stamped for
 /// capture it is kept for the failure report (`hegel_failure_diagnostic`).
 /// It is true for every test case of a debug run, and in a normal or
-/// verbose run for the test cases stamped for capture. An observed run
-/// also requests the diagnostic for each case. When it is true, a failing test case must pass a `detail` to
+/// verbose run for the test cases stamped for capture. The engine also
+/// requests the diagnostic for each observed case. When it is true, a failing test case must pass a `detail` to
 /// `hegel_mark_complete`; when it is false, rendering one (a stack trace, a
 /// backtrace) is wasted work. True implies `hegel_test_case_wants_output`.
 /// Read it once at case start.
@@ -3515,37 +3507,11 @@ pub unsafe extern "C" fn hegel_test_case_wants_detail(
     HEGEL_OK
 }
 
-/// Whether the frontend must time draws, even if the phase is excluded
-/// from case records. When true, supply `generate:<name>` timings through
-/// `hegel_test_case_set_observation_metadata` before completing a case
-/// that made draws. Cases without draws need no timing.
-///
-/// Returns `HEGEL_OK` or `HEGEL_E_INVALID_ARG` for a NULL output pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hegel_test_case_wants_draw_time(
-    ctx: *mut HegelContext,
-    tc: *const HegelTestCase,
-    out_wants_draw_time: *mut bool,
-) -> hegel_result_t {
-    clear_last_error(ctx);
-    let (tc, _guard) = match unsafe { tc_guard(ctx, "hegel_test_case_wants_draw_time", tc) } {
-        Ok(pair) => pair,
-        Err(rc) => return rc,
-    };
-    if out_wants_draw_time.is_null() {
-        set_last_error(
-            ctx,
-            "hegel_test_case_wants_draw_time: out parameter is null",
-        );
-        return HEGEL_E_INVALID_ARG;
-    }
-    unsafe { *out_wants_draw_time = tc.family.output.observation.is_some() };
-    HEGEL_OK
-}
-
 /// Writes into `*out_wants_observation` whether the engine will record this
 /// test case for observability, so the frontend should collect its
-/// arguments for `hegel_test_case_set_observation_data`. It depends on the
+/// arguments for `hegel_test_case_set_observation_data`. For observed cases
+/// that draw values, supply `generate:<name>` timings through
+/// `hegel_test_case_set_observation_metadata`. The result depends on the
 /// run's `observability` and `observability_phases` settings and on the
 /// registered observability callbacks. True implies
 /// `hegel_test_case_wants_output`. Read it once at case start.
@@ -3570,7 +3536,7 @@ pub unsafe extern "C" fn hegel_test_case_wants_observation(
         );
         return HEGEL_E_INVALID_ARG;
     }
-    unsafe { *out_wants_observation = tc.family.output.observed() };
+    unsafe { *out_wants_observation = tc.family.output.observation.is_some() };
     HEGEL_OK
 }
 
@@ -7728,9 +7694,6 @@ pub unsafe extern "C" fn hegel_test_case_set_observation_data(
     let Some(case) = tc.family.output.observation.as_ref() else {
         return HEGEL_OK;
     };
-    if !tc.family.output.observed() {
-        return HEGEL_OK;
-    }
     let Some(arguments) = (unsafe { arguments.as_str() })
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(s).ok())
@@ -7742,7 +7705,7 @@ pub unsafe extern "C" fn hegel_test_case_set_observation_data(
     HEGEL_OK
 }
 
-/// Supply frontend fields for the current observation. See `hegel_test_case_wants_draw_time`.
+/// Supply frontend fields for the current observation. See `hegel_test_case_wants_observation`.
 /// Supply `sys.argv` as the host's ordered array of argument strings,
 /// including empty arguments. It defaults to an empty array. Supply the
 /// frontend import time in seconds as `imported_at`. It defaults to the
@@ -7754,11 +7717,8 @@ pub unsafe extern "C" fn hegel_test_case_set_observation_data(
 /// `predicates` maps labels to objects with unsigned `satisfied` and
 /// `unsatisfied` counts. `backend` is a JSON object.
 /// Call before marking the case complete. Each successful call replaces the
-/// previous metadata. Unknown fields are rejected. In an observed run the
-/// engine parses it for every search case, recorded or not, because the run
-/// statistics take each case's draw time from its `generate:<name>`
-/// timings. When observability is disabled, the engine skips parsing the
-/// object.
+/// previous metadata. Unknown fields are rejected. The engine skips parsing
+/// metadata for unobserved cases.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hegel_test_case_set_observation_metadata(
     ctx: *mut HegelContext,
@@ -8951,10 +8911,7 @@ pub unsafe extern "C" fn hegel_note(
     match result {
         Ok(()) => {
             if let Some(case) = &tc.family.output.observation {
-                let mut case = case.lock();
-                if case.should_record {
-                    case.notes.push(text.to_string());
-                }
+                case.lock().notes.push(text.to_string());
             }
             if tc.print_target == PrinterTarget::Main {
                 tc.family.flush_output();
@@ -9003,7 +8960,7 @@ pub unsafe extern "C" fn hegel_note(
 /// - the status is `HEGEL_STATUS_INTERESTING` and `origin` is NULL or empty;
 /// - `summary` is NULL or empty while it is required, or contains a newline;
 /// - `detail` is NULL or empty while it is required;
-/// - the case drew values while `hegel_test_case_wants_draw_time` was true
+/// - the case drew values while `hegel_test_case_wants_observation` was true
 ///   and the frontend supplied no `generate:<name>` timing;
 /// - a string is not valid UTF-8, or the status is unknown.
 ///

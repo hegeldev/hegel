@@ -93,8 +93,7 @@ def _to_jsonable(value: Any, seen: frozenset[int]) -> Any:
 
 
 class _Observation:
-    def __init__(self, *, record_case: bool) -> None:
-        self.record_case = record_case
+    def __init__(self) -> None:
         with _gc_lock:
             if _gc_callback not in gc.callbacks:
                 gc.callbacks.insert(0, _gc_callback)
@@ -128,13 +127,9 @@ class _Observation:
             return key
 
     def record(self, key: str, value: Any) -> None:
-        if self.record_case:
-            self.arguments[key] = _to_jsonable(value, frozenset())
+        self.arguments[key] = _to_jsonable(value, frozenset())
 
     def submit(self, handle: _native.TestCase) -> None:
-        if not self.record_case:
-            handle.set_observation_data("{}", json.dumps({"timing": self.timing}, allow_nan=False))
-            return
         self.timing["overall:gc"] = gc_cumulative_time() - self.gc_start_time
         argv = [_utf8(arg) for arg in sys.argv]
         metadata = {

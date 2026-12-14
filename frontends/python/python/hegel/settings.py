@@ -285,8 +285,7 @@ class Settings:
     ``show_statistics``
         Print phase runtimes, case counts, events, nondeterminism replays,
         shrink results, target scores and the stop reason (default ``False``).
-        With observability enabled, runtimes include a breakdown of the
-        time spent drawing data.
+        Fully observed phases also report the time spent drawing data.
     ``unbounded_choices``
         Let a test case make any number of choices (default ``False``).
         Otherwise a test case that makes more than 2**20 choices (draws,

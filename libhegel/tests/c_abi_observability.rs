@@ -11,10 +11,10 @@ use std::ptr;
 fn normalize_wall_clock(report: &str) -> String {
     let seconds = regex::Regex::new(r"\([0-9]+\.[0-9]{4} seconds\)").unwrap();
     let typical =
-        regex::Regex::new(r"Typical runtimes: (?:< 1ms|~ [0-9]+ms|~ [0-9]+-[0-9]+ ms),").unwrap();
+        regex::Regex::new(r"Typical runtimes: (?:< 1ms|~ [0-9]+ms|~ [0-9]+-[0-9]+ ms)").unwrap();
     let report = seconds.replace_all(report, "([elapsed] seconds)");
     typical
-        .replace_all(&report, "Typical runtimes: [runtime],")
+        .replace_all(&report, "Typical runtimes: [runtime]")
         .into_owned()
 }
 
@@ -94,12 +94,10 @@ fn records_observing(
             let arguments = inputs.as_str().into();
             ok(hegel_test_case_set_observation_data(ctx, tc, "{}".into()));
             ok(hegel_test_case_set_observation_data(ctx, tc, arguments));
+            let mut observed = false;
+            ok(hegel_test_case_wants_observation(ctx, tc, &mut observed));
             if collect && cases == 0 && phases != Some(0) {
-                let mut wants = false;
-                ok(hegel_test_case_wants_observation(ctx, tc, &mut wants));
-                assert!(wants);
-            }
-            if collect && cases == 0 && phases != Some(0) {
+                assert!(observed);
                 assert_eq!(
                     hegel_test_case_set_observation_data(ctx, tc, "[]".into()),
                     HEGEL_E_INVALID_ARG
@@ -120,9 +118,7 @@ fn records_observing(
                 tc,
                 metadata.as_str().into(),
             ));
-            let mut timed = false;
-            ok(hegel_test_case_wants_draw_time(ctx, tc, &mut timed));
-            if collect && timed {
+            if collect && observed {
                 for invalid in [
                     "[]",
                     r#"{"sys.argv":"--profile team"}"#,
@@ -328,7 +324,7 @@ fn observations_include_notes_features_status_and_run_statistics() {
     - Found 1 distinct error in this phase
 
   - during shrink phase ([elapsed] seconds):
-    - Typical runtimes: [runtime], of which ~ 3ms in data generation
+    - Typical runtimes: [runtime]
     - 0 passing, 1 failing, and 9 invalid test cases
     - Tried 10 shrinks of which 0 were successful
 
@@ -513,11 +509,10 @@ fn independent_callbacks_on_concurrent_runs() {
 }
 
 #[test]
-fn missing_draw_time_is_an_error_even_for_filtered_cases() {
+fn missing_draw_time_is_an_error_for_observed_cases() {
     unsafe {
         let ctx = hegel_context_new();
         let settings = make_settings_no_db(ctx);
-        ok(hegel_settings_set_observability_phases(ctx, settings, 0));
         let run = start(ctx, settings);
         let printed = Printed::default();
         let (callback, data) = printed.sink();
@@ -526,10 +521,8 @@ fn missing_draw_time_is_an_error_even_for_filtered_cases() {
         ));
         let tc = next_case(ctx, run);
         let mut wants = false;
-        ok(hegel_test_case_wants_draw_time(ctx, tc, &mut wants));
-        assert!(wants);
         ok(hegel_test_case_wants_observation(ctx, tc, &mut wants));
-        assert!(!wants);
+        assert!(wants);
         let mut value = false;
         ok(hegel_generate_boolean(
             ctx, tc, 0.5, false, false, &mut value,
@@ -571,6 +564,12 @@ fn final_failure_is_independent_of_search_phases() {
     assert_eq!(rows[0]["how_generated"], "minimal failing test case");
     assert_eq!(rows[0]["metadata"]["traceback"], "trace\nback");
     assert_eq!(rows[1]["type"], "info");
+    assert!(
+        !rows[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("in data generation")
+    );
 }
 
 #[test]
@@ -1058,9 +1057,9 @@ fn shrink_records_carry_the_shrinkers_verdict() {
             } else {
                 HEGEL_STATUS_VALID
             };
-            let mut timed = false;
-            ok(hegel_test_case_wants_draw_time(ctx, tc, &mut timed));
-            if timed {
+            let mut observed = false;
+            ok(hegel_test_case_wants_observation(ctx, tc, &mut observed));
+            if observed {
                 ok(hegel_test_case_set_observation_metadata(
                     ctx,
                     tc,
@@ -1133,9 +1132,9 @@ fn printed_and_observed_statistics_share_one_report() {
                 ));
             }
             let tc = next_case(ctx, run);
-            let mut timed = false;
-            ok(hegel_test_case_wants_draw_time(ctx, tc, &mut timed));
-            assert_eq!(timed, observe);
+            let mut observed = false;
+            ok(hegel_test_case_wants_observation(ctx, tc, &mut observed));
+            assert_eq!(observed, observe);
             let mut b = false;
             ok(hegel_generate_boolean(ctx, tc, 0.5, false, false, &mut b));
             for value in [1., 3.] {

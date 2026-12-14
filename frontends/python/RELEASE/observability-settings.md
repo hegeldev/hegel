@@ -10,5 +10,5 @@ conversion use the value's pretty-printed `repr`. The `representation` field use
 explicit rejections at each call site within a test case.
 
 The final statistics record contains the same report printed by
-`show_statistics=True`. Observability adds draw times for every search
-phase, even when the phase is excluded from individual observations.
+`show_statistics=True`. Every search phase reports runtimes. Fully
+observed phases also report the time spent drawing data.

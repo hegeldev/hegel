@@ -134,8 +134,8 @@ fn generate_and_target_cases_are_recorded_by_default() {
         Some(Phase::Shrink),
     ] {
         let recorded =
-            TestCaseObservation::new(phase, &observations, Arc::new(CaseExchange::new()))
-                .should_record;
+            TestCaseObservation::new(phase, &observations, &Arc::new(CaseExchange::new()))
+                .is_some();
         assert_eq!(
             recorded,
             matches!(phase, Some(Phase::Generate | Phase::Target)),

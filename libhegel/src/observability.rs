@@ -237,9 +237,6 @@ impl FinalFailures {
 pub(crate) struct TestCaseObservation {
     pub frontend: FrontendObservationData,
     phase: Option<Phase>,
-    /// Whether this case's phase is recorded. The statistics count every
-    /// search case either way.
-    pub should_record: bool,
     /// The shrink pass invocation that ran a shrink-phase case.
     shrink: Option<crate::observability::shrinking::ShrinkStep>,
     include_choices: bool,
@@ -253,14 +250,16 @@ impl TestCaseObservation {
     pub fn new(
         phase: Option<Phase>,
         observations: &ObservabilityConfig,
-        exchange: Arc<CaseExchange>,
-    ) -> Self {
-        Self {
+        exchange: &Arc<CaseExchange>,
+    ) -> Option<Self> {
+        if !phase.map_or_else(
+            || exchange.is_final_replay(),
+            |p| observations.phases.contains(&p),
+        ) {
+            return None;
+        }
+        Some(Self {
             phase,
-            should_record: phase.map_or_else(
-                || exchange.is_final_replay(),
-                |p| observations.phases.contains(&p),
-            ),
             shrink: if phase == Some(Phase::Shrink) {
                 exchange.shrinking.shrink_step()
             } else {
@@ -271,8 +270,8 @@ impl TestCaseObservation {
             arguments: Map::new(),
             notes: Vec::new(),
             record: None,
-            exchange,
-        }
+            exchange: Arc::clone(exchange),
+        })
     }
 
     pub fn finish(&mut self, family: &FamilyShared) {
@@ -288,9 +287,6 @@ impl TestCaseObservation {
         if self.phase.is_some() {
             if let Some(stats) = self.exchange.statistics.lock().as_mut() {
                 stats.record_draw_time(drawtime);
-            }
-            if !self.should_record {
-                return;
             }
         }
         let observed = family.ds.observation();

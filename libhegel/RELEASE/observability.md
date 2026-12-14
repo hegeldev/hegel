@@ -26,9 +26,9 @@ says whether the candidate was a full choice sequence or a prefix the test
 extended (`kind`), whether the test's choices drifted from the candidate
 (`misaligned`), and whether the shrinker adopted the result (`accepted`).
 `hegel_test_case_wants_observation` tells a frontend whether to send a test
-case's arguments. When `hegel_test_case_wants_draw_time` is true, frontends
-must supply `generate:<name>` timings even for filtered phases. Completing
-a case that drew values without timing returns `HEGEL_E_INVALID_ARG`.
+case's arguments and `generate:<name>` timings. Completing an observed
+case that drew values without timing returns `HEGEL_E_INVALID_ARG`.
+Cases excluded by the phase filter require no observation data.
 
 Set `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES=1` to include choice nodes
 and spans in observed cases. Any other value leaves them disabled.
@@ -36,4 +36,4 @@ and spans in observed cases. Any other value leaves them disabled.
 The printed `show_statistics` report and the final observability summary now
 share phase runtimes, case counts, events, nondeterminism replay counts,
 shrink results, target scores and the reason the run stopped. Observability
-also adds time spent drawing data to the runtime breakdown.
+adds time spent drawing data for fully observed phases.

@@ -282,3 +282,16 @@ fn measurement_during_targeting_does_not_dilute_event_percentages() {
         "  * seen: 100.0% of test cases"
     );
 }
+
+#[test]
+fn partial_target_and_generate_timings_are_not_reported() {
+    let mut stats = RunStatistics::new(Some(Phase::Generate), None);
+    stats.record_draw_time(0.002);
+    stats.record(Status::Valid, None, 0.003, Some(&[]), &HashMap::default());
+    stats.enter(Some(Phase::Target), None);
+    stats.record(Status::Valid, None, 0.004, Some(&[]), &HashMap::default());
+    let report = stats.describe(None, None);
+    assert!(report.contains("2 passing"));
+    assert!(report.contains("Typical runtimes: ~ 3-4 ms"));
+    assert!(!report.contains("in data generation"));
+}

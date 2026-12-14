@@ -179,6 +179,7 @@ def test_notes_recorded_for_minimal_failing_example(tmp_path):
     with hegel.observe(records.append), pytest.raises(AssertionError):
         f()
     assert_saved_records(tmp_path, "testcases", cases(records))
+    assert records[-1].content.count("in data generation") == 2
     shrinks = [r for r in cases(records) if r.metadata.shrink]
     assert all(isinstance(r.metadata.shrink["misaligned"], bool) for r in shrinks)
     final = [r for r in shrinks if r.metadata.shrink["accepted"]][-1]
@@ -265,7 +266,7 @@ def test_assume_in_map_has_status_reason_location():
         )
 
 
-def test_filtered_search_still_times_draws_and_records_the_final_failure():
+def test_filtered_search_only_times_draws_for_the_final_failure():
     records = []
 
     @hegel.test(seed=42, observability_phases=[])
@@ -282,6 +283,7 @@ def test_filtered_search_still_times_draws_and_records_the_final_failure():
     assert final.timing["generate:x"] >= 0
     assert "during generate phase" in info.content
     assert "during shrink phase" in info.content
+    assert "in data generation" not in info.content
 
 
 def test_minimal_failing_observation():

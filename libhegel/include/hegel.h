@@ -2009,8 +2009,8 @@ hegel_result_t hegel_settings_set_stop_on_first_failure(hegel_context_t *ctx,
  `yes`: When `true`, libhegel prints a statistics block on the run's
    output at the end of the run. It reports phase durations, typical
    runtimes, outcomes, shrink attempts, target scores, nondeterminism
-   measurements and the stop reason. Draw times are included when
-   observability is enabled. For each label recorded with
+   measurements and the stop reason. Draw times are included for phases
+   where every case was observed. For each label recorded with
    `hegel_event`, it reports the fraction of passing or failing generation cases it
    occurred in, and for each label recorded with `hegel_event_value`, a
    distribution summary of the observed values. Defaults to off.
@@ -2689,7 +2689,7 @@ hegel_result_t hegel_test_case_free(hegel_context_t *ctx, hegel_test_case_t *tc)
  is false, printing draws and notes is wasted work, and so is rendering
  a failure's diagnostic. Read it once at case start.
 
- Observability requests output for every case. Otherwise a quiet run
+ Every observed case requests output. Otherwise a quiet run
  prints and keeps nothing, but a test case it stamps still
  reports true: it is the execution the failure report represents.
 
@@ -2712,8 +2712,8 @@ hegel_result_t hegel_test_case_wants_output(hegel_context_t *ctx,
  printed after the test case's output, and for a test case stamped for
  capture it is kept for the failure report (`hegel_failure_diagnostic`).
  It is true for every test case of a debug run, and in a normal or
- verbose run for the test cases stamped for capture. An observed run
- also requests the diagnostic for each case. When it is true, a failing test case must pass a `detail` to
+ verbose run for the test cases stamped for capture. The engine also
+ requests the diagnostic for each observed case. When it is true, a failing test case must pass a `detail` to
  `hegel_mark_complete`; when it is false, rendering one (a stack trace, a
  backtrace) is wasted work. True implies `hegel_test_case_wants_output`.
  Read it once at case start.
@@ -2726,21 +2726,11 @@ hegel_result_t hegel_test_case_wants_detail(hegel_context_t *ctx,
                                             bool *out_wants_detail);
 
 /*
- Whether the frontend must time draws, even if the phase is excluded
- from case records. When true, supply `generate:<name>` timings through
- `hegel_test_case_set_observation_metadata` before completing a case
- that made draws. Cases without draws need no timing.
-
- Returns `HEGEL_OK` or `HEGEL_E_INVALID_ARG` for a NULL output pointer.
- */
-hegel_result_t hegel_test_case_wants_draw_time(hegel_context_t *ctx,
-                                               const hegel_test_case_t *tc,
-                                               bool *out_wants_draw_time);
-
-/*
  Writes into `*out_wants_observation` whether the engine will record this
  test case for observability, so the frontend should collect its
- arguments for `hegel_test_case_set_observation_data`. It depends on the
+ arguments for `hegel_test_case_set_observation_data`. For observed cases
+ that draw values, supply `generate:<name>` timings through
+ `hegel_test_case_set_observation_metadata`. The result depends on the
  run's `observability` and `observability_phases` settings and on the
  registered observability callbacks. True implies
  `hegel_test_case_wants_output`. Read it once at case start.
@@ -4284,7 +4274,7 @@ hegel_result_t hegel_test_case_set_observation_data(hegel_context_t *ctx,
                                                     hegel_string_t arguments);
 
 /*
- Supply frontend fields for the current observation. See `hegel_test_case_wants_draw_time`.
+ Supply frontend fields for the current observation. See `hegel_test_case_wants_observation`.
  Supply `sys.argv` as the host's ordered array of argument strings,
  including empty arguments. It defaults to an empty array. Supply the
  frontend import time in seconds as `imported_at`. It defaults to the
@@ -4296,11 +4286,8 @@ hegel_result_t hegel_test_case_set_observation_data(hegel_context_t *ctx,
  `predicates` maps labels to objects with unsigned `satisfied` and
  `unsatisfied` counts. `backend` is a JSON object.
  Call before marking the case complete. Each successful call replaces the
- previous metadata. Unknown fields are rejected. In an observed run the
- engine parses it for every search case, recorded or not, because the run
- statistics take each case's draw time from its `generate:<name>`
- timings. When observability is disabled, the engine skips parsing the
- object.
+ previous metadata. Unknown fields are rejected. The engine skips parsing
+ metadata for unobserved cases.
  */
 hegel_result_t hegel_test_case_set_observation_metadata(hegel_context_t *ctx,
                                                         hegel_test_case_t *tc,
@@ -4759,7 +4746,7 @@ hegel_result_t hegel_note(hegel_context_t *ctx, hegel_test_case_t *tc, hegel_str
  - the status is `HEGEL_STATUS_INTERESTING` and `origin` is NULL or empty;
  - `summary` is NULL or empty while it is required, or contains a newline;
  - `detail` is NULL or empty while it is required;
- - the case drew values while `hegel_test_case_wants_draw_time` was true
+ - the case drew values while `hegel_test_case_wants_observation` was true
    and the frontend supplied no `generate:<name>` timing;
  - a string is not valid UTF-8, or the status is unknown.
 
