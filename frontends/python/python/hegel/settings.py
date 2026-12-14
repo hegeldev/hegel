@@ -283,9 +283,10 @@ class Settings:
         ``report_multiple_failures`` off only the smallest is shrunk and
         reported.
     ``show_statistics``
-        Print the end-of-run statistics of the events recorded with
-        :meth:`~hegel.TestCase.event` and
-        :meth:`~hegel.TestCase.event_value` (default ``False``).
+        Print phase runtimes, case counts, events, nondeterminism replays,
+        shrink results, target scores and the stop reason (default ``False``).
+        With observability enabled, runtimes include a breakdown of the
+        time spent drawing data.
     ``unbounded_choices``
         Let a test case make any number of choices (default ``False``).
         Otherwise a test case that makes more than 2**20 choices (draws,

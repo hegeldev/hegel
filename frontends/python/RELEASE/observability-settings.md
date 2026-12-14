@@ -8,3 +8,7 @@ contains JSON-compatible values for top-level draws. Values without a structured
 conversion use the value's pretty-printed `repr`. The `representation` field uses Hegel's terminal output. Notes are also available in `metadata.notes`.
 `metadata.predicates` counts satisfied and unsatisfied assumptions and
 explicit rejections at each call site within a test case.
+
+The final statistics record contains the same report printed by
+`show_statistics=True`. Observability adds draw times for every search
+phase, even when the phase is excluded from individual observations.
