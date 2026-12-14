@@ -1,11 +1,11 @@
 //! Replay deterministic shrink proposals by walking the choices already drawn.
 use crate::control::InternalError;
-use crate::native::HashMap;
 use crate::native::core::state::SpanBoundary;
 use crate::native::core::{
     ChoiceData, ChoiceKind, ChoiceNode, ChoiceValue, CloneRecord, RealizedStream, Span, Status,
 };
 use crate::native::test_runner::RunResult;
+use crate::native::{HashMap, HashSet};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -22,31 +22,57 @@ struct Conclusion {
     target_observations: HashMap<String, f64>,
 }
 
+#[derive(Default)]
+pub(super) struct DataTree {
+    root: TreeNode,
+    pool: Pool,
+}
+
+#[derive(Default)]
+struct Pool {
+    kinds: HashSet<Arc<ChoiceKind>>,
+}
+
+fn intern<T: ?Sized + Eq + core::hash::Hash>(
+    pool: &mut HashSet<Arc<T>>,
+    key: impl core::borrow::Borrow<T> + Into<Arc<T>>,
+) -> Arc<T> {
+    if let Some(shared) = pool.get(key.borrow()) {
+        return Arc::clone(shared);
+    }
+    if pool.len() >= 4096 {
+        pool.clear();
+    }
+    let shared = key.into();
+    pool.insert(Arc::clone(&shared));
+    shared
+}
+
 struct Step {
-    kind: ChoiceKind,
+    kind: Arc<ChoiceKind>,
     value: ChoiceValue,
     forced: bool,
     events: Vec<SpanEvent>,
 }
 
 #[derive(Default)]
-pub(super) struct DataTree {
+struct TreeNode {
     path: Vec<Step>,
-    kind: Option<ChoiceKind>,
+    kind: Option<Arc<ChoiceKind>>,
     forced: bool,
-    children: HashMap<ChoiceValue, Box<DataTree>>,
+    children: HashMap<ChoiceValue, Box<TreeNode>>,
     span_events: Vec<SpanEvent>,
     conclusion: Option<Conclusion>,
-    clone_subtree: Option<Box<DataTree>>,
+    clone_subtree: Option<Box<TreeNode>>,
     disabled: bool,
 }
 
 /// Iterative drop so a thousands-deep single-path tree doesn't blow
 /// the thread's stack via the default recursive drop of
-/// `Box<DataTree>`.
-impl Drop for DataTree {
+/// `Box<TreeNode>`.
+impl Drop for TreeNode {
     fn drop(&mut self) {
-        let mut stack: Vec<Box<DataTree>> = self.children.drain().map(|(_, child)| child).collect();
+        let mut stack: Vec<Box<TreeNode>> = self.children.drain().map(|(_, child)| child).collect();
         stack.extend(self.clone_subtree.take());
         while let Some(mut node) = stack.pop() {
             stack.extend(node.children.drain().map(|(_, child)| child));
@@ -68,9 +94,29 @@ impl DataTree {
             }),
         );
     }
+
+    fn record_path(
+        &mut self,
+        nodes: &[ChoiceNode],
+        spans: &[Span],
+        events: &[SpanBoundary],
+        conclusion: Option<Conclusion>,
+    ) {
+        self.root
+            .record_path(nodes, spans, events, conclusion, &mut self.pool);
+    }
+
+    pub(super) fn simulate_full(
+        &self,
+        choices: &[ChoiceValue],
+        prefix_nodes: Option<&[ChoiceNode]>,
+        extend: usize,
+    ) -> Result<Option<RunResult>, InternalError> {
+        self.root.simulate_full(choices, prefix_nodes, extend)
+    }
 }
 
-impl DataTree {
+impl TreeNode {
     fn split_at(&mut self, offset: usize) {
         let mut child = core::mem::take(self);
         let tail = child.path.split_off(offset + 1);
@@ -88,6 +134,7 @@ impl DataTree {
         spans: &[Span],
         events: &[SpanBoundary],
         conclusion: Option<Conclusion>,
+        pool: &mut Pool,
     ) {
         let mut current = self;
         let mut events = events
@@ -121,7 +168,7 @@ impl DataTree {
             let kind = nodes.get(pos).map(ChoiceNode::kind);
             if let Some(step) = current.path.get_mut(offset) {
                 if nodes.get(pos).is_some_and(|node| {
-                    kind.as_ref() == Some(&step.kind)
+                    kind.as_ref() == Some(step.kind.as_ref())
                         && step.forced == node.was_forced
                         && node.data.value_ref() == step.value
                 }) {
@@ -145,7 +192,7 @@ impl DataTree {
             };
 
             if current.conclusion.is_some()
-                || current.kind.as_ref().is_some_and(|old| {
+                || current.kind.as_deref().is_some_and(|old| {
                     *old != kind
                         || current.forced != node.was_forced
                         || (current.forced && !current.children.contains_key(&node.value()))
@@ -154,6 +201,7 @@ impl DataTree {
                 current.disabled = true;
                 return;
             }
+            let kind = intern(&mut pool.kinds, kind);
             if current.kind.is_none() && node.data.as_clone().is_none() {
                 if current.path.is_empty() {
                     let len = nodes[pos..]
@@ -187,6 +235,7 @@ impl DataTree {
                             origin: None,
                             target_observations: HashMap::default(),
                         }),
+                        pool,
                     );
             }
             current = current.children.entry(node.value()).or_default();
@@ -194,7 +243,7 @@ impl DataTree {
         }
     }
 
-    pub(super) fn simulate_full(
+    fn simulate_full(
         &self,
         choices: &[ChoiceValue],
         prefix_nodes: Option<&[ChoiceNode]>,
@@ -214,7 +263,7 @@ impl DataTree {
             let events = step.map_or(&current.span_events, |s| &s.events);
             replay_span_events(events, pos, &mut spans, &mut span_stack);
             let conclusion = current.conclusion.as_ref().filter(|_| step.is_none());
-            let kind = step.map(|s| &s.kind).or(current.kind.as_ref());
+            let kind = step.map(|s| s.kind.as_ref()).or(current.kind.as_deref());
             if conclusion.is_some() || pos == choices.len() {
                 let (status, origin, target_observations) = match conclusion {
                     Some(end) => (

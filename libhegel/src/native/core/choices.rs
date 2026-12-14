@@ -22,16 +22,16 @@ use alloc::boxed::Box;
 /// the kind is a few words to store and copy in every choice node. The
 /// representation is canonical, so equal bounds compare equal however
 /// they were given.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IntegerChoice(Bounds);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Bounds {
     Small { min: i64, max: i64, towards: i64 },
     Wide(Box<WideBounds>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct WideBounds {
     min: BigInt,
     max: BigInt,
@@ -210,6 +210,12 @@ impl PartialEq for BooleanChoice {
 
 impl Eq for BooleanChoice {}
 
+impl core::hash::Hash for BooleanChoice {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.p.to_bits().hash(state);
+    }
+}
+
 impl BooleanChoice {
     pub fn simplest(&self) -> bool {
         false
@@ -244,7 +250,7 @@ impl BooleanChoice {
 ///
 /// Ordered by shortlex: shorter sequences are simpler, then lexicographic
 /// on the bytes themselves.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BytesChoice {
     pub min_size: usize,
     pub max_size: usize,
@@ -440,7 +446,7 @@ impl Constraint {
 /// equality by identity, and the choice has no dense index, since
 /// shortlex position says nothing about which strings the constraint
 /// accepts.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StringChoice {
     pub intervals: Arc<IntervalSet>,
     pub min_size: usize,
@@ -657,6 +663,16 @@ impl PartialEq for FloatChoice {
 }
 
 impl Eq for FloatChoice {}
+
+impl core::hash::Hash for FloatChoice {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.min_value.to_bits().hash(state);
+        self.max_value.to_bits().hash(state);
+        self.allow_nan.hash(state);
+        self.allow_infinity.hash(state);
+        self.smallest_nonzero_magnitude.to_bits().hash(state);
+    }
+}
 
 impl FloatChoice {
     /// The simplest (lowest-sort-key) valid float for this choice.
@@ -901,7 +917,7 @@ fn max_finite_global_rank() -> crate::native::bignum::BigUint {
 /// Every constraint is carried by value: the integer constraint's bounds
 /// are machine words unless one is wider than `i64`, so cloning one
 /// copies a few words, as for the other constraints.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ChoiceKind {
     Integer(IntegerChoice),
     Boolean(BooleanChoice),

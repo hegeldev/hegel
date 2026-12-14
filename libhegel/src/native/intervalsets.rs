@@ -267,6 +267,12 @@ impl IntervalSet {
     }
 }
 
+impl core::hash::Hash for IntervalSet {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.intervals.hash(state);
+    }
+}
+
 impl PartialEq for IntervalSet {
     fn eq(&self, other: &Self) -> bool {
         self.intervals == other.intervals

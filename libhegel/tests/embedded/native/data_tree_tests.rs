@@ -608,12 +608,13 @@ fn splitting_a_path_preserves_spans_and_both_conclusions() {
             }),
         );
         if value == 1 {
-            let path = &tree.path;
+            let path = &tree.root.path;
             assert_eq!(path.len(), 4);
+            assert!(Arc::ptr_eq(&path[0].kind, &path[1].kind));
         }
     }
-    assert_eq!(tree.path.len(), 2);
-    assert_eq!(tree.children.len(), 2);
+    assert_eq!(tree.root.path.len(), 2);
+    assert_eq!(tree.root.children.len(), 2);
     for (value, status) in [(1, Status::Valid), (2, Status::Interesting)] {
         let choices = [0, 1, value, 3].map(|v| int_node(0, 3, v).value());
         let run = tree.simulate_full(&choices, None, 0).unwrap().unwrap();
@@ -642,6 +643,51 @@ fn a_conflict_inside_a_path_keeps_earlier_overruns() {
             &[ChoiceValue::Boolean(false), ChoiceValue::Boolean(true)]
         ),
         None
+    );
+}
+
+#[test]
+fn interned_constraints_preserve_signed_zero_and_alphabet_equality() {
+    use crate::native::core::choices::{FloatChoice, StringChoice};
+    use crate::native::intervalsets::IntervalSet;
+    let float = |min_value| {
+        ChoiceNode::float(
+            FloatChoice {
+                min_value,
+                max_value: 1.0,
+                allow_nan: false,
+                allow_infinity: false,
+                smallest_nonzero_magnitude: f64::from_bits(1),
+            },
+            0.5,
+            false,
+        )
+    };
+    let string = || {
+        ChoiceNode::string(
+            StringChoice {
+                intervals: Arc::new(IntervalSet::new(vec![(65, 90)]).unwrap()),
+                min_size: 0,
+                max_size: 1,
+                constraint: None,
+            },
+            vec![65],
+            false,
+        )
+    };
+    let nodes = [float(-0.0), float(0.0), string(), string()];
+    let mut tree = DataTree::default();
+    record_tree(&mut tree, &nodes, Status::Valid);
+    let path = &tree.root.path;
+    assert!(!Arc::ptr_eq(&path[0].kind, &path[1].kind));
+    assert!(Arc::ptr_eq(&path[2].kind, &path[3].kind));
+    let choices: Vec<_> = nodes.iter().map(ChoiceNode::value).collect();
+    assert_eq!(
+        tree.simulate_full(&choices, None, 0)
+            .unwrap()
+            .unwrap()
+            .nodes,
+        nodes
     );
 }
 
