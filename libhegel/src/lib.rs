@@ -1065,7 +1065,7 @@ struct FailureText {
 /// for `capture`; when neither wants it, it is dropped, so a test case
 /// keeps only the part of its document that may still change.
 struct CaseOutput {
-    observation: Option<Box<Mutex<observability::Case>>>,
+    observation: Option<Box<Mutex<observability::TestCaseObservation>>>,
     live: Option<Output>,
     /// Whether a failure prints its `detail` on `live` instead of its
     /// `summary`.
@@ -1106,7 +1106,7 @@ impl CaseOutput {
     fn observed(&self) -> bool {
         self.observation
             .as_ref()
-            .is_some_and(|case| case.lock().recorded)
+            .is_some_and(|case| case.lock().should_record)
     }
 
     fn wants_output(&self) -> bool {
@@ -1222,7 +1222,7 @@ type EngineFuture = Pin<Box<dyn Future<Output = Result<TestRunResult, RunError>>
 /// `hegel_next_test_case` call resumes it on the calling thread until it
 /// returns the next test case or finishes.
 pub struct HegelRun {
-    observations: observability::Observations,
+    observations: observability::ObservabilityConfig,
     /// The suspended engine. `None` once the run has produced its result.
     engine: Option<EngineFuture>,
     /// The exchange the engine offers each test case's data source through;
@@ -2929,7 +2929,7 @@ pub unsafe extern "C" fn hegel_run_start(
     });
 
     let run = Box::into_raw(Box::new(HegelRun {
-        observations: observability::Observations::new(handle),
+        observations: observability::ObservabilityConfig::new(handle),
         engine: Some(engine),
         exchange,
         current_family: None,
@@ -3010,7 +3010,7 @@ pub unsafe extern "C" fn hegel_run_start_blob(
     });
 
     let run = Box::into_raw(Box::new(HegelRun {
-        observations: observability::Observations::new(handle),
+        observations: observability::ObservabilityConfig::new(handle),
         engine: Some(engine),
         exchange,
         current_family: None,
@@ -3203,12 +3203,12 @@ unsafe fn advance(
             Ok(ds) => {
                 let mut output = run.output.case(ds.should_capture());
                 if run.observations.enabled() {
-                    let case = observability::Case::new(
+                    let case = observability::TestCaseObservation::new(
                         run.exchange.observed_phase(),
                         &run.observations,
                         Some(Arc::clone(&run.exchange)),
                     );
-                    output.wants_detail |= case.recorded;
+                    output.wants_detail |= case.should_record;
                     output.observation = Some(Box::new(Mutex::new(case)));
                 }
                 let family = new_family(ds, None, output);
@@ -7740,16 +7740,16 @@ pub unsafe extern "C" fn hegel_test_case_set_observation_metadata(
     let Some(case) = tc.family.output.observation.as_ref() else {
         return HEGEL_OK;
     };
-    let Some(host) = (unsafe { metadata.as_str() })
+    let Some(frontend) = (unsafe { metadata.as_str() })
         .ok()
         .filter(|s| s.trim_start().starts_with('{'))
-        .and_then(|s| serde_json::from_str::<observability::HostData>(s).ok())
-        .filter(|host| host.timing.values().all(|&seconds| seconds >= 0.0))
+        .and_then(|s| serde_json::from_str::<observability::FrontendObservationData>(s).ok())
+        .filter(|frontend| frontend.timing.values().all(|&seconds| seconds >= 0.0))
     else {
         set_last_error(ctx, "invalid observation metadata");
         return HEGEL_E_INVALID_ARG;
     };
-    case.lock().host = host;
+    case.lock().frontend = frontend;
     HEGEL_OK
 }
 

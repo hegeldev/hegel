@@ -249,7 +249,7 @@ fn report_orders_multiple_targets_and_reports_the_shrink_limit() {
 
 #[test]
 fn generate_and_target_cases_are_recorded_by_default() {
-    let observations = Observations::new(&crate::HegelSettings::from_settings(
+    let observations = ObservabilityConfig::new(&crate::HegelSettings::from_settings(
         crate::settings::Settings::base(false),
     ));
     for phase in [
@@ -260,7 +260,7 @@ fn generate_and_target_cases_are_recorded_by_default() {
         Some(Phase::Target),
         Some(Phase::Shrink),
     ] {
-        let recorded = Case::new(phase, &observations, None).recorded;
+        let recorded = TestCaseObservation::new(phase, &observations, None).should_record;
         assert_eq!(
             recorded,
             matches!(phase, Some(Phase::Generate | Phase::Target)),
@@ -278,5 +278,5 @@ fn a_test_without_a_class_is_named_by_its_function() {
         file: "test.rs".into(),
         begin_line: 1,
     });
-    assert_eq!(Observations::new(&settings).property(), "standalone");
+    assert_eq!(ObservabilityConfig::new(&settings).property(), "standalone");
 }

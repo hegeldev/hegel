@@ -7,11 +7,11 @@ use core::fmt::Write;
 
 use crate::native::HashMap;
 use crate::native::core::Status;
-use crate::settings::Phase as SearchPhase;
+use crate::settings::Phase;
 use crate::sys::Instant;
 
 #[derive(Default)]
-struct Phase {
+struct PhaseStatistics {
     seconds: f64,
     runtimes: Vec<f64>,
     drawtimes: Vec<f64>,
@@ -24,9 +24,9 @@ struct Phase {
 }
 
 pub(crate) struct Statistics {
-    phase: Option<SearchPhase>,
+    phase: Option<Phase>,
     started: Option<Instant>,
-    phases: BTreeMap<Option<SearchPhase>, Phase>,
+    phases: BTreeMap<Option<Phase>, PhaseStatistics>,
     origins: BTreeSet<String>,
     targets: BTreeMap<String, f64>,
     pub shrinks: usize,
@@ -34,7 +34,7 @@ pub(crate) struct Statistics {
 }
 
 impl Statistics {
-    pub fn new(phase: Option<SearchPhase>, started: Option<Instant>) -> Box<Self> {
+    pub fn new(phase: Option<Phase>, started: Option<Instant>) -> Box<Self> {
         Box::new(Self {
             phase: Self::report_phase(phase),
             started,
@@ -47,9 +47,9 @@ impl Statistics {
     }
 
     // Targeted cases keep their own phase label but count toward generation totals.
-    fn report_phase(phase: Option<SearchPhase>) -> Option<SearchPhase> {
-        if phase == Some(SearchPhase::Target) {
-            Some(SearchPhase::Generate)
+    fn report_phase(phase: Option<Phase>) -> Option<Phase> {
+        if phase == Some(Phase::Target) {
+            Some(Phase::Generate)
         } else {
             phase
         }
@@ -61,7 +61,7 @@ impl Statistics {
         }
     }
 
-    pub fn enter(&mut self, phase: Option<SearchPhase>, now: Option<Instant>) {
+    pub fn enter(&mut self, phase: Option<Phase>, now: Option<Instant>) {
         self.finish_phase(now);
         self.started = now;
         self.phase = Self::report_phase(phase);
@@ -101,7 +101,7 @@ impl Statistics {
                 *best = best.max(score);
             }
         }
-        if self.phase == Some(SearchPhase::Generate) {
+        if self.phase == Some(Phase::Generate) {
             // Event percentages count cases. A repeated label contributes only its last value.
             let by_label: BTreeMap<_, _> = events.iter().map(|(k, v)| (k, v)).collect();
             for (label, value) in by_label {
@@ -118,11 +118,7 @@ impl Statistics {
         self.finish_phase(end);
         let mut report = String::new();
         let mut previous_errors = 0;
-        for key in [
-            SearchPhase::Reuse,
-            SearchPhase::Generate,
-            SearchPhase::Shrink,
-        ] {
+        for key in [Phase::Reuse, Phase::Generate, Phase::Shrink] {
             let name = key.name();
             let Some(phase) = self
                 .phases

@@ -92,7 +92,7 @@ fn notify_listeners(line: &str) {
 }
 
 // Read once per process.
-static CHOICES: crate::sys::sync::Lazy<bool> = crate::sys::sync::Lazy::new(|| {
+static OBSERVABILITY_CHOICES: crate::sys::sync::Lazy<bool> = crate::sys::sync::Lazy::new(|| {
     crate::sys::env_var("HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES").as_deref() == Some("1")
 });
 
@@ -170,7 +170,7 @@ fn spans_json(spans: &[Span]) -> Value {
         .collect()
 }
 
-pub struct EngineObservation {
+pub struct EngineObservationData {
     record: Value,
     status: Status,
     events: Vec<(String, Option<f64>)>,
@@ -178,11 +178,11 @@ pub struct EngineObservation {
     pub(crate) drawtime: f64,
 }
 
-pub(crate) fn engine_fields(
+pub(crate) fn collect_engine_data(
     handle: &NativeTestCaseHandle,
     include_choices: bool,
     drawtime: f64,
-) -> EngineObservation {
+) -> EngineObservationData {
     let targets = NativeDataSource::take_target_observations(handle);
     let events = NativeDataSource::take_events(handle);
     let mut features = Map::new();
@@ -233,7 +233,7 @@ pub(crate) fn engine_fields(
             "data_status": status as u8, "interesting_origin": origin, "reproduction_blob": blob
         }
     });
-    EngineObservation {
+    EngineObservationData {
         record,
         status,
         events,
@@ -244,7 +244,7 @@ pub(crate) fn engine_fields(
 
 #[derive(Default, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub(crate) struct HostData {
+pub(crate) struct FrontendObservationData {
     pub(crate) status_reason: Option<String>,
     pub(crate) status_reason_location: Option<String>,
     pub(crate) representation: Option<String>,
@@ -263,38 +263,38 @@ pub(crate) struct PredicateCounts {
     unsatisfied: u64,
 }
 
-pub(crate) struct Case {
-    pub host: HostData,
+pub(crate) struct TestCaseObservation {
+    pub frontend: FrontendObservationData,
     /// `None` for a replay or a case after the search, which is neither
     /// recorded nor counted.
     phase: Option<Phase>,
     /// Whether this case's phase is recorded. The statistics count every
     /// search case either way.
-    pub recorded: bool,
+    pub should_record: bool,
     /// The shrink pass invocation that ran a shrink-phase case.
     shrink: Option<crate::exchange::ShrinkStep>,
-    choices: bool,
+    include_choices: bool,
     pub arguments: Map<String, Value>,
     pub notes: Vec<String>,
     pub record: Value,
     exchange: Option<Arc<CaseExchange>>,
 }
 
-impl Case {
+impl TestCaseObservation {
     pub fn new(
         phase: Option<Phase>,
-        observations: &Observations,
+        observations: &ObservabilityConfig,
         exchange: Option<Arc<CaseExchange>>,
     ) -> Self {
         Self {
             phase,
-            recorded: phase.is_some_and(|p| observations.phases.contains(&p)),
+            should_record: phase.is_some_and(|p| observations.phases.contains(&p)),
             shrink: exchange
                 .as_ref()
                 .and_then(|exchange| exchange.shrink_step())
                 .filter(|_| phase == Some(Phase::Shrink)),
-            host: HostData::default(),
-            choices: *CHOICES,
+            frontend: FrontendObservationData::default(),
+            include_choices: *OBSERVABILITY_CHOICES,
             arguments: Map::new(),
             notes: Vec::new(),
             record: Value::Null,
@@ -304,21 +304,21 @@ impl Case {
 
     pub fn finish(&mut self, family: &FamilyShared) {
         let elapsed = family.started.map_or(0.0, |t| t.elapsed().as_secs_f64());
-        let observed = family.ds.observation(self.choices);
+        let observed = family.ds.observation(self.include_choices);
         let Some(phase) = self.phase else {
             return;
         };
         let mut record = observed.record;
-        let (mut host_drawtime, mut other_time) = (None, 0.);
-        for (key, &seconds) in &self.host.timing {
+        let (mut frontend_drawtime, mut other_time) = (None, 0.);
+        for (key, &seconds) in &self.frontend.timing {
             if key.starts_with("generate:") {
-                *host_drawtime.get_or_insert(0.) += seconds;
+                *frontend_drawtime.get_or_insert(0.) += seconds;
             } else if key != "execute:test" {
                 other_time += seconds;
             }
         }
         // Host generation timings already include the engine draws they invoke.
-        let drawtime = host_drawtime.unwrap_or(observed.drawtime);
+        let drawtime = frontend_drawtime.unwrap_or(observed.drawtime);
         if let Some(exchange) = self.exchange.as_ref() {
             if let Some(stats) = exchange.statistics.lock().as_mut() {
                 stats.record(
@@ -331,7 +331,7 @@ impl Case {
                 );
             }
         }
-        if !self.recorded {
+        if !self.should_record {
             return;
         }
         record["arguments"] = Value::Object(
@@ -346,10 +346,10 @@ impl Case {
                 })
                 .collect(),
         );
-        let host = core::mem::take(&mut self.host);
+        let frontend = core::mem::take(&mut self.frontend);
         // Tyche expects the field. No frontend collects coverage.
         record["coverage"] = Value::Null;
-        if let Some(reason) = host.status_reason {
+        if let Some(reason) = frontend.status_reason {
             record["status_reason"] = reason.into();
         } else if phase == Phase::Shrink
             && record["metadata"]["data_status"] == Status::EarlyStop as u8
@@ -373,11 +373,11 @@ impl Case {
         {
             record["metadata"]["os.getpid()"] = crate::sys::pid().into();
         }
-        record["metadata"]["status_reason_location"] = json!(host.status_reason_location);
-        record["metadata"]["backend"] = Value::Object(host.backend);
-        record["metadata"]["predicates"] = json!(host.predicates);
-        record["metadata"]["sys.argv"] = json!(host.argv);
-        record["metadata"]["imported_at"] = host
+        record["metadata"]["status_reason_location"] = json!(frontend.status_reason_location);
+        record["metadata"]["backend"] = Value::Object(frontend.backend);
+        record["metadata"]["predicates"] = json!(frontend.predicates);
+        record["metadata"]["sys.argv"] = json!(frontend.argv);
+        record["metadata"]["imported_at"] = frontend
             .imported_at
             .unwrap_or_else(crate::sys::imported_at)
             .into();
@@ -401,7 +401,7 @@ impl Case {
             });
         }
         record["how_generated"] = format!("during {} phase", phase.name()).into();
-        record["representation"] = host
+        record["representation"] = frontend
             .representation
             .unwrap_or_else(|| family.output.kept.lock().join("\n"))
             .into();
@@ -410,7 +410,7 @@ impl Case {
         record["timing"] = match phase {
             Phase::Shrink => json!({"shrink": elapsed}),
             _ => {
-                let mut timing = host.timing;
+                let mut timing = frontend.timing;
                 timing
                     .entry("execute:test".into())
                     .or_insert((elapsed - drawtime - other_time).max(0.));
@@ -421,7 +421,7 @@ impl Case {
     }
 }
 
-pub(crate) struct Observations {
+pub(crate) struct ObservabilityConfig {
     pub callback: Output,
     property: Option<String>,
     start: f64,
@@ -433,7 +433,7 @@ pub(crate) struct Observations {
     phases: Vec<crate::settings::Phase>,
 }
 
-impl Observations {
+impl ObservabilityConfig {
     pub fn new(settings: &HegelSettings) -> Self {
         let property = settings
             .test_location

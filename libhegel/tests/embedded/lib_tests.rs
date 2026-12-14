@@ -251,7 +251,7 @@ fn engine_suspending_without_an_offer_becomes_a_run_error() {
     let exchange = Arc::new(CaseExchange::new());
     let engine: EngineFuture = Box::pin(std::future::pending());
     let run = Box::into_raw(Box::new(HegelRun {
-        observations: observability::Observations::new(&HegelSettings::from_settings(
+        observations: observability::ObservabilityConfig::new(&HegelSettings::from_settings(
             Settings::default(),
         )),
         engine: Some(engine),
@@ -358,7 +358,7 @@ fn every_run_error_maps_to_its_kind_through_the_abi() {
         let expected_message = error.to_string();
         let engine: EngineFuture = Box::pin(async move { Err(error) });
         let run = Box::into_raw(Box::new(HegelRun {
-            observations: observability::Observations::new(&HegelSettings::from_settings(
+            observations: observability::ObservabilityConfig::new(&HegelSettings::from_settings(
                 Settings::default(),
             )),
             engine: Some(engine),
@@ -441,7 +441,7 @@ fn internal_run_error_surfaces_through_run_result_error() {
         ))
     });
     let run = Box::into_raw(Box::new(HegelRun {
-        observations: observability::Observations::new(&HegelSettings::from_settings(
+        observations: observability::ObservabilityConfig::new(&HegelSettings::from_settings(
             Settings::default(),
         )),
         engine: Some(engine),
