@@ -7,6 +7,7 @@ pub mod blob;
 pub mod core;
 pub(crate) mod counterexample;
 pub mod data_source;
+pub(crate) mod data_tree;
 pub mod database;
 pub mod draws;
 pub(crate) mod exec_cache;

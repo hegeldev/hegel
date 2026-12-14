@@ -183,18 +183,15 @@ fn int_node(value: i128) -> ChoiceNode {
     )
 }
 
-/// The flat cache keys on exact realized values, so a proposal longer than
-/// a recorded conclusion is a miss and executes — the trailing-unread
-/// serving the tree did is a deliberately accepted loss (measured over the
-/// suite, its serves were almost all exact repeats).
 #[test]
-fn cached_test_function_executes_a_proposal_longer_than_a_known_conclusion() {
+fn cached_test_function_serves_a_proposal_longer_than_a_known_conclusion() {
     with_counting_ctx(
         |ds| match rbool(ds) {
             Ok(_) => TestCaseResult::Valid,
             Err(()) => TestCaseResult::Overrun,
         },
         async |ctx, count| {
+            ctx.exchange.set_phase(Some(Phase::Shrink));
             let known = [ChoiceValue::Boolean(false)];
             ctx.cached_test_function(&known, None, 0).await.unwrap();
             assert_eq!(count.get(), 1);
@@ -208,7 +205,11 @@ fn cached_test_function_executes_a_proposal_longer_than_a_known_conclusion() {
                 .await
                 .unwrap();
             assert_eq!(run.status, Status::Valid);
-            assert_eq!(count.get(), 2, "a longer proposal is not an exact repeat");
+            assert_eq!(
+                count.get(),
+                1,
+                "the unread suffix does not require a new execution"
+            );
             assert_eq!(run.nodes.len(), 1);
         },
     );
@@ -235,11 +236,8 @@ fn cached_test_function_executes_novel_then_serves_repeat() {
     );
 }
 
-/// The tree predicted an overrun for a truncated known path without running
-/// the body; the flat cache does not record overruns, so the truncated
-/// replay executes every time.
 #[test]
-fn cached_test_function_executes_a_truncated_known_path_to_overrun() {
+fn cached_test_function_predicts_overrun_for_truncated_known_path() {
     with_counting_ctx(
         |ds| {
             if rbool(ds).is_err() {
@@ -251,29 +249,27 @@ fn cached_test_function_executes_a_truncated_known_path_to_overrun() {
             TestCaseResult::Valid
         },
         async |ctx, count| {
+            ctx.exchange.set_phase(Some(Phase::Shrink));
             let full = [ChoiceValue::Boolean(false), ChoiceValue::Boolean(true)];
             let first = ctx.cached_test_function(&full, None, 0).await.unwrap();
             assert_eq!(first.status, Status::Valid);
             assert_eq!(count.get(), 1);
 
             let truncated = [ChoiceValue::Boolean(false)];
-            let overrun = ctx.cached_test_function(&truncated, None, 0).await.unwrap();
-            assert_eq!(overrun.status, Status::EarlyStop);
-            assert_eq!(count.get(), 2);
+            let predicted = ctx.cached_test_function(&truncated, None, 0).await.unwrap();
+            assert_eq!(predicted.status, Status::EarlyStop);
+            assert_eq!(count.get(), 1, "a predicted overrun must not run the body");
+            assert_eq!(predicted.nodes.len(), 1);
 
             let again = ctx.cached_test_function(&truncated, None, 0).await.unwrap();
             assert_eq!(again.status, Status::EarlyStop);
-            assert_eq!(
-                count.get(),
-                3,
-                "an overrun concluded nothing and is never served"
-            );
+            assert_eq!(count.get(), 1);
         },
     );
 }
 
 #[test]
-fn cached_test_function_probe_executes_a_truncated_prefix_with_continuation() {
+fn cached_test_function_probe_executes_past_a_predicted_overrun() {
     with_counting_ctx(
         |ds| {
             if rbool(ds).is_err() {
@@ -285,6 +281,7 @@ fn cached_test_function_probe_executes_a_truncated_prefix_with_continuation() {
             TestCaseResult::Valid
         },
         async |ctx, count| {
+            ctx.exchange.set_phase(Some(Phase::Shrink));
             let full = [ChoiceValue::Boolean(false), ChoiceValue::Boolean(true)];
             ctx.cached_test_function(&full, None, 0).await.unwrap();
             assert_eq!(count.get(), 1);
@@ -302,9 +299,10 @@ fn cached_test_function_probe_executes_a_truncated_prefix_with_continuation() {
 }
 
 #[test]
-fn cached_test_function_serves_interesting_from_cache_with_origin_and_spans() {
+fn cached_test_function_serves_interesting_from_tree_with_origin_and_spans() {
     with_counting_ctx(
         |ds| {
+            ds.target_observation(3.5, "score").unwrap();
             ds.start_span(7).unwrap();
             let b = rbool(ds);
             ds.stop_span(false).unwrap();
@@ -315,6 +313,7 @@ fn cached_test_function_serves_interesting_from_cache_with_origin_and_spans() {
             }
         },
         async |ctx, count| {
+            ctx.exchange.set_phase(Some(Phase::Shrink));
             let choices = [ChoiceValue::Boolean(true)];
 
             let first = ctx.cached_test_function(&choices, None, 0).await.unwrap();
@@ -330,6 +329,8 @@ fn cached_test_function_serves_interesting_from_cache_with_origin_and_spans() {
                 "an interesting repeat must be served from the cache, not re-run"
             );
             assert_eq!(second.origin, first.origin);
+            assert_eq!(second.target_observations["score"], 3.5);
+            assert_eq!(second.spans, first.spans);
             assert_eq!(second.spans.len(), 2, "outer span plus the per-draw span");
             assert_eq!(second.spans[0].label, 7);
             assert_eq!(second.spans[0].start, 0);
@@ -342,7 +343,7 @@ fn cached_test_function_serves_interesting_from_cache_with_origin_and_spans() {
 
 /// Stateful bodies realize their draws through cloned streams; the cache
 /// keys clones by child values, so an exact repeat of a clone-bearing
-/// conclusion is served like any other. The tree declined these.
+/// conclusion is served like any other.
 #[test]
 fn a_repeated_stateful_probe_is_served() {
     with_counting_ctx(
@@ -358,6 +359,7 @@ fn a_repeated_stateful_probe_is_served() {
             }
         },
         async |ctx, count| {
+            ctx.exchange.set_phase(Some(Phase::Shrink));
             let clone = ChoiceValue::Clone(alloc::sync::Arc::new(
                 crate::native::core::CloneRecord::from_values(vec![ChoiceValue::Integer(
                     BigInt::from(500),
@@ -9814,6 +9816,77 @@ fn debug_profile_attributes_misaligned_replays_to_the_pass_that_ran_them() {
                 misaligned
             );
             assert!(pass_counts.windows(2).all(|pair| pair[0].0 >= pair[1].0));
+        },
+    );
+}
+
+#[test]
+fn the_choice_tree_is_only_recorded_and_consulted_during_shrinking() {
+    with_counting_ctx(
+        |ds| match rbool(ds) {
+            Ok(_) => TestCaseResult::Valid,
+            Err(()) => TestCaseResult::Overrun,
+        },
+        async |ctx, count| {
+            let known = [ChoiceValue::Boolean(false)];
+            let longer = [ChoiceValue::Boolean(false), ChoiceValue::Boolean(true)];
+            ctx.exchange.set_phase(Some(Phase::Generate));
+            ctx.generating = true;
+            ctx.cached_test_function(&known, None, 0).await.unwrap();
+            assert!(ctx.shrink_tree.is_none());
+            ctx.generating = false;
+            ctx.exchange.set_phase(Some(Phase::Shrink));
+            ctx.cached_test_function(&longer, None, 0).await.unwrap();
+            assert_eq!(count.get(), 2);
+            ctx.cached_test_function(&longer, None, 0).await.unwrap();
+            assert_eq!(count.get(), 2);
+            let key = serialize_choices(&known).unwrap();
+            assert!(ctx.exec_cache.seen(&key));
+            assert!(ctx.exec_cache.serve(&key).is_none());
+            ctx.exchange.set_phase(Some(Phase::Reuse));
+            ctx.cached_test_function(&longer, None, 0).await.unwrap();
+            assert_eq!(count.get(), 3);
+        },
+    );
+}
+
+#[test]
+fn shrink_replay_ignores_reuse_cache_and_reconstructs_zero_width_spans() {
+    with_counting_ctx(
+        |ds| {
+            ds.start_span(10).unwrap();
+            ds.start_span(11).unwrap();
+            ds.stop_span(true).unwrap();
+            rbool(ds).unwrap();
+            ds.start_span(12).unwrap();
+            ds.stop_span(false).unwrap();
+            ds.stop_span(false).unwrap();
+            ds.start_span(13).unwrap();
+            ds.stop_span(false).unwrap();
+            TestCaseResult::Valid
+        },
+        async |ctx, count| {
+            let choices = [ChoiceValue::Boolean(true)];
+            ctx.exchange.set_phase(Some(Phase::Reuse));
+            ctx.cached_test_function(&choices, None, 0).await.unwrap();
+            assert!(
+                ctx.exec_cache
+                    .serve(&serialize_choices(&choices).unwrap())
+                    .is_some()
+            );
+            ctx.exchange.set_phase(Some(Phase::Shrink));
+            let executed = ctx.cached_test_function(&choices, None, 0).await.unwrap();
+            assert_eq!(count.get(), 2);
+            let hit = ctx.cached_test_function(&choices, None, 0).await.unwrap();
+            assert_eq!(count.get(), 2);
+            assert_eq!(hit.spans, executed.spans);
+            assert!(hit.spans[1].discarded);
+            assert_eq!(hit.spans.last().unwrap().parent, None);
+            ctx.nd_flip();
+            assert!(ctx.shrink_tree.is_none());
+            ctx.cached_test_function(&choices, None, 0).await.unwrap();
+            assert_eq!(count.get(), 3);
+            assert!(ctx.shrink_tree.is_none());
         },
     );
 }

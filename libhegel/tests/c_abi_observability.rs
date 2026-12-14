@@ -325,8 +325,8 @@ fn observations_include_notes_features_status_and_run_statistics() {
 
   - during shrink phase ([elapsed] seconds):
     - Typical runtimes: [runtime]
-    - 0 passing, 1 failing, and 9 invalid test cases
-    - Tried 10 shrinks of which 0 were successful
+    - 0 passing, 1 failing, and 0 invalid test cases
+    - Tried 1 shrinks of which 0 were successful
 
   - Highest target scores:
                   -1  (label="")

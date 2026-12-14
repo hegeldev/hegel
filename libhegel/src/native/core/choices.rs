@@ -940,6 +940,7 @@ pub enum ChoiceValue {
 /// consumers never have to re-prove it.
 #[derive(Debug)]
 pub struct RealizedStream {
+    pub(crate) span_events: Vec<super::state::SpanBoundary>,
     nodes: Vec<ChoiceNode>,
     spans: Vec<Span>,
     /// Cached [`flattened_len`] of the children, so sort-key comparison of
@@ -953,6 +954,7 @@ impl RealizedStream {
     pub fn new(nodes: Vec<ChoiceNode>, spans: Vec<Span>) -> Self {
         let flat_len = flattened_len(&nodes);
         RealizedStream {
+            span_events: Vec::new(),
             nodes,
             spans,
             flat_len,
