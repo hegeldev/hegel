@@ -10,6 +10,7 @@ import sys
 import threading
 from collections import defaultdict
 from time import perf_counter as _perf_counter
+from time import time
 from types import FrameType
 from typing import Any
 
@@ -17,6 +18,7 @@ from hegel import _native
 from hegel.observability import PredicateCounts, _predicates_to_json
 from hegel.pretty import pretty_repr
 
+_imported_at = time()
 _gc_start = 0.0
 _gc_cumulative_time = 0.0
 _gc_lock = threading.Lock()
@@ -91,7 +93,8 @@ def _to_jsonable(value: Any, seen: frozenset[int]) -> Any:
 
 
 class _Observation:
-    def __init__(self) -> None:
+    def __init__(self, *, record_case: bool) -> None:
+        self.record_case = record_case
         with _gc_lock:
             if _gc_callback not in gc.callbacks:
                 gc.callbacks.insert(0, _gc_callback)
@@ -125,13 +128,18 @@ class _Observation:
             return key
 
     def record(self, key: str, value: Any) -> None:
-        self.arguments[key] = _to_jsonable(value, frozenset())
+        if self.record_case:
+            self.arguments[key] = _to_jsonable(value, frozenset())
 
     def submit(self, handle: _native.TestCase) -> None:
+        if not self.record_case:
+            handle.set_observation_data("{}", json.dumps({"timing": self.timing}, allow_nan=False))
+            return
         self.timing["overall:gc"] = gc_cumulative_time() - self.gc_start_time
         argv = [_utf8(arg) for arg in sys.argv]
         metadata = {
             "sys.argv": argv,
+            "imported_at": _imported_at,
             "timing": self.timing,
             "predicates": _predicates_to_json(self.predicates),
             **self.metadata,

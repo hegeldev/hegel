@@ -47,7 +47,7 @@ class ObservationMetadata:
     os_getpid: int
     imported_at: float
     data_status: int
-    phase: str
+    phase: str | None
     interesting_origin: str | None
     status_reason_location: str | None
     choice_nodes: list[dict[str, Any]] | None

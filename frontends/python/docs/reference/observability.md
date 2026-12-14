@@ -37,7 +37,15 @@ datasette serve testcases.db
 The equivalent {doc}`setting <settings>` is `observability=True`. To write
 to a different directory, set `observability` to a directory path.
 By default, `observability_phases` includes `generate` and `target`.
-Include `shrink` to record shrink attempts. Failure replays are never recorded.
+Include `shrink` to record shrink attempts. Each reproduced final failure gets a separate
+record with `how_generated` set to `minimal failing test case` and `metadata.phase`
+set to `None`, even when shrinking is excluded. Other replays and blob
+reproductions are excluded.
+
+Run statistics include draw times from all search phases, including phases
+omitted from the case records. Draw time includes the generator's calls into
+libhegel. Hegel reports garbage collection separately. Final failures do
+not add to the search counts or timings.
 
 ### Collecting more information
 
@@ -142,8 +150,8 @@ JSON keys `sys.argv` and `os.getpid()`.
 | `backend` | `object` | Backend-specific observations, if available. |
 | `sys.argv` | `array` | The result of `sys.argv`. |
 | `os.getpid()` | `integer` | The result of `os.getpid()`. |
-| `imported_at` | `number` | The Unix timestamp when libhegel was loaded. |
-| `phase` | `string` | The Hegel `Phase` this test case was generated in. |
+| `imported_at` | `number` | The Unix timestamp when the Python observability module was imported. |
+| `phase` | `string` or `null` | The search phase, or `null` for a final failure. |
 | `data_status` | `0`, `1`, `2`, `3` | The internal status of this test case. Early stop = 0, invalid = 1, valid = 2, interesting = 3. |
 | `interesting_origin` | `string`, `null` | The failure identifier for failing tests, if known. |
 | `status_reason_location` | `string`, `null` | A `filename:lineno` location for the `status_reason` of this test case, if known - for example the location of a failing `tc.assume()` call, the `.filter()` call whose predicate rejected the last drawn value, or the exception for failing tests. |

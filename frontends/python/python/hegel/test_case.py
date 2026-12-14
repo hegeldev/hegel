@@ -200,14 +200,16 @@ class TestCase:
         if explicit is not None:
             return explicit.draw(self, generator, draw_name)
         display = self._allocate_display_name(draw_name)
+        observation = self._global.observation
         if display is None:
+            if observation is not None:
+                return self._observed_draw(generator, observation, draw_name.name, _UNREPORTED)
             return self.draw_and_print(generator, _UNREPORTED)
         self._printing_depth += 1
         try:
             printer = self._with_printer()
             with printer.speculate() as speculation:
                 printer.text(f"{display}{separator}")
-                observation = self._global.observation
                 if observation is None:
                     value = self.draw_and_print(generator, printer)
                 else:

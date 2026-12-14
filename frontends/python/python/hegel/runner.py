@@ -216,7 +216,9 @@ def _run_test_case(handle: _native.TestCase, test_fn: Callable[[TestCase], Any])
     wants_output = handle.wants_output()
     wants_detail = handle.wants_detail()
     tc = TestCase(handle, wants_output)
-    observation = _Observation() if handle.wants_observation() else None
+    observation = (
+        _Observation(record_case=handle.wants_observation()) if handle.wants_draw_time() else None
+    )
     tc._global.observation = observation
     outcome = _CaseOutcome(_native.STATUS_VALID, None, None, wants_output)
     try:

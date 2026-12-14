@@ -300,6 +300,14 @@ impl TestCase {
         Ok(out)
     }
 
+    fn wants_draw_time(&self) -> PyResult<bool> {
+        let mut out = false;
+        with_ctx(|ctx| {
+            check(unsafe { c::hegel_test_case_wants_draw_time(ctx, self.tc(), &mut out) })
+        })?;
+        Ok(out)
+    }
+
     fn wants_observation(&self) -> PyResult<bool> {
         let mut out = false;
         with_ctx(|ctx| {

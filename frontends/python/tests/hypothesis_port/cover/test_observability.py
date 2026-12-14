@@ -265,6 +265,25 @@ def test_assume_in_map_has_status_reason_location():
         )
 
 
+def test_filtered_search_still_times_draws_and_records_the_final_failure():
+    records = []
+
+    @hegel.test(seed=42, observability_phases=[])
+    def fails(tc):
+        x = tc.draw(gs.integers(0, 100))
+        assert x < 10
+
+    with hegel.observe(records.append), pytest.raises(AssertionError):
+        fails()
+    final, info = records
+    assert final.how_generated == "minimal failing test case"
+    assert final.metadata.phase is None
+    assert final.arguments == {"x": 10}
+    assert final.timing["generate:x"] >= 0
+    assert "during generate phase" in info.content
+    assert "during shrink phase" in info.content
+
+
 def test_minimal_failing_observation():
     records = []
 

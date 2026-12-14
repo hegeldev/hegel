@@ -109,11 +109,11 @@
             },
             "imported_at": {
               "type": "number",
-              "description": "The Unix timestamp when libhegel was loaded."
+              "description": "The Unix timestamp when the Python observability module was imported."
             },
             "phase": {
-              "type": "string",
-              "description": "The Hegel `Phase` this test case was generated in."
+              "type": ["string", "null"],
+              "description": "The search phase, or null for a final failure."
             },
             "data_status": {
               "type": "number",
