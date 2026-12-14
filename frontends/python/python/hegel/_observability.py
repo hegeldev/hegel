@@ -41,7 +41,12 @@ def gc_cumulative_time() -> float:
 
 
 def non_gc_time() -> float:
-    return _perf_counter() - gc_cumulative_time()
+    # GC between the two readings could otherwise produce a negative duration.
+    while True:
+        before = gc_cumulative_time()
+        now = _perf_counter()
+        if before == gc_cumulative_time():
+            return now - before
 
 
 def _utf8(text: str) -> str:

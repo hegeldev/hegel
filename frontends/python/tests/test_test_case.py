@@ -155,6 +155,14 @@ def test_observed_gc_time_excludes_collection_from_draws(monkeypatch):
     assert timing["generate:x"] == 2
 
 
+def test_non_gc_time_retries_when_collection_finishes_between_readings(monkeypatch):
+    gc_times = iter([1.0, 4.0, 4.0, 4.0])
+    clock = iter([10.0, 14.0])
+    monkeypatch.setattr(_observability, "gc_cumulative_time", gc_times.__next__)
+    monkeypatch.setattr(_observability, "_perf_counter", clock.__next__)
+    assert _observability.non_gc_time() == 10.0
+
+
 def test_gc_timer_ignores_collection_if_start_hits_recursion_limit(monkeypatch):
     def overflow():
         raise RecursionError
