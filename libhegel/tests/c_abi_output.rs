@@ -339,6 +339,14 @@ fn output_calls_validate_their_arguments() {
             HEGEL_E_INVALID_HANDLE
         );
         assert_eq!(
+            hegel_c::hegel_test_case_wants_draw_time(ctx, tc, ptr::null_mut()),
+            HEGEL_E_INVALID_ARG
+        );
+        assert_eq!(
+            hegel_c::hegel_test_case_wants_draw_time(ctx, ptr::null(), &mut wants),
+            HEGEL_E_INVALID_HANDLE
+        );
+        assert_eq!(
             hegel_c::hegel_test_case_wants_observation(ctx, tc, ptr::null_mut()),
             HEGEL_E_INVALID_ARG
         );

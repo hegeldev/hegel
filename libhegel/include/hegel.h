@@ -2723,6 +2723,18 @@ hegel_result_t hegel_test_case_wants_detail(hegel_context_t *ctx,
                                             bool *out_wants_detail);
 
 /*
+ Whether the frontend must time draws, even if the phase is excluded
+ from case records. When true, supply `generate:<name>` timings through
+ `hegel_test_case_set_observation_metadata` before completing a case
+ that made draws. Cases without draws need no timing.
+
+ Returns `HEGEL_OK` or `HEGEL_E_INVALID_ARG` for a NULL output pointer.
+ */
+hegel_result_t hegel_test_case_wants_draw_time(hegel_context_t *ctx,
+                                               const hegel_test_case_t *tc,
+                                               bool *out_wants_draw_time);
+
+/*
  Writes into `*out_wants_observation` whether the engine will record this
  test case for observability, so the frontend should collect its
  arguments for `hegel_test_case_set_observation_data`. It depends on the
@@ -4269,7 +4281,7 @@ hegel_result_t hegel_test_case_set_observation_data(hegel_context_t *ctx,
                                                     hegel_string_t arguments);
 
 /*
- Supply optional JSON fields known to the caller for the current observation.
+ Supply frontend fields for the current observation. See `hegel_test_case_wants_draw_time`.
  Supply `sys.argv` as the host's ordered array of argument strings,
  including empty arguments. It defaults to an empty array. Supply the
  frontend import time in seconds as `imported_at`. It defaults to the
@@ -4282,7 +4294,7 @@ hegel_result_t hegel_test_case_set_observation_data(hegel_context_t *ctx,
  `unsatisfied` counts. `backend` is a JSON object.
  Call before marking the case complete. Each successful call replaces the
  previous metadata. Unknown fields are rejected. In an observed run the
- engine parses it for every case, recorded or not, because the run
+ engine parses it for every search case, recorded or not, because the run
  statistics take each case's draw time from its `generate:<name>`
  timings. When observability is disabled, the engine skips parsing the
  object.
@@ -4744,6 +4756,8 @@ hegel_result_t hegel_note(hegel_context_t *ctx, hegel_test_case_t *tc, hegel_str
  - the status is `HEGEL_STATUS_INTERESTING` and `origin` is NULL or empty;
  - `summary` is NULL or empty while it is required, or contains a newline;
  - `detail` is NULL or empty while it is required;
+ - the case drew values while `hegel_test_case_wants_draw_time` was true
+   and the frontend supplied no `generate:<name>` timing;
  - a string is not valid UTF-8, or the status is unknown.
 
  A rejected call completes nothing: the test case stays in flight, so

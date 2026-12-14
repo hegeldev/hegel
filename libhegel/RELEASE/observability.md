@@ -26,7 +26,9 @@ says whether the candidate was a full choice sequence or a prefix the test
 extended (`kind`), whether the test's choices drifted from the candidate
 (`misaligned`), and whether the shrinker adopted the result (`accepted`).
 `hegel_test_case_wants_observation` tells a frontend whether to send a test
-case's arguments.
+case's arguments. When `hegel_test_case_wants_draw_time` is true, frontends
+must supply `generate:<name>` timings even for filtered phases. Completing
+a case that drew values without timing returns `HEGEL_E_INVALID_ARG`.
 
 Set `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES=1` to include choice nodes
 and spans in observed cases. Any other value leaves them disabled.

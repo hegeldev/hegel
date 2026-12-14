@@ -177,13 +177,9 @@ pub struct EngineObservationData {
     status: Status,
     events: Vec<(String, Option<f64>)>,
     targets: crate::native::HashMap<String, f64>,
-    pub(crate) drawtime: f64,
 }
 
-pub(crate) fn collect_engine_data(
-    handle: &NativeTestCaseHandle,
-    drawtime: f64,
-) -> EngineObservationData {
+pub(crate) fn collect_engine_data(handle: &NativeTestCaseHandle) -> EngineObservationData {
     let targets = NativeDataSource::take_target_observations(handle);
     let events = NativeDataSource::take_events(handle);
     let (status, origin) = handle
@@ -198,7 +194,6 @@ pub(crate) fn collect_engine_data(
         status,
         events,
         targets,
-        drawtime,
     }
 }
 
@@ -279,20 +274,15 @@ impl TestCaseObservation {
 
     pub fn finish(&mut self, family: &FamilyShared) {
         let elapsed = family.started.map_or(0.0, |t| t.elapsed().as_secs_f64());
-        if self.phase.is_none() && !self.should_record {
-            return;
-        }
         let observed = family.ds.observation();
-        let (mut frontend_drawtime, mut other_time) = (None, 0.);
+        let (mut drawtime, mut other_time) = (0., 0.);
         for (key, &seconds) in &self.frontend.timing {
             if key.starts_with("generate:") {
-                *frontend_drawtime.get_or_insert(0.) += seconds;
+                drawtime += seconds;
             } else if key != "execute:test" {
                 other_time += seconds;
             }
         }
-        // Host generation timings already include the engine draws they invoke.
-        let drawtime = frontend_drawtime.unwrap_or(observed.drawtime);
         if self.phase.is_none() {
             let Some(origin) = observed.origin.clone() else {
                 return;

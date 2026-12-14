@@ -120,7 +120,9 @@ fn records_observing(
                 tc,
                 metadata.as_str().into(),
             ));
-            if collect {
+            let mut timed = false;
+            ok(hegel_test_case_wants_draw_time(ctx, tc, &mut timed));
+            if collect && timed {
                 for invalid in [
                     "[]",
                     r#"{"sys.argv":"--profile team"}"#,
@@ -511,6 +513,58 @@ fn independent_callbacks_on_concurrent_runs() {
         }
         scope.spawn(|| records(HEGEL_STATUS_VALID, false));
     });
+}
+
+#[test]
+fn missing_draw_time_is_an_error_even_for_filtered_cases() {
+    unsafe {
+        let ctx = hegel_context_new();
+        let settings = make_settings_no_db(ctx);
+        ok(hegel_settings_set_observability_phases(ctx, settings, 0));
+        let run = start(ctx, settings);
+        let printed = Printed::default();
+        let (callback, data) = printed.sink();
+        ok(hegel_run_set_observability_callback(
+            ctx, run, callback, data,
+        ));
+        let tc = next_case(ctx, run);
+        let mut wants = false;
+        ok(hegel_test_case_wants_draw_time(ctx, tc, &mut wants));
+        assert!(wants);
+        ok(hegel_test_case_wants_observation(ctx, tc, &mut wants));
+        assert!(!wants);
+        let mut value = false;
+        ok(hegel_generate_boolean(
+            ctx, tc, 0.5, false, false, &mut value,
+        ));
+        let complete = || {
+            hegel_mark_complete(
+                ctx,
+                tc,
+                HEGEL_STATUS_VALID as u32,
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+            )
+        };
+        assert_eq!(complete(), HEGEL_E_INVALID_ARG);
+        ok(hegel_test_case_set_observation_metadata(
+            ctx,
+            tc,
+            r#"{"timing":{"execute:test":1}}"#.into(),
+        ));
+        assert_eq!(complete(), HEGEL_E_INVALID_ARG);
+        ok(hegel_test_case_set_observation_metadata(
+            ctx,
+            tc,
+            r#"{"timing":{"generate:x":0}}"#.into(),
+        ));
+        ok(complete());
+        ok(hegel_test_case_free(ctx, tc));
+        ok(hegel_run_free(ctx, run));
+        ok(hegel_settings_free(ctx, settings));
+        ok(hegel_context_free(ctx));
+    }
 }
 
 #[test]
@@ -1007,6 +1061,15 @@ fn shrink_records_carry_the_shrinkers_verdict() {
             } else {
                 HEGEL_STATUS_VALID
             };
+            let mut timed = false;
+            ok(hegel_test_case_wants_draw_time(ctx, tc, &mut timed));
+            if timed {
+                ok(hegel_test_case_set_observation_metadata(
+                    ctx,
+                    tc,
+                    r#"{"timing":{"generate:x":0.001}}"#.into(),
+                ));
+            }
             let arguments = json!({"x": x}).to_string();
             ok(hegel_test_case_set_observation_data(
                 ctx,
