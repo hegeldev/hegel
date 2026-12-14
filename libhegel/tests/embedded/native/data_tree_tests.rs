@@ -611,6 +611,8 @@ fn splitting_a_path_preserves_spans_and_both_conclusions() {
             let path = &tree.root.path;
             assert_eq!(path.len(), 4);
             assert!(Arc::ptr_eq(&path[0].kind, &path[1].kind));
+            assert!(Arc::ptr_eq(&path[0].events, &path[1].events));
+            assert!(Arc::ptr_eq(&path[1], &path[2]));
         }
     }
     assert_eq!(tree.root.path.len(), 2);
@@ -692,6 +694,22 @@ fn interned_constraints_preserve_signed_zero_and_alphabet_equality() {
 }
 
 #[test]
+fn clearing_the_intern_pool_keeps_old_steps_replayable() {
+    let mut tree = DataTree::default();
+    let nodes: Vec<_> = (0..=5000).map(|v| int_node(0, 5000, v)).collect();
+    record_tree(&mut tree, &nodes, Status::Valid);
+    assert!(tree.pool.steps.len() < nodes.len());
+    let choices: Vec<_> = nodes.iter().map(ChoiceNode::value).collect();
+    assert_eq!(
+        tree.simulate_full(&choices, None, 0)
+            .unwrap()
+            .unwrap()
+            .nodes,
+        nodes
+    );
+}
+
+#[test]
 fn an_unseen_branch_requires_execution() {
     let mut tree = DataTree::default();
     for v in [0, 1] {
@@ -707,4 +725,38 @@ fn a_forced_clone_cannot_be_resolved_as_a_primitive() {
     node.was_forced = true;
     record_tree(&mut tree, core::slice::from_ref(&node), Status::Valid);
     assert_eq!(simulate(&tree, &[node.value()]), None);
+}
+
+#[test]
+fn updating_shared_events_only_changes_the_recorded_position() {
+    let mut tree = DataTree::default();
+    let nodes = [bool_node(true), bool_node(true)];
+    record_tree(&mut tree, &nodes, Status::Valid);
+    let span = Span {
+        start: 1,
+        end: 2,
+        label: 10,
+        depth: 0,
+        parent: None,
+        discarded: false,
+    };
+    tree.record_path(
+        &nodes,
+        core::slice::from_ref(&span),
+        &[SpanBoundary::Open(0), SpanBoundary::Close(0)],
+        Some(Conclusion {
+            status: Status::Valid,
+            origin: None,
+            target_observations: HashMap::default(),
+        }),
+    );
+    let run = tree
+        .simulate_full(
+            &[ChoiceValue::Boolean(true), ChoiceValue::Boolean(true)],
+            None,
+            0,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.spans, [span]);
 }

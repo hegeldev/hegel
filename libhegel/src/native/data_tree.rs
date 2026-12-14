@@ -11,6 +11,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum SpanEvent {
     Open { label: u64 },
     Close { discarded: bool },
@@ -31,6 +32,8 @@ pub(super) struct DataTree {
 #[derive(Default)]
 struct Pool {
     kinds: HashSet<Arc<ChoiceKind>>,
+    steps: HashSet<Arc<Step>>,
+    events: HashSet<Arc<[SpanEvent]>>,
 }
 
 fn intern<T: ?Sized + Eq + core::hash::Hash>(
@@ -48,20 +51,21 @@ fn intern<T: ?Sized + Eq + core::hash::Hash>(
     shared
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Step {
     kind: Arc<ChoiceKind>,
     value: ChoiceValue,
     forced: bool,
-    events: Vec<SpanEvent>,
+    events: Arc<[SpanEvent]>,
 }
 
 #[derive(Default)]
 struct TreeNode {
-    path: Vec<Step>,
+    path: Vec<Arc<Step>>,
     kind: Option<Arc<ChoiceKind>>,
     forced: bool,
     children: HashMap<ChoiceValue, Box<TreeNode>>,
-    span_events: Vec<SpanEvent>,
+    span_events: Arc<[SpanEvent]>,
     conclusion: Option<Conclusion>,
     clone_subtree: Option<Box<TreeNode>>,
     disabled: bool,
@@ -123,9 +127,9 @@ impl TreeNode {
         let branch = child.path.swap_remove(offset);
         self.path = core::mem::replace(&mut child.path, tail);
         self.path.shrink_to_fit();
-        self.kind = Some(branch.kind);
+        self.kind = Some(Arc::clone(&branch.kind));
         self.forced = branch.forced;
-        self.children.insert(branch.value, Box::new(child));
+        self.children.insert(branch.value.clone(), Box::new(child));
     }
 
     fn record_path(
@@ -155,16 +159,18 @@ impl TreeNode {
             })
             .peekable();
         let mut offset = 0;
+        let mut pending = Vec::new();
         for pos in 0..=nodes.len() {
             // An overrun describes the prefix but not what happens at
             // the next draw. Preserve any complete run's events there.
             if pos == nodes.len() && conclusion.is_none() {
                 return;
             }
-            let mut span_events = Vec::new();
+            pending.clear();
             while let Some((_, ev)) = events.next_if(|(i, _)| *i == pos) {
-                span_events.push(ev);
+                pending.push(ev);
             }
+            let span_events = intern(&mut pool.events, pending.as_slice());
             let kind = nodes.get(pos).map(ChoiceNode::kind);
             if let Some(step) = current.path.get_mut(offset) {
                 if nodes.get(pos).is_some_and(|node| {
@@ -172,7 +178,9 @@ impl TreeNode {
                         && step.forced == node.was_forced
                         && node.data.value_ref() == step.value
                 }) {
-                    step.events = span_events;
+                    if !Arc::ptr_eq(&step.events, &span_events) && step.events != span_events {
+                        Arc::make_mut(step).events = span_events;
+                    }
                     offset += 1;
                     continue;
                 }
@@ -210,12 +218,15 @@ impl TreeNode {
                         .count();
                     current.path.reserve_exact(len);
                 }
-                current.path.push(Step {
-                    kind,
-                    value: node.value(),
-                    forced: node.was_forced,
-                    events: span_events,
-                });
+                current.path.push(intern(
+                    &mut pool.steps,
+                    Step {
+                        kind,
+                        value: node.value(),
+                        forced: node.was_forced,
+                        events: span_events,
+                    },
+                ));
                 offset += 1;
                 continue;
             }
