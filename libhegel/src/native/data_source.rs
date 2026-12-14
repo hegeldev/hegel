@@ -607,14 +607,13 @@ impl DataSource for NativeDataSource {
         self.draw_nanos = Some(Arc::new(AtomicU64::new(0)));
     }
 
-    fn observation(&self, choices: bool) -> crate::observability::EngineObservationData {
+    fn observation(&self) -> crate::observability::EngineObservationData {
         let nanos = self
             .draw_nanos
             .as_ref()
             .map_or(0, |v| v.load(Ordering::Relaxed));
         crate::observability::collect_engine_data(
             &self.inner,
-            choices,
             core::time::Duration::from_nanos(nanos).as_secs_f64(),
         )
     }

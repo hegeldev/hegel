@@ -172,9 +172,7 @@ fn spans_json(spans: &[Span]) -> Value {
 
 pub struct EngineObservationData {
     origin: Option<String>,
-    nodes: Option<Vec<ChoiceNode>>,
-    spans: Option<Vec<Span>>,
-    blob: Option<String>,
+    handle: NativeTestCaseHandle,
     status: Status,
     events: Vec<(String, Option<f64>)>,
     targets: crate::native::HashMap<String, f64>,
@@ -183,7 +181,6 @@ pub struct EngineObservationData {
 
 pub(crate) fn collect_engine_data(
     handle: &NativeTestCaseHandle,
-    include_choices: bool,
     drawtime: f64,
 ) -> EngineObservationData {
     let targets = NativeDataSource::take_target_observations(handle);
@@ -194,22 +191,9 @@ pub(crate) fn collect_engine_data(
         .conclusion()
         .unwrap_or((Status::EarlyStop, None));
     let origin = origin.map(|o| o.0);
-    let nodes = if include_choices || status == Status::Interesting {
-        NativeDataSource::take_nodes(handle)
-    } else {
-        Vec::new()
-    };
-    let blob = if status == Status::Interesting && handle.lock().is_recorded() {
-        let choices = nodes.iter().map(|n| n.value()).collect::<Vec<_>>();
-        crate::native::blob::encode_failure(&choices)
-    } else {
-        None
-    };
     EngineObservationData {
+        handle: Arc::clone(handle),
         origin,
-        nodes: include_choices.then_some(nodes),
-        spans: include_choices.then(|| NativeDataSource::take_spans(handle)),
-        blob,
         status,
         events,
         targets,
@@ -279,10 +263,10 @@ impl TestCaseObservation {
 
     pub fn finish(&mut self, family: &FamilyShared) {
         let elapsed = family.started.map_or(0.0, |t| t.elapsed().as_secs_f64());
-        let observed = family.ds.observation(self.include_choices);
         let Some(phase) = self.phase else {
             return;
         };
+        let observed = family.ds.observation();
         let (mut frontend_drawtime, mut other_time) = (None, 0.);
         for (key, &seconds) in &self.frontend.timing {
             if key.starts_with("generate:") {
@@ -326,6 +310,18 @@ impl TestCaseObservation {
         execution_time: f64,
     ) -> Value {
         let frontend = core::mem::take(&mut self.frontend);
+        let handle = &data.handle;
+        let nodes = if self.include_choices || data.status == Status::Interesting {
+            NativeDataSource::take_nodes(handle)
+        } else {
+            Vec::new()
+        };
+        let blob = if data.status == Status::Interesting && handle.lock().is_recorded() {
+            let choices = nodes.iter().map(|n| n.value()).collect::<Vec<_>>();
+            crate::native::blob::encode_failure(&choices)
+        } else {
+            None
+        };
         let mut features = Map::new();
         for (label, score) in &data.targets {
             let key = if label.is_empty() {
@@ -394,7 +390,7 @@ impl TestCaseObservation {
             "timing": timing,
             "metadata": {
                 "traceback": family.output.failure.lock().as_ref().and_then(|f| f.detail.as_deref()),
-                "reproduction_blob": data.blob,
+                "reproduction_blob": blob,
                 "notes": self.notes,
                 "predicates": frontend.predicates,
                 "backend": frontend.backend,
@@ -404,8 +400,8 @@ impl TestCaseObservation {
                 "phase": phase.name(),
                 "interesting_origin": data.origin,
                 "status_reason_location": frontend.status_reason_location,
-                "choice_nodes": data.nodes.as_deref().map(nodes_json),
-                "choice_spans": data.spans.as_deref().map(spans_json),
+                "choice_nodes": self.include_choices.then(|| nodes_json(&nodes)),
+                "choice_spans": self.include_choices.then(|| spans_json(&NativeDataSource::take_spans(handle))),
             }
         });
         #[cfg(not(target_family = "wasm"))]

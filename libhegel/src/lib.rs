@@ -1118,7 +1118,7 @@ impl CaseOutput {
             if let Some(live) = &self.live {
                 live.line(line);
             }
-            if self.capture.is_some() || self.observation.is_some() {
+            if self.capture.is_some() || self.observed() {
                 self.kept.lock().push(line.to_string());
             }
         }
@@ -8917,7 +8917,10 @@ pub unsafe extern "C" fn hegel_note(
     match result {
         Ok(()) => {
             if let Some(case) = &tc.family.output.observation {
-                case.lock().notes.push(text.to_string());
+                let mut case = case.lock();
+                if case.should_record {
+                    case.notes.push(text.to_string());
+                }
             }
             if tc.print_target == PrinterTarget::Main {
                 tc.family.flush_output();

@@ -25,10 +25,10 @@ fn observed_draw_time_excludes_idle_time_between_draws() {
         Ok(())
     })
     .unwrap();
-    let after_draw = ds.observation(false).drawtime;
+    let after_draw = ds.observation().drawtime;
     assert!(after_draw >= 0.003);
     std::thread::sleep(core::time::Duration::from_millis(3));
-    assert_eq!(ds.observation(false).drawtime, after_draw);
+    assert_eq!(ds.observation().drawtime, after_draw);
 }
 
 #[test]

@@ -445,7 +445,7 @@ pub trait DataSource: Send + Sync {
 
     fn enable_draw_timing(&mut self);
 
-    fn observation(&self, choices: bool) -> crate::observability::EngineObservationData;
+    fn observation(&self) -> crate::observability::EngineObservationData;
 
     /// Signal that the test case is complete and report its outcome.
     ///
