@@ -478,7 +478,7 @@ pub(super) fn abort_process() -> ! {
     unsafe { abort() }
 }
 
-pub(crate) fn unix_seconds() -> f64 {
+pub(crate) fn timestamp() -> f64 {
     let ts = rustix::time::clock_gettime(rustix::time::ClockId::Realtime);
     ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
 }

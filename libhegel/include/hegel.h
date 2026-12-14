@@ -4269,9 +4269,9 @@ hegel_result_t hegel_test_case_set_observation_data(hegel_context_t *ctx,
 /*
  Supply optional JSON fields known to the caller for the current observation.
  Supply `sys.argv` as the host's ordered array of argument strings,
- including empty arguments. It defaults to an empty array. On native builds,
- `imported_at` defaults to the Unix timestamp in seconds when the library
- initialized, at process startup or when its containing module loaded.
+ including empty arguments. It defaults to an empty array. Supply the
+ frontend import time in seconds as `imported_at`. It defaults to the
+ timestamp of the first observation that needs the fallback, shared across runs.
 
  `representation`, `status_reason`, and `status_reason_location` are
  strings. `timing` maps labels to nonnegative seconds. Use `generate:<name>`

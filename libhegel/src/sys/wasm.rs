@@ -89,7 +89,7 @@ pub(super) fn park(_word: &AtomicU32, _expected: u32) {}
 
 pub(super) fn unpark(_word: &AtomicU32) {}
 
-pub(crate) fn unix_seconds() -> f64 {
+pub(crate) fn timestamp() -> f64 {
     monotonic_nanos().unwrap_or_default() as f64 * 1e-9
 }
 

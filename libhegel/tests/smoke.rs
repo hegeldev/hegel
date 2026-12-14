@@ -518,12 +518,8 @@ impl Api<'_> {
 }
 
 #[test]
-fn observations_share_the_timestamp_of_the_loaded_library() {
+fn observations_share_a_default_import_timestamp() {
     let lib = unsafe { load() };
-    let loaded_by = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs_f64();
     let a = unsafe { bind(&lib) };
     type SetCallback = unsafe extern "C" fn(
         *mut u8,
@@ -552,7 +548,11 @@ fn observations_share_the_timestamp_of_the_loaded_library() {
         (a.context_free)(ctx);
     }
     assert_eq!(timestamps[0], timestamps[1]);
-    assert!(timestamps[0] > 0.0 && timestamps[0] <= loaded_by);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    assert!(timestamps[0] > 0.0 && timestamps[0] <= now);
 }
 
 #[test]

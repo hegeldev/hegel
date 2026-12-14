@@ -236,28 +236,29 @@ pub(crate) struct TestCaseObservation {
     include_choices: bool,
     pub arguments: Map<String, Value>,
     pub notes: Vec<String>,
-    pub record: Value,
-    exchange: Option<Arc<CaseExchange>>,
+    pub record: Option<Value>,
+    exchange: Arc<CaseExchange>,
 }
 
 impl TestCaseObservation {
     pub fn new(
         phase: Option<Phase>,
         observations: &ObservabilityConfig,
-        exchange: Option<Arc<CaseExchange>>,
+        exchange: Arc<CaseExchange>,
     ) -> Self {
         Self {
             phase,
             should_record: phase.is_some_and(|p| observations.phases.contains(&p)),
-            shrink: exchange
-                .as_ref()
-                .and_then(|exchange| exchange.shrinking.shrink_step())
-                .filter(|_| phase == Some(Phase::Shrink)),
+            shrink: if phase == Some(Phase::Shrink) {
+                exchange.shrinking.shrink_step()
+            } else {
+                None
+            },
             frontend: FrontendObservationData::default(),
             include_choices: *OBSERVABILITY_CHOICES,
             arguments: Map::new(),
             notes: Vec::new(),
-            record: Value::Null,
+            record: None,
             exchange,
         }
     }
@@ -278,28 +279,26 @@ impl TestCaseObservation {
         }
         // Host generation timings already include the engine draws they invoke.
         let drawtime = frontend_drawtime.unwrap_or(observed.drawtime);
-        if let Some(exchange) = self.exchange.as_ref() {
-            if let Some(stats) = exchange.statistics.lock().as_mut() {
-                stats.record(
-                    observed.status,
-                    observed.origin.as_deref(),
-                    elapsed,
-                    drawtime,
-                    &observed.events,
-                    &observed.targets,
-                );
-            }
+        if let Some(stats) = self.exchange.statistics.lock().as_mut() {
+            stats.record(
+                observed.status,
+                observed.origin.as_deref(),
+                elapsed,
+                drawtime,
+                &observed.events,
+                &observed.targets,
+            );
         }
         if !self.should_record {
             return;
         }
-        self.record = self.make_testcase(
+        self.record = Some(self.make_testcase(
             family,
             phase,
             observed,
             elapsed,
             elapsed - drawtime - other_time,
-        );
+        ));
     }
 
     fn make_testcase(
@@ -375,7 +374,7 @@ impl TestCaseObservation {
                 let mut timing = frontend.timing;
                 timing
                     .entry("execute:test".into())
-                    .or_insert((execution_time).max(0.));
+                    .or_insert(execution_time.max(0.));
                 json!(timing)
             }
         };
@@ -450,7 +449,7 @@ impl ObservabilityConfig {
         Self {
             callback: Output::none(),
             property,
-            start: crate::sys::unix_seconds(),
+            start: crate::sys::timestamp(),
             dir: settings
                 .inner
                 .observability
@@ -482,9 +481,6 @@ impl ObservabilityConfig {
         mut record: Value,
         verdict: Option<crate::observability::shrinking::ShrinkVerdict>,
     ) {
-        if record.is_null() {
-            return;
-        }
         let step = record
             .get_mut("metadata")
             .and_then(|metadata| metadata.get_mut("shrink"));
@@ -520,7 +516,7 @@ impl ObservabilityConfig {
             let written = write_record(
                 dir,
                 !self.dir_created,
-                crate::sys::unix_seconds(),
+                crate::sys::timestamp(),
                 _kind,
                 &line,
             );

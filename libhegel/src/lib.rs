@@ -3165,7 +3165,7 @@ pub unsafe extern "C" fn hegel_next_test_case(
             .output
             .observation
             .as_ref()
-            .map(|case| case.lock().record.take());
+            .and_then(|case| case.lock().record.take());
         drop(family);
         return unsafe { advance(run, out_test_case, record) };
     }
@@ -3209,7 +3209,7 @@ unsafe fn advance(
                     let case = observability::TestCaseObservation::new(
                         run.exchange.observed_phase(),
                         &run.observations,
-                        Some(Arc::clone(&run.exchange)),
+                        Arc::clone(&run.exchange),
                     );
                     output.wants_detail |= case.should_record;
                     output.observation = Some(Box::new(Mutex::new(case)));
@@ -3331,7 +3331,9 @@ pub unsafe extern "C" fn hegel_run_free(
         if family.finished.load(Ordering::Acquire) {
             if let Some(case) = &family.output.observation {
                 let record = case.lock().record.take();
-                run.observations.deliver_case(record, None);
+                if let Some(record) = record {
+                    run.observations.deliver_case(record, None);
+                }
             }
         } else {
             family.complete(&TestCaseResult::Valid);
@@ -7713,9 +7715,9 @@ pub unsafe extern "C" fn hegel_test_case_set_observation_data(
 
 /// Supply optional JSON fields known to the caller for the current observation.
 /// Supply `sys.argv` as the host's ordered array of argument strings,
-/// including empty arguments. It defaults to an empty array. On native builds,
-/// `imported_at` defaults to the Unix timestamp in seconds when the library
-/// initialized, at process startup or when its containing module loaded.
+/// including empty arguments. It defaults to an empty array. Supply the
+/// frontend import time in seconds as `imported_at`. It defaults to the
+/// timestamp of the first observation that needs the fallback, shared across runs.
 ///
 /// `representation`, `status_reason`, and `status_reason_location` are
 /// strings. `timing` maps labels to nonnegative seconds. Use `generate:<name>`

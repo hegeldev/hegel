@@ -153,6 +153,7 @@ fn report_groups_phase_outcomes_and_counts_each_event_once_per_case() {
     stats.record(Status::Interesting, Some("third"), 0.001, 0., &[], &targets);
     stats.shrinks = 1;
     stats.enter(None, at(2500));
+    stats.record(Status::Valid, None, 1., 1., &[], &targets);
     assert_eq!(
         stats.describe(None, at(3250)),
         r#"  - during reuse phase (0.2500 seconds):
@@ -260,7 +261,9 @@ fn generate_and_target_cases_are_recorded_by_default() {
         Some(Phase::Target),
         Some(Phase::Shrink),
     ] {
-        let recorded = TestCaseObservation::new(phase, &observations, None).should_record;
+        let recorded =
+            TestCaseObservation::new(phase, &observations, Arc::new(CaseExchange::new()))
+                .should_record;
         assert_eq!(
             recorded,
             matches!(phase, Some(Phase::Generate | Phase::Target)),

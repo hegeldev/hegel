@@ -435,7 +435,7 @@ pub(super) fn abort_process() -> ! {
     loop {}
 }
 
-pub(crate) fn unix_seconds() -> f64 {
+pub(crate) fn timestamp() -> f64 {
     let mut filetime = windows_sys::Win32::Foundation::FILETIME::default();
     unsafe {
         windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut filetime)

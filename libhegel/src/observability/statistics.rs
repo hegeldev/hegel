@@ -26,7 +26,7 @@ struct PhaseStatistics {
 pub(crate) struct Statistics {
     phase: Option<Phase>,
     started: Option<Instant>,
-    phases: BTreeMap<Option<Phase>, PhaseStatistics>,
+    phases: BTreeMap<Phase, PhaseStatistics>,
     origins: BTreeSet<String>,
     targets: BTreeMap<String, f64>,
     pub shrinks: usize,
@@ -68,7 +68,10 @@ impl Statistics {
     }
 
     fn finish_phase(&mut self, now: Option<Instant>) {
-        let phase = self.phases.entry(self.phase).or_default();
+        let Some(key) = self.phase else {
+            return;
+        };
+        let phase = self.phases.entry(key).or_default();
         if let (Some(started), Some(now)) = (self.started, now) {
             phase.seconds += now.duration_since(started).as_secs_f64();
         }
@@ -84,7 +87,10 @@ impl Statistics {
         events: &[(String, Option<f64>)],
         targets: &HashMap<String, f64>,
     ) {
-        let phase = self.phases.entry(self.phase).or_default();
+        let Some(key) = self.phase else {
+            return;
+        };
+        let phase = self.phases.entry(key).or_default();
         phase.runtimes.push(runtime);
         phase.drawtimes.push(drawtime);
         match status {
@@ -120,11 +126,7 @@ impl Statistics {
         let mut previous_errors = 0;
         for key in [Phase::Reuse, Phase::Generate, Phase::Shrink] {
             let name = key.name();
-            let Some(phase) = self
-                .phases
-                .get_mut(&Some(key))
-                .filter(|p| !p.runtimes.is_empty())
-            else {
+            let Some(phase) = self.phases.get_mut(&key).filter(|p| !p.runtimes.is_empty()) else {
                 continue;
             };
             let total = phase.runtimes.len();
@@ -166,7 +168,7 @@ impl Statistics {
                     );
                 }
             }
-            if name == "shrink" {
+            if key == Phase::Shrink {
                 let _ = writeln!(
                     report,
                     "    - Tried {total} shrinks of which {} were successful",
