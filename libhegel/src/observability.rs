@@ -171,7 +171,10 @@ fn spans_json(spans: &[Span]) -> Value {
 }
 
 pub struct EngineObservationData {
-    record: Value,
+    origin: Option<String>,
+    nodes: Option<Vec<ChoiceNode>>,
+    spans: Option<Vec<Span>>,
+    blob: Option<String>,
     status: Status,
     events: Vec<(String, Option<f64>)>,
     targets: crate::native::HashMap<String, f64>,
@@ -185,33 +188,11 @@ pub(crate) fn collect_engine_data(
 ) -> EngineObservationData {
     let targets = NativeDataSource::take_target_observations(handle);
     let events = NativeDataSource::take_events(handle);
-    let mut features = Map::new();
-    for (label, score) in &targets {
-        let key = if label.is_empty() {
-            "target".into()
-        } else {
-            format!("target:{label}")
-        };
-        features.insert(key, json!(score));
-    }
-    for (label, value) in &events {
-        features.insert(label.clone(), value.map_or(json!(""), Value::from));
-    }
     let (status, origin) = handle
         .lock()
         .family()
         .conclusion()
         .unwrap_or((Status::EarlyStop, None));
-    let reason = match status {
-        Status::EarlyStop => "exceeded maximum test case size",
-
-        _ => "",
-    };
-    let status_name = match status {
-        Status::EarlyStop | Status::Invalid => "gave_up",
-        Status::Valid => "passed",
-        Status::Interesting => "failed",
-    };
     let origin = origin.map(|o| o.0);
     let nodes = if include_choices || status == Status::Interesting {
         NativeDataSource::take_nodes(handle)
@@ -224,17 +205,11 @@ pub(crate) fn collect_engine_data(
     } else {
         None
     };
-    let record = json!({
-        "type": "test_case", "features": features, "status": status_name,
-        "status_reason": origin.as_deref().unwrap_or(reason),
-        "metadata": {
-            "choice_nodes": include_choices.then(||nodes_json(&nodes)),
-            "choice_spans": include_choices.then(||spans_json(&NativeDataSource::take_spans(handle))),
-            "data_status": status as u8, "interesting_origin": origin, "reproduction_blob": blob
-        }
-    });
     EngineObservationData {
-        record,
+        origin,
+        nodes: include_choices.then_some(nodes),
+        spans: include_choices.then(|| NativeDataSource::take_spans(handle)),
+        blob,
         status,
         events,
         targets,
@@ -308,7 +283,6 @@ impl TestCaseObservation {
         let Some(phase) = self.phase else {
             return;
         };
-        let mut record = observed.record;
         let (mut frontend_drawtime, mut other_time) = (None, 0.);
         for (key, &seconds) in &self.frontend.timing {
             if key.starts_with("generate:") {
@@ -323,7 +297,7 @@ impl TestCaseObservation {
             if let Some(stats) = exchange.statistics.lock().as_mut() {
                 stats.record(
                     observed.status,
-                    record["metadata"]["interesting_origin"].as_str(),
+                    observed.origin.as_deref(),
                     elapsed,
                     drawtime,
                     &observed.events,
@@ -334,63 +308,110 @@ impl TestCaseObservation {
         if !self.should_record {
             return;
         }
-        record["arguments"] = Value::Object(
-            core::mem::take(&mut self.arguments)
-                .into_iter()
-                .map(|(k, v)| {
-                    (
-                        k.strip_prefix("generate:")
-                            .map_or(k.clone(), str::to_string),
-                        v,
-                    )
-                })
-                .collect(),
+        self.record = self.make_testcase(
+            family,
+            phase,
+            observed,
+            elapsed,
+            elapsed - drawtime - other_time,
         );
+    }
+
+    fn make_testcase(
+        &mut self,
+        family: &FamilyShared,
+        phase: Phase,
+        data: EngineObservationData,
+        elapsed: f64,
+        execution_time: f64,
+    ) -> Value {
         let frontend = core::mem::take(&mut self.frontend);
-        // Tyche expects the field. No frontend collects coverage.
-        record["coverage"] = Value::Null;
-        if let Some(reason) = frontend.status_reason {
-            record["status_reason"] = reason.into();
-        } else if phase == Phase::Shrink
-            && record["metadata"]["data_status"] == Status::EarlyStop as u8
-        {
-            record["status_reason"] = "exceeded size of current best test case".into();
-        } else if record["metadata"]["interesting_origin"].is_null() {
-            if let Some(reason) = record["features"]
-                .as_object_mut()
-                .and_then(|f| f.remove("gave up because"))
-            {
-                let reason = reason
-                    .as_str()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| reason.to_string());
-                if !reason.is_empty() {
-                    record["status_reason"] = reason.into();
-                }
-            }
+        let mut features = Map::new();
+        for (label, score) in &data.targets {
+            let key = if label.is_empty() {
+                "target".into()
+            } else {
+                format!("target:{label}")
+            };
+            features.insert(key, json!(score));
         }
+        for (label, value) in &data.events {
+            features.insert(label.clone(), value.map_or(json!(""), Value::from));
+        }
+        let status_name = match data.status {
+            Status::EarlyStop | Status::Invalid => "gave_up",
+            Status::Valid => "passed",
+            Status::Interesting => "failed",
+        };
+        let reason = frontend
+            .status_reason
+            .or_else(|| data.origin.clone())
+            .unwrap_or_else(|| {
+                if phase == Phase::Shrink && data.status == Status::EarlyStop {
+                    return "exceeded size of current best test case".into();
+                }
+                let reason = features
+                    .remove("gave up because")
+                    .map(|v| match v {
+                        Value::String(s) => s,
+                        value => value.to_string(),
+                    })
+                    .unwrap_or_default();
+                if reason.is_empty() && data.status == Status::EarlyStop {
+                    "exceeded maximum test case size".into()
+                } else {
+                    reason
+                }
+            });
+        let arguments: Map<_, _> = core::mem::take(&mut self.arguments)
+            .into_iter()
+            .map(|(k, v)| {
+                (
+                    k.strip_prefix("generate:").map(str::to_string).unwrap_or(k),
+                    v,
+                )
+            })
+            .collect();
+        let timing = match phase {
+            Phase::Shrink => json!({"shrink": elapsed}),
+            _ => {
+                let mut timing = frontend.timing;
+                timing
+                    .entry("execute:test".into())
+                    .or_insert((execution_time).max(0.));
+                json!(timing)
+            }
+        };
+        let mut record = json!({
+            "type": "test_case",
+            "status": status_name,
+            "status_reason": reason,
+            "representation": frontend.representation.unwrap_or_else(|| family.output.kept.lock().join("\n")),
+            "arguments": arguments,
+            "how_generated": format!("during {} phase", phase.name()),
+            "features": features,
+            "coverage": null,
+            "timing": timing,
+            "metadata": {
+                "traceback": family.output.failure.lock().as_ref().and_then(|f| f.detail.as_deref()),
+                "reproduction_blob": data.blob,
+                "notes": self.notes,
+                "predicates": frontend.predicates,
+                "backend": frontend.backend,
+                "sys.argv": frontend.argv,
+                "imported_at": frontend.imported_at.unwrap_or_else(crate::sys::imported_at),
+                "data_status": data.status as u8,
+                "phase": phase.name(),
+                "interesting_origin": data.origin,
+                "status_reason_location": frontend.status_reason_location,
+                "choice_nodes": data.nodes.as_deref().map(nodes_json),
+                "choice_spans": data.spans.as_deref().map(spans_json),
+            }
+        });
         #[cfg(not(target_family = "wasm"))]
         {
             record["metadata"]["os.getpid()"] = crate::sys::pid().into();
         }
-        record["metadata"]["status_reason_location"] = json!(frontend.status_reason_location);
-        record["metadata"]["backend"] = Value::Object(frontend.backend);
-        record["metadata"]["predicates"] = json!(frontend.predicates);
-        record["metadata"]["sys.argv"] = json!(frontend.argv);
-        record["metadata"]["imported_at"] = frontend
-            .imported_at
-            .unwrap_or_else(crate::sys::imported_at)
-            .into();
-        record["metadata"]["notes"] = json!(self.notes);
-        record["metadata"]["traceback"] = json!(
-            family
-                .output
-                .failure
-                .lock()
-                .as_ref()
-                .and_then(|f| f.detail.as_deref())
-        );
-        record["metadata"]["phase"] = phase.name().into();
         if let Some(step) = self.shrink {
             record["metadata"]["shrink"] = json!({
                 "pass": step.pass,
@@ -400,24 +421,7 @@ impl TestCaseObservation {
                 "kind": if step.probe { "probe" } else { "full" },
             });
         }
-        record["how_generated"] = format!("during {} phase", phase.name()).into();
-        record["representation"] = frontend
-            .representation
-            .unwrap_or_else(|| family.output.kept.lock().join("\n"))
-            .into();
-        // Timing consumers sum labels across cases, so shrink executions
-        // contribute their elapsed time to a single label.
-        record["timing"] = match phase {
-            Phase::Shrink => json!({"shrink": elapsed}),
-            _ => {
-                let mut timing = frontend.timing;
-                timing
-                    .entry("execute:test".into())
-                    .or_insert((elapsed - drawtime - other_time).max(0.));
-                json!(timing)
-            }
-        };
-        self.record = record;
+        record
     }
 }
 
