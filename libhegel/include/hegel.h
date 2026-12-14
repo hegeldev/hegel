@@ -2007,8 +2007,11 @@ hegel_result_t hegel_settings_set_stop_on_first_failure(hegel_context_t *ctx,
 /*
  Parameters:
  `yes`: When `true`, libhegel prints a statistics block on the run's
-   output at the end of the run: for each label recorded with
-   `hegel_event`, the fraction of generation-phase test cases it
+   output at the end of the run. It reports phase durations, typical
+   runtimes, outcomes, shrink attempts, target scores, nondeterminism
+   measurements and the stop reason. Draw times are included when
+   observability is enabled. For each label recorded with
+   `hegel_event`, it reports the fraction of passing or failing generation cases it
    occurred in, and for each label recorded with `hegel_event_value`, a
    distribution summary of the observed values. Defaults to off.
 

@@ -346,8 +346,7 @@ pub struct Settings {
     /// Whether the generation phase ends once a failure is found. See
     /// [`Settings::stop_on_first_failure`].
     pub(crate) stop_on_first_failure: bool,
-    /// Print event statistics (`tc.event()` / `tc.event_value()`
-    /// observations from the generation phase) at the end of the run.
+    /// Print the run statistics at the end of the run.
     pub(crate) show_statistics: bool,
     /// Whether a failure should print a copy-pasteable reproduction line.
     /// The engine never reads this: the reproduce blob is always attached
@@ -606,9 +605,9 @@ impl Settings {
         self
     }
 
-    /// Print event statistics (`tc.event()` / `tc.event_value()`
-    /// observations from the generation phase) on the run's output at the
-    /// end of the run. Defaults to off.
+    /// Print run statistics, including phase durations, outcomes, event
+    /// distributions, target scores and the stopping reason. Draw times
+    /// are included when observability is enabled. Defaults to off.
     pub fn show_statistics(mut self, show_statistics: bool) -> Self {
         self.show_statistics = show_statistics;
         self

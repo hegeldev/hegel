@@ -76,10 +76,6 @@ pub struct RunResult {
     /// `tc.target()` observations recorded during the test case, keyed by
     /// label. Empty for tests that don't call `tc.target()`.
     pub target_observations: HashMap<String, f64>,
-    /// `tc.event()` / `tc.event_value()` observations from this execution,
-    /// in recording order. Empty for tests that record no events and on a
-    /// result served from the execution cache.
-    pub events: Vec<(String, Option<f64>)>,
     /// Where the replay first left its stored counterexample: `None` for a
     /// run every draw of which the stored state served —
     /// a run that stayed on its counterexample — and for fresh generation
@@ -354,9 +350,25 @@ async fn run_main(
     too_slow_threshold: core::time::Duration,
     shrink_budget: core::time::Duration,
 ) -> Result<TestRunResult, RunError> {
-    Engine::new(settings, database_key, exchange)?
-        .run(too_slow_threshold, shrink_budget)
-        .await
+    let mut engine = Engine::new(settings, database_key, exchange)?;
+    let result = engine.run(too_slow_threshold, shrink_budget).await;
+    let mut statistics = exchange.statistics.lock().take();
+    if let Some(stats) = &mut statistics {
+        stats.nondeterministic = engine.nd_handling();
+        if settings.show_statistics {
+            let error = result.as_ref().err().map(|e| match e {
+                RunError::Flaky(_) => "test was flaky".to_string(),
+                _ => e.to_string(),
+            });
+            let report = stats.describe(error.as_deref(), crate::sys::Instant::now());
+            for line in report.lines() {
+                settings.output.line(line);
+            }
+            stats.printed = Some(report);
+        }
+    }
+    *exchange.statistics.lock() = statistics;
+    result
 }
 
 impl<'a> Engine<'a> {
@@ -555,7 +567,7 @@ impl<'a> Engine<'a> {
             log_phase("Generate", "Start");
         }
         self.exchange.set_phase(Some(Phase::Generate));
-        self.collect_statistics = true;
+        self.generating = true;
 
         if settings.phases.contains(&Phase::Generate)
             && !self.test_is_trivial
@@ -748,7 +760,7 @@ impl<'a> Engine<'a> {
         if actually_generate {
             log_phase("Generate", "End");
         }
-        self.collect_statistics = false;
+        self.generating = false;
 
         if let Some(before) = reuse_incumbents {
             if self.live_fingerprints()? != before {
@@ -890,12 +902,6 @@ impl<'a> Engine<'a> {
             ));
         }
 
-        if settings.show_statistics {
-            for line in self.statistics.render(self.nd_handling()) {
-                output.line(&line);
-            }
-        }
-
         Ok(self.build_report()?)
     }
 
@@ -924,15 +930,7 @@ impl<'a> Engine<'a> {
         let mut rng = self.rng.spawn();
         let params = crate::native::core::GenerationParameters::draw(&mut rng)?;
         let ntc = NativeTestCase::new_unrecorded(rng, params, self.choice_bound());
-        let run = self.execute(ntc).await?;
-        if matches!(run.status, Status::Valid | Status::Interesting) {
-            self.statistics.record_case(&run.events);
-        }
-        if self.settings.show_statistics {
-            for line in self.statistics.render(self.nd_handling()) {
-                self.settings.output.line(&line);
-            }
-        }
+        let (run, _) = self.execute(ntc, false).await?;
         let (rejected, overran) = match run.status {
             Status::Valid => {
                 return Ok(TestRunResult {
@@ -1586,13 +1584,7 @@ pub(crate) struct Engine<'a> {
     /// surface each one.
     pub(crate) origins: Counterexamples,
     pub(crate) targeting: crate::native::targeting::TargetingState,
-    /// Event statistics for the end-of-run report, folded in by
-    /// [`Self::record_run`] while [`Self::collect_statistics`] is set.
-    pub(crate) statistics: crate::native::events::RunStatistics,
-    /// Set for the duration of the generation phase, the only phase whose
-    /// cases feed [`Self::statistics`]: shrinking replays the same target
-    /// over and over and would swamp the reported distributions.
-    pub(crate) collect_statistics: bool,
+    pub(crate) generating: bool,
     pub(crate) calls: u64,
     replay_executions: usize,
     misaligned_replays: usize,
@@ -1658,6 +1650,9 @@ impl<'a> Engine<'a> {
         };
         #[cfg(target_family = "wasm")]
         let db: Option<Box<dyn TestCaseDatabase>> = None;
+        if settings.show_statistics {
+            exchange.enable_statistics();
+        }
         Ok(Engine {
             settings,
             database_key,
@@ -1668,8 +1663,7 @@ impl<'a> Engine<'a> {
             kind_ledger: KindLedger::default(),
             origins: Counterexamples::default(),
             targeting: crate::native::targeting::TargetingState::new(),
-            statistics: crate::native::events::RunStatistics::default(),
-            collect_statistics: false,
+            generating: false,
             calls: 0,
             replay_executions: 0,
             misaligned_replays: 0,
@@ -3110,9 +3104,7 @@ impl<'a> Engine<'a> {
         if self.capture_replays || (self.nd_active && self.capture_discoveries && !measurement) {
             ntc.set_should_capture();
         }
-        let tc_start = crate::sys::Instant::now();
-        let run = self.execute(ntc).await?;
-        let elapsed = tc_start.map_or(core::time::Duration::ZERO, |start| start.elapsed());
+        let (run, elapsed) = self.execute(ntc, measurement).await?;
         let mut mismatch = self.record_run(&run, elapsed, measurement)?;
         if mismatch.is_some()
             && self.settings.nondeterminism_strictness != NondeterminismStrictness::Error
@@ -3146,8 +3138,9 @@ impl<'a> Engine<'a> {
         };
         if measurement {
             if self.nd_active || self.check_window {
-                self.statistics
-                    .record_measurement(run.status == Status::Interesting);
+                if let Some(stats) = self.exchange.statistics.lock().as_mut() {
+                    stats.record_measurement(run.status == Status::Interesting);
+                }
             }
         } else {
             self.calls += 1;
@@ -3158,10 +3151,6 @@ impl<'a> Engine<'a> {
             if run.status >= Status::Valid && !run.target_observations.is_empty() {
                 let choices: Vec<ChoiceValue> = run.nodes.iter().map(|n| n.value()).collect();
                 self.targeting.record(&choices, &run.target_observations);
-            }
-            if self.collect_statistics && matches!(run.status, Status::Valid | Status::Interesting)
-            {
-                self.statistics.record_case(&run.events);
             }
             match run.status {
                 Status::Valid => self.valid_test_cases += 1,
@@ -3235,7 +3224,7 @@ impl<'a> Engine<'a> {
             run.origin.as_deref(),
             &run.nodes,
             &run.spans,
-            !self.collect_statistics,
+            !self.generating,
         );
         if !recorded.verdict_mismatch {
             return Ok((None, None));
@@ -3264,7 +3253,12 @@ impl<'a> Engine<'a> {
     /// execution. `Err` means the driver violated the run contract by
     /// resuming the engine without concluding the offered case (see
     /// [`NativeDataSource::take_outcome`]).
-    async fn execute(&mut self, ntc: NativeTestCase) -> Result<RunResult, RunError> {
+    async fn execute(
+        &mut self,
+        ntc: NativeTestCase,
+        measurement: bool,
+    ) -> Result<(RunResult, core::time::Duration), RunError> {
+        let tc_start = crate::sys::Instant::now();
         if matches!(
             self.settings.verbosity,
             Verbosity::Verbose | Verbosity::Debug
@@ -3276,7 +3270,6 @@ impl<'a> Engine<'a> {
         let nodes = NativeDataSource::take_nodes(&handle);
         let spans = NativeDataSource::take_spans(&handle);
         let target_observations = NativeDataSource::take_target_observations(&handle);
-        let events = NativeDataSource::take_events(&handle);
         let divergence = NativeDataSource::take_divergence(&handle);
         let settled = NativeDataSource::take_settled(&handle);
         let ended = NativeDataSource::take_ended(&handle);
@@ -3289,17 +3282,31 @@ impl<'a> Engine<'a> {
             TestCaseResult::Interesting(f) => (Status::Interesting, Some(f.origin)),
         };
 
-        Ok(RunResult {
-            status,
-            nodes,
-            spans,
-            origin,
-            target_observations,
-            events,
-            divergence,
-            settled,
-            ended,
-        })
+        let elapsed = tc_start.map_or(core::time::Duration::ZERO, |start| start.elapsed());
+        if let Some(stats) = self.exchange.statistics.lock().as_mut() {
+            if self.exchange.observed_phase().is_some() {
+                stats.record(
+                    status,
+                    origin.as_deref(),
+                    elapsed.as_secs_f64(),
+                    (!measurement).then_some(&handle.lock().family().events.lock()),
+                    &target_observations,
+                );
+            }
+        }
+        Ok((
+            RunResult {
+                status,
+                nodes,
+                spans,
+                origin,
+                target_observations,
+                divergence,
+                settled,
+                ended,
+            },
+            elapsed,
+        ))
     }
 
     /// The single replay chokepoint — Hypothesis's `cached_test_function` —
@@ -3341,7 +3348,6 @@ impl<'a> Engine<'a> {
                     spans: hit.spans,
                     origin: hit.origin,
                     target_observations: HashMap::default(),
-                    events: Vec::new(),
                     divergence: None,
                     settled: Vec::new(),
                     ended: false,

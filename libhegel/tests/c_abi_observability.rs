@@ -290,12 +290,12 @@ fn observations_include_notes_features_status_and_run_statistics() {
         }
         let expected = match status {
             HEGEL_STATUS_VALID => {
-                r#"  - during generate phase ([elapsed] seconds):
+                r#"Statistics (over 5 test cases):
+  * a"b: 100.0% of test cases
+  * score: count 5, min 2.5, median 2.5, mean 2.50, p90 2.5, max 2.5
+  - during generate phase ([elapsed] seconds):
     - Typical runtimes: [runtime], of which ~ 3ms in data generation
     - 5 passing, 0 failing, and 0 invalid test cases
-    - Events:
-      * 100.00%, a"b
-      * 100.00%, score: 2.5
 
   - Highest target scores:
                   -1  (label="")
@@ -303,33 +303,29 @@ fn observations_include_notes_features_status_and_run_statistics() {
   - Stopped because settings.test_cases=5"#
             }
             HEGEL_STATUS_INVALID => {
-                r#"  - during generate phase ([elapsed] seconds):
+                r#"Statistics (over 0 test cases): no events were recorded; record them with tc.event(..) or tc.event_value(..)
+  - during generate phase ([elapsed] seconds):
     - Typical runtimes: [runtime], of which ~ 3ms in data generation
     - 0 passing, 0 failing, and 50 invalid test cases
-    - Events:
-      * 100.00%, a"b
-      * 100.00%, score: 2.5
 
   - Stopped because FailedHealthCheck: FilterTooMuch — it looks like this test is filtering out too many inputs. 50 inputs were rejected by assume() or a filter while only 0 valid inputs were generated. If this is expected, suppress the FilterTooMuch health check with the suppress_health_check setting."#
             }
             HEGEL_STATUS_OVERRUN => {
-                r#"  - during generate phase ([elapsed] seconds):
+                r#"Statistics (over 0 test cases): no events were recorded; record them with tc.event(..) or tc.event_value(..)
+  - during generate phase ([elapsed] seconds):
     - Typical runtimes: [runtime], of which ~ 3ms in data generation
     - 0 passing, 0 failing, and 1 invalid test cases
-    - Events:
-      * 100.00%, a"b
-      * 100.00%, score: 2.5
 
   - Stopped because FailedHealthCheck: LargeInitialTestCase — the smallest natural input for this test is very large, which makes it hard to generate and shrink good inputs. Consider reducing the amount of data generated, or introducing small alternatives (e.g. a one_of with an empty option). If this is expected, suppress the LargeInitialTestCase health check with the suppress_health_check setting."#
             }
             HEGEL_STATUS_INTERESTING => {
-                r#"  - during generate phase ([elapsed] seconds):
+                r#"Statistics (over 1 test cases):
+  * a"b: 100.0% of test cases
+  * score: count 1, min 2.5, median 2.5, mean 2.50, p90 2.5, max 2.5
+  - during generate phase ([elapsed] seconds):
     - Typical runtimes: [runtime], of which ~ 3ms in data generation
     - 0 passing, 1 failing, and 0 invalid test cases
     - Found 1 distinct error in this phase
-    - Events:
-      * 100.00%, a"b
-      * 100.00%, score: 2.5
 
   - during shrink phase ([elapsed] seconds):
     - Typical runtimes: [runtime], of which ~ 3ms in data generation
@@ -437,7 +433,8 @@ fn statistics_omit_replays_and_report_the_flaky_verdict() {
     assert_eq!(row["type"], "info");
     assert_eq!(
         normalize_wall_clock(row["content"].as_str().unwrap()),
-        r#"  - during generate phase ([elapsed] seconds):
+        r#"Statistics (over 1 test cases): no events were recorded; record them with tc.event(..) or tc.event_value(..)
+  - during generate phase ([elapsed] seconds):
     - Typical runtimes: [runtime], of which < 1ms in data generation
     - 0 passing, 1 failing, and 0 invalid test cases
     - Found 1 distinct error in this phase
@@ -1115,4 +1112,68 @@ fn shrink_records_carry_the_shrinkers_verdict() {
     assert!(!accepted.is_empty());
     assert!(accepted.is_sorted_by(|a, b| a > b), "{accepted:?}");
     assert_eq!(accepted.last(), Some(&10));
+}
+
+#[test]
+fn printed_and_observed_statistics_share_one_report() {
+    unsafe {
+        for observe in [false, true] {
+            let ctx = hegel_context_new();
+            let settings = make_settings_no_db(ctx);
+            ok(hegel_settings_set_test_cases(ctx, settings, 1));
+            ok(hegel_settings_set_show_statistics(ctx, settings, true));
+            let output = Printed::default();
+            let (callback, data) = output.sink();
+            let run = common::start_with_output(ctx, settings, callback, data);
+            let observations = Printed::default();
+            if observe {
+                let (callback, data) = observations.sink();
+                ok(hegel_run_set_observability_callback(
+                    ctx, run, callback, data,
+                ));
+            }
+            let tc = next_case(ctx, run);
+            let mut timed = false;
+            ok(hegel_test_case_wants_draw_time(ctx, tc, &mut timed));
+            assert_eq!(timed, observe);
+            let mut b = false;
+            ok(hegel_generate_boolean(ctx, tc, 0.5, false, false, &mut b));
+            for value in [1., 3.] {
+                ok(hegel_event(ctx, tc, "seen".into()));
+                ok(hegel_event_value(ctx, tc, value, "size".into()));
+            }
+            ok(hegel_target(ctx, tc, 4., "best".into()));
+            if observe {
+                ok(hegel_test_case_set_observation_metadata(
+                    ctx,
+                    tc,
+                    r#"{"timing":{"generate:x":0.003}}"#.into(),
+                ));
+            }
+            ok(hegel_mark_complete(
+                ctx,
+                tc,
+                HEGEL_STATUS_VALID as u32,
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+            ));
+            ok(hegel_test_case_free(ctx, tc));
+            assert!(next_case(ctx, run).is_null());
+            let report = output.take();
+            assert!(report.contains("seen: 100.0% of test cases"));
+            assert!(report.contains("size: count 2, min 1, median 2, mean 2.00"));
+            assert!(report.contains("Typical runtimes:"));
+            assert!(report.contains("Highest target score: 4"));
+            assert_eq!(report.contains("in data generation"), observe);
+            if observe {
+                let info: Value =
+                    serde_json::from_str(observations.take().lines().last().unwrap()).unwrap();
+                assert_eq!(info["content"], report.trim_end());
+            }
+            ok(hegel_run_free(ctx, run));
+            ok(hegel_settings_free(ctx, settings));
+            ok(hegel_context_free(ctx));
+        }
+    }
 }

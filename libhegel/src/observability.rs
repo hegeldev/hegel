@@ -1,5 +1,4 @@
 pub(crate) mod shrinking;
-pub(crate) mod statistics;
 
 use crate::exchange::CaseExchange;
 use crate::settings::Phase;
@@ -77,6 +76,10 @@ pub(super) fn remove(listener: Listener, data: *mut core::ffi::c_void) {
 
 fn listeners_enabled() -> bool {
     HAS_LISTENERS.load(Ordering::Acquire)
+        && LISTENERS
+            .lock()
+            .iter()
+            .any(|r| r.thread.is_none() || r.thread == Some(crate::sys::thread_id()))
 }
 
 fn notify_listeners(line: &str) {
@@ -274,7 +277,6 @@ impl TestCaseObservation {
 
     pub fn finish(&mut self, family: &FamilyShared) {
         let elapsed = family.started.map_or(0.0, |t| t.elapsed().as_secs_f64());
-        let observed = family.ds.observation();
         let (mut drawtime, mut other_time) = (0., 0.);
         for (key, &seconds) in &self.frontend.timing {
             if key.starts_with("generate:") {
@@ -283,6 +285,15 @@ impl TestCaseObservation {
                 other_time += seconds;
             }
         }
+        if self.phase.is_some() {
+            if let Some(stats) = self.exchange.statistics.lock().as_mut() {
+                stats.record_draw_time(drawtime);
+            }
+            if !self.should_record {
+                return;
+            }
+        }
+        let observed = family.ds.observation();
         if self.phase.is_none() {
             let Some(origin) = observed.origin.clone() else {
                 return;
@@ -296,19 +307,6 @@ impl TestCaseObservation {
                     .records
                     .insert(origin, record);
             }
-            return;
-        }
-        if let Some(stats) = self.exchange.statistics.lock().as_mut() {
-            stats.record(
-                observed.status,
-                observed.origin.as_deref(),
-                elapsed,
-                drawtime,
-                &observed.events,
-                &observed.targets,
-            );
-        }
-        if !self.should_record {
             return;
         }
         self.record =
@@ -530,8 +528,12 @@ impl ObservabilityConfig {
             }
 
             let stats = exchange.statistics.lock().take();
-            if let Some(stats) = stats {
-                let record = json!({"type":"info","title":"Hegel Statistics","content":stats.describe(error, crate::sys::Instant::now())});
+            if let Some(mut stats) = stats {
+                let content = stats
+                    .printed
+                    .take()
+                    .unwrap_or_else(|| stats.describe(error, crate::sys::Instant::now()));
+                let record = json!({"type":"info","title":"Hegel Statistics","content":content});
                 self.deliver(record, "info");
             }
         }
@@ -542,7 +544,7 @@ impl ObservabilityConfig {
         record["property"] = json!(self.property());
         let line = record.to_string();
         self.callback.line(&line);
-        if listeners_enabled() {
+        if HAS_LISTENERS.load(Ordering::Acquire) {
             notify_listeners(&line);
         }
         #[cfg(not(target_family = "wasm"))]

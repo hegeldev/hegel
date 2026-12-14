@@ -602,7 +602,7 @@ fn filter_too_much_fires_on_an_exhausted_space() {
 #[test]
 fn statistics_report_the_invalid_budget_when_generation_stops_after_one_valid_case() {
     let exchange = CaseExchange::new();
-    *exchange.statistics.lock() = Some(crate::observability::statistics::Statistics::new(
+    *exchange.statistics.lock() = Some(crate::native::run_statistics::RunStatistics::new(
         Some(crate::settings::Phase::Generate),
         None,
     ));
@@ -842,8 +842,8 @@ fn overrun_during_draw_overrides_a_swallowed_valid_outcome() {
             TestCaseResult::Valid
         },
         async |ctx, _| {
-            let run = ctx
-                .execute(NativeTestCase::for_choices(&[], None, None))
+            let (run, _) = ctx
+                .execute(NativeTestCase::for_choices(&[], None, None), false)
                 .await
                 .unwrap();
             assert_eq!(run.status, Status::EarlyStop);
@@ -2215,7 +2215,7 @@ fn run_main_stops_shrinking_when_budget_is_exhausted() {
         .database(None)
         .derandomize(true);
     let exchange = CaseExchange::new();
-    *exchange.statistics.lock() = Some(crate::observability::statistics::Statistics::new(
+    *exchange.statistics.lock() = Some(crate::native::run_statistics::RunStatistics::new(
         Some(crate::settings::Phase::Generate),
         None,
     ));
@@ -3712,7 +3712,6 @@ fn interesting_at(origin: &str, nodes: Vec<ChoiceNode>) -> RunResult {
         nodes,
         origin: Some(origin.to_string()),
         target_observations: crate::native::HashMap::default(),
-        events: Vec::new(),
         divergence: None,
         settled: Vec::new(),
         ended: false,
@@ -3728,7 +3727,6 @@ fn valid_at(nodes: Vec<ChoiceNode>) -> RunResult {
         nodes,
         origin: None,
         target_observations: crate::native::HashMap::default(),
-        events: Vec::new(),
         divergence: None,
         settled: Vec::new(),
         ended: false,
@@ -3743,7 +3741,7 @@ fn history_records_raw_displacements_and_shrink_accepts() {
         |_ds| TestCaseResult::Valid,
         async |ctx| {
             *ctx.exchange.statistics.lock() =
-                Some(crate::observability::statistics::Statistics::new(
+                Some(crate::native::run_statistics::RunStatistics::new(
                     Some(crate::settings::Phase::Shrink),
                     None,
                 ));
@@ -5234,7 +5232,7 @@ fn a_mid_shrink_flip_requeues_from_the_pre_shrink_nodes() {
             // Generation-window records keep digests only, so the shrink
             // probes that repeat these keys execute (nothing to serve) and
             // the contradicting verdicts are the observed mid-shrink flip.
-            ctx.collect_statistics = true;
+            ctx.generating = true;
             ctx.record_run(
                 &interesting_at(origin, vec![int_node(70)]),
                 Duration::ZERO,
@@ -5245,7 +5243,7 @@ fn a_mid_shrink_flip_requeues_from_the_pre_shrink_nodes() {
                 ctx.record_run(&valid_at(vec![int_node(v)]), Duration::ZERO, false)
                     .unwrap();
             }
-            ctx.collect_statistics = false;
+            ctx.generating = false;
             let output = ctx.settings.output.clone();
             let mut shrunk = crate::native::HashSet::default();
             let calls_before = ctx.calls;
@@ -6653,7 +6651,6 @@ fn measurement_runs_move_no_counters_but_still_admit_origins() {
                 spans: Vec::new(),
                 origin: None,
                 target_observations: crate::native::HashMap::default(),
-                events: Vec::new(),
                 divergence: None,
                 settled: Vec::new(),
                 ended: false,
@@ -7127,7 +7124,7 @@ fn branching_graph() -> Graph {
 #[test]
 fn measurement_replays_are_counted_in_the_run_statistics() {
     with_engine(
-        nd_settings(),
+        nd_settings().show_statistics(true),
         None,
         |ds| {
             if rbool(ds).is_err() {
@@ -7143,8 +7140,12 @@ fn measurement_replays_are_counted_in_the_run_statistics() {
             )
             .unwrap();
             assert!(
-                !ctx.statistics
-                    .render(ctx.nd_handling())
+                !ctx.exchange
+                    .statistics
+                    .lock()
+                    .as_ref()
+                    .unwrap()
+                    .event_lines(ctx.nd_handling())
                     .iter()
                     .any(|l| l.contains("measurement"))
             );
@@ -7153,8 +7154,12 @@ fn measurement_replays_are_counted_in_the_run_statistics() {
                 .await
                 .unwrap();
             assert!(
-                ctx.statistics
-                    .render(ctx.nd_handling())
+                ctx.exchange
+                    .statistics
+                    .lock()
+                    .as_ref()
+                    .unwrap()
+                    .event_lines(ctx.nd_handling())
                     .iter()
                     .any(|l| l.contains("nondeterministic handling: measurement replays")),
                 "the statistics block reports the measurement replays"
@@ -9053,13 +9058,13 @@ fn error_strictness_aborts_on_a_shrink_probe_verdict_flip() {
             }
         },
         async |ctx| {
-            ctx.collect_statistics = true;
+            ctx.generating = true;
             let first = ctx
                 .cached_test_function(&[ChoiceValue::Boolean(true)], None, 0)
                 .await
                 .unwrap();
             assert_eq!(first.status, Status::Valid);
-            ctx.collect_statistics = false;
+            ctx.generating = false;
             let err = match ctx
                 .cached_test_function(&[ChoiceValue::Boolean(true)], None, 0)
                 .await
@@ -9596,7 +9601,7 @@ fn a_graph_shrink_accept_is_installed_and_reported_at_debug_verbosity() {
         },
         async |ctx| {
             *ctx.exchange.statistics.lock() =
-                Some(crate::observability::statistics::Statistics::new(
+                Some(crate::native::run_statistics::RunStatistics::new(
                     Some(crate::settings::Phase::Shrink),
                     None,
                 ));

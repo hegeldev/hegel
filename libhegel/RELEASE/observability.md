@@ -32,3 +32,8 @@ a case that drew values without timing returns `HEGEL_E_INVALID_ARG`.
 
 Set `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES=1` to include choice nodes
 and spans in observed cases. Any other value leaves them disabled.
+
+The printed `show_statistics` report and the final observability summary now
+share phase runtimes, case counts, events, nondeterminism replay counts,
+shrink results, target scores and the reason the run stopped. Observability
+also adds time spent drawing data to the runtime breakdown.

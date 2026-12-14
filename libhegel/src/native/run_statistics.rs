@@ -20,10 +20,25 @@ struct PhaseStatistics {
     invalid: usize,
     discoveries: usize,
     shrinks: usize,
-    events: BTreeMap<String, usize>,
 }
 
-pub(crate) struct Statistics {
+#[derive(Default)]
+pub(crate) struct RunStatistics {
+    /// Test cases folded in, the denominator for event percentages.
+    event_cases: u64,
+    /// Per label: the number of recorded cases in which the label was
+    /// observed at least once.
+    counts: BTreeMap<String, u64>,
+    /// Per label: every numeric observation from recorded cases.
+    values: BTreeMap<String, Vec<f64>>,
+    /// Executions the nondeterministic machinery made to measure
+    /// reproduction (confirmation batches, gauntlet reruns, boost, replay
+    /// until failure), and how many failed. Under quiet strictness this
+    /// line is the only sub-Debug sign of what ND handling cost.
+    measurement_calls: u64,
+    measurement_fails: u64,
+    pub nondeterministic: bool,
+    pub printed: Option<String>,
     phase: Option<Phase>,
     started: Option<Instant>,
     phases: BTreeMap<Phase, PhaseStatistics>,
@@ -33,16 +48,12 @@ pub(crate) struct Statistics {
     pub stop_reason: Option<String>,
 }
 
-impl Statistics {
+impl RunStatistics {
     pub fn new(phase: Option<Phase>, started: Option<Instant>) -> Box<Self> {
         Box::new(Self {
             phase: Self::report_phase(phase),
             started,
-            phases: BTreeMap::new(),
-            origins: BTreeSet::new(),
-            targets: BTreeMap::new(),
-            shrinks: 0,
-            stop_reason: None,
+            ..Self::default()
         })
     }
 
@@ -83,8 +94,7 @@ impl Statistics {
         status: Status,
         origin: Option<&str>,
         runtime: f64,
-        drawtime: f64,
-        events: &[(String, Option<f64>)],
+        events: Option<&[(String, Option<f64>)]>,
         targets: &HashMap<String, f64>,
     ) {
         let Some(key) = self.phase else {
@@ -92,7 +102,6 @@ impl Statistics {
         };
         let phase = self.phases.entry(key).or_default();
         phase.runtimes.push(runtime);
-        phase.drawtimes.push(drawtime);
         match status {
             Status::Valid => phase.passed += 1,
             Status::Interesting => phase.failed += 1,
@@ -107,22 +116,100 @@ impl Statistics {
                 *best = best.max(score);
             }
         }
-        if self.phase == Some(Phase::Generate) {
-            // Event percentages count cases. A repeated label contributes only its last value.
-            let by_label: BTreeMap<_, _> = events.iter().map(|(k, v)| (k, v)).collect();
-            for (label, value) in by_label {
-                let event = match value {
-                    None => label.clone(),
-                    Some(value) => format!("{label}: {value:?}"),
-                };
-                *phase.events.entry(event).or_default() += 1;
+        if key == Phase::Generate && status >= Status::Valid {
+            if let Some(events) = events {
+                self.record_events(events);
             }
         }
     }
 
-    pub fn describe(mut self, error: Option<&str>, end: Option<Instant>) -> String {
+    pub fn record_draw_time(&mut self, seconds: f64) {
+        if let Some(key) = self.phase {
+            self.phases.entry(key).or_default().drawtimes.push(seconds);
+        }
+    }
+
+    /// Fold in one test case's observations. Bare events are deduplicated
+    /// per case (the report says "in what fraction of cases did this
+    /// happen"); numeric observations all count.
+    pub(crate) fn record_events(&mut self, events: &[(String, Option<f64>)]) {
+        self.event_cases += 1;
+        let mut seen: Vec<&str> = Vec::new();
+        for (label, value) in events {
+            match value {
+                None => {
+                    if !seen.contains(&label.as_str()) {
+                        seen.push(label);
+                        *self.counts.entry(label.clone()).or_insert(0) += 1;
+                    }
+                }
+                Some(v) => self.values.entry(label.clone()).or_default().push(*v),
+            }
+        }
+    }
+
+    /// Fold in one measurement execution — a replay the nondeterministic
+    /// machinery made — and whether it reproduced a failure.
+    pub(crate) fn record_measurement(&mut self, failed: bool) {
+        self.measurement_calls += 1;
+        self.measurement_fails += u64::from(failed);
+    }
+
+    /// Render the end-of-run statistics block.
+    pub(crate) fn event_lines(&self, nondeterministic: bool) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.counts.is_empty() && self.values.is_empty() {
+            lines.push(format!(
+                "Statistics (over {} test cases): no events were recorded; \
+                 record them with tc.event(..) or tc.event_value(..)",
+                self.event_cases
+            ));
+            self.render_measurement(&mut lines, nondeterministic);
+            return lines;
+        }
+        lines.push(format!(
+            "Statistics (over {} test cases):",
+            self.event_cases
+        ));
+        for (label, count) in &self.counts {
+            let percent = 100.0 * *count as f64 / self.event_cases.max(1) as f64;
+            lines.push(format!("  * {label}: {percent:.1}% of test cases"));
+        }
+        for (label, values) in &self.values {
+            let mut sorted = values.clone();
+            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let count = sorted.len();
+            let min = sorted[0];
+            let max = sorted[count - 1];
+            let median = if count % 2 == 1 {
+                sorted[count / 2]
+            } else {
+                (sorted[count / 2 - 1] + sorted[count / 2]) / 2.0
+            };
+            let mean = sorted.iter().sum::<f64>() / count as f64;
+            let p90 = sorted[nearest_rank_index(count, 0.9)];
+            lines.push(format!(
+                "  * {label}: count {count}, min {min}, median {median}, \
+                 mean {mean:.2}, p90 {p90}, max {max}"
+            ));
+        }
+        self.render_measurement(&mut lines, nondeterministic);
+        lines
+    }
+
+    fn render_measurement(&self, lines: &mut Vec<String>, nondeterministic: bool) {
+        if nondeterministic && self.measurement_calls > 0 {
+            lines.push(format!(
+                "  * nondeterministic handling: measurement replays {}, failing {}",
+                self.measurement_calls, self.measurement_fails
+            ));
+        }
+    }
+
+    pub fn describe(&mut self, error: Option<&str>, end: Option<Instant>) -> String {
         self.finish_phase(end);
-        let mut report = String::new();
+        let mut report = self.event_lines(self.nondeterministic).join("\n");
+        report.push('\n');
         let mut previous_errors = 0;
         for key in [Phase::Reuse, Phase::Generate, Phase::Shrink] {
             let name = key.name();
@@ -135,12 +222,19 @@ impl Statistics {
                 "  - during {name} phase ({:.4} seconds):",
                 phase.seconds
             );
-            let _ = writeln!(
+            let _ = write!(
                 report,
-                "    - Typical runtimes: {}, of which {} in data generation",
-                format_ms(&mut phase.runtimes),
-                format_ms(&mut phase.drawtimes)
+                "    - Typical runtimes: {}",
+                format_ms(&mut phase.runtimes)
             );
+            if phase.drawtimes.len() == total {
+                let _ = write!(
+                    report,
+                    ", of which {} in data generation",
+                    format_ms(&mut phase.drawtimes)
+                );
+            }
+            report.push('\n');
             let _ = writeln!(
                 report,
                 "    - {} passing, {} failing, and {} invalid test cases",
@@ -155,18 +249,6 @@ impl Statistics {
                     phase.discoveries
                 );
                 previous_errors += phase.discoveries;
-            }
-            if !phase.events.is_empty() {
-                report.push_str("    - Events:\n");
-                let mut events: Vec<_> = phase.events.iter().collect();
-                events.sort_by_key(|&(label, count)| (core::cmp::Reverse(count), label));
-                for (event, &count) in events {
-                    let _ = writeln!(
-                        report,
-                        "      * {:.2}%, {event}",
-                        100.0 * count as f64 / total as f64
-                    );
-                }
             }
             if key == Phase::Shrink {
                 let _ = writeln!(
@@ -205,6 +287,16 @@ impl Statistics {
     }
 }
 
+/// Nearest-rank index of quantile `q` in a sorted list of `count`
+/// observations: the smallest index whose rank covers `q` of the list.
+/// Distribution tails are where generation problems hide (a collapse can
+/// move a high percentile long before it moves the maximum), so the report
+/// includes p90 alongside the extremes.
+fn nearest_rank_index(count: usize, q: f64) -> usize {
+    let rank = libm::ceil(count as f64 * q) as usize;
+    rank.max(1) - 1
+}
+
 fn format_ms(samples: &mut [f64]) -> String {
     samples.sort_by(f64::total_cmp);
     let last = samples.len() - 1;
@@ -219,3 +311,7 @@ fn format_ms(samples: &mut [f64]) -> String {
         format!("~ {lower}-{upper} ms")
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/embedded/native/run_statistics_tests.rs"]
+mod tests;

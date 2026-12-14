@@ -40,7 +40,7 @@ pub(crate) struct CaseExchange {
     replaying: Mutex<bool>,
     pub(crate) final_failures: Mutex<crate::observability::FinalFailures>,
     pub(crate) shrinking: crate::observability::shrinking::ShrinkObserver,
-    pub(crate) statistics: Mutex<Option<Box<crate::observability::statistics::Statistics>>>,
+    pub(crate) statistics: Mutex<Option<Box<crate::native::run_statistics::RunStatistics>>>,
     slot: Mutex<Option<BoxedDataSource>>,
 }
 
@@ -64,6 +64,15 @@ impl CaseExchange {
         } else {
             *self.phase.lock()
         }
+    }
+
+    pub(crate) fn enable_statistics(&self) {
+        self.statistics.lock().get_or_insert_with(|| {
+            crate::native::run_statistics::RunStatistics::new(
+                *self.phase.lock(),
+                crate::sys::Instant::now(),
+            )
+        });
     }
 
     pub(crate) fn is_final_replay(&self) -> bool {
