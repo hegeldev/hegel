@@ -1,7 +1,7 @@
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
@@ -181,12 +181,13 @@ impl Statistics {
             report.push_str("  - Highest target scores:\n");
         }
         for (label, score) in targets {
-            let score = general_format(*score);
-            let label = quoted_label(label);
             if self.targets.len() == 1 {
-                let _ = writeln!(report, "  - Highest target score: {score}  (label={label})");
+                let _ = writeln!(
+                    report,
+                    "  - Highest target score: {score}  (label={label:?})"
+                );
             } else {
-                let _ = writeln!(report, "    {score:>16}  (label={label})");
+                let _ = writeln!(report, "    {score:>16}  (label={label:?})");
             }
         }
         report.push_str("  - Stopped because ");
@@ -215,52 +216,4 @@ fn format_ms(samples: &mut [f64]) -> String {
     } else {
         format!("~ {lower}-{upper} ms")
     }
-}
-
-fn general_format(value: f64) -> String {
-    // Display target scores with six significant digits, switching notation at exponents -5 and 6.
-    let scientific = format!("{value:.5e}");
-    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    let exponent: i32 = exponent.parse().unwrap_or_default();
-    if !(-4..6).contains(&exponent) {
-        let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
-        format!("{mantissa}e{exponent:+03}")
-    } else {
-        let fixed = format!("{value:.precision$}", precision = (5 - exponent) as usize);
-        if fixed.contains('.') {
-            fixed
-                .trim_end_matches('0')
-                .trim_end_matches('.')
-                .to_string()
-        } else {
-            fixed
-        }
-    }
-}
-
-fn quoted_label(label: &str) -> String {
-    let quote = if label.contains('\'') && !label.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut result = String::from(quote);
-    for ch in label.chars() {
-        match ch {
-            '\n' => result.push_str("\\n"),
-            '\r' => result.push_str("\\r"),
-            '\t' => result.push_str("\\t"),
-            '\\' => result.push_str("\\\\"),
-            c if c == quote => {
-                result.push('\\');
-                result.push(c);
-            }
-            c if c.is_control() => {
-                let _ = write!(result, "\\x{:02x}", c as u32);
-            }
-            c => result.push(c),
-        }
-    }
-    result.push(quote);
-    result
 }

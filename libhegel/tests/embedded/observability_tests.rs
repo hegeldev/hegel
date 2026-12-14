@@ -218,7 +218,7 @@ fn target_report_uses_the_highest_valid_score_and_quotes_labels() {
     - Typical runtimes: < 1ms, of which < 1ms in data generation
     - 2 passing, 1 failing, and 1 invalid test cases
 
-  - Highest target score: 1.23457e-05  (label="a'b")
+  - Highest target score: 0.000012345678  (label="a'b")
   - Stopped because nothing left to do"#
     );
 }
@@ -240,9 +240,9 @@ fn report_orders_multiple_targets_and_reports_the_shrink_limit() {
     - Tried 1 shrinks of which 0 were successful
 
   - Highest target scores:
-                   0  (label='also zero')
-                  -0  (label='zero')
-              123456  (label='a\'"\\\n\r\t\x7f')
+                   0  (label="also zero")
+                  -0  (label="zero")
+              123456  (label="a'\"\\\n\r\t\u{7f}")
   - Stopped because shrunk test case 0 times"#
     );
 }

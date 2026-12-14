@@ -292,8 +292,8 @@ fn observations_include_notes_features_status_and_run_statistics() {
       * 100.00%, score: 2.5
 
   - Highest target scores:
-                  -1  (label='')
-                   4  (label='length')
+                  -1  (label="")
+                   4  (label="length")
   - Stopped because settings.test_cases=5"#
             }
             HEGEL_STATUS_INVALID => {
@@ -331,8 +331,8 @@ fn observations_include_notes_features_status_and_run_statistics() {
     - Tried 10 shrinks of which 0 were successful
 
   - Highest target scores:
-                  -1  (label='')
-                   4  (label='length')
+                  -1  (label="")
+                   4  (label="length")
   - Stopped because nothing left to do"#
             }
         };
