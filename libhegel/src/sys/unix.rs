@@ -123,22 +123,33 @@ pub(super) fn write(path: &str, data: &[u8]) -> Result<(), Error> {
     write_all(data, |chunk| rustix::io::write(&fd, chunk))
 }
 
-/// Append `data` to the file at `path`, creating it if it does not exist.
-pub(super) fn append(path: &str, data: &[u8]) -> Result<(), Error> {
-    let fd = open_append(path)?;
-    write_all(data, |chunk| rustix::io::write(&fd, chunk))
-}
+pub(crate) struct AppendFile(rustix::fd::OwnedFd);
 
-pub(super) fn open_append(path: &str) -> Result<rustix::fd::OwnedFd, Error> {
-    let fd = retry_intr(|| {
-        rustix::fs::open(
-            path,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::APPEND | OFlags::CLOEXEC,
-            Mode::from_bits_truncate(0o666),
-        )
-    })?;
-    retry_intr(|| rustix::fs::flock(&fd, rustix::fs::FlockOperation::LockExclusive))?;
-    Ok(fd)
+impl AppendFile {
+    pub(crate) fn open(path: &str) -> Result<Self, Error> {
+        Ok(Self(retry_intr(|| {
+            rustix::fs::open(
+                path,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::APPEND | OFlags::CLOEXEC,
+                Mode::from_bits_truncate(0o666),
+            )
+        })?))
+    }
+
+    pub(crate) fn append(&mut self, data: &[u8]) -> Result<(), Error> {
+        self.with_lock(|fd| write_all(data, |chunk| rustix::io::write(fd, chunk)))
+    }
+
+    pub(super) fn with_lock(
+        &mut self,
+        write: impl FnOnce(&rustix::fd::OwnedFd) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        use rustix::fs::{FlockOperation, flock};
+        retry_intr(|| flock(&self.0, FlockOperation::LockExclusive))?;
+        let result = write(&self.0);
+        retry_intr(|| flock(&self.0, FlockOperation::Unlock))?;
+        result
+    }
 }
 
 /// Create a single directory level at `path`.

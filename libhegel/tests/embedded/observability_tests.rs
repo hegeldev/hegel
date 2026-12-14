@@ -166,3 +166,29 @@ fn local_listener_only_requests_draw_times_on_its_own_thread() {
     assert!(local);
     assert!(!other);
 }
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn cases_and_summary_use_the_utc_date_when_the_run_started() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut observations = ObservabilityConfig::new(&HegelSettings::from_settings(
+        crate::settings::Settings::base(false),
+    ));
+    observations.dir = Some(dir.path().to_str().unwrap().into());
+    observations.start = 0.0;
+    let read = |kind: &str| {
+        let path = dir.path().join(format!("1970-01-01_{kind}.jsonl"));
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap()["sequence"].clone())
+            .collect::<Vec<_>>()
+    };
+    observations.deliver_case(json!({"sequence": 1}), None);
+    assert_eq!(read("testcases"), vec![json!(1)]);
+    observations.deliver_case(json!({"sequence": 2}), None);
+    observations.deliver(json!({"sequence": 3}), "info");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    assert_eq!(read("testcases"), vec![json!(1), json!(2)]);
+    assert_eq!(read("info"), vec![json!(3)]);
+}

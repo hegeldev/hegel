@@ -67,6 +67,7 @@ pub mod fs {
     use alloc::vec::Vec;
 
     use super::{Error, imp};
+    pub(crate) use imp::AppendFile;
 
     /// Names of the entries in the directory at `path`, excluding `.` and
     /// `..`. Entries whose names are not valid Unicode are skipped.
@@ -87,7 +88,7 @@ pub mod fs {
     /// Append `data` to the file at `path`, creating it if it does not
     /// exist.
     pub fn append(path: &str, data: &[u8]) -> Result<(), Error> {
-        imp::append(path, data)
+        AppendFile::open(path)?.append(data)
     }
 
     /// Create the directory at `path` and any missing parents.

@@ -16,7 +16,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FindClose, FindFirstFileW, FindNextFileW,
     GetFileAttributesW, INVALID_FILE_ATTRIBUTES, LOCKFILE_EXCLUSIVE_LOCK, LockFileEx,
     MOVEFILE_REPLACE_EXISTING, MoveFileExW, OPEN_ALWAYS, OPEN_EXISTING, ReadFile, RemoveDirectoryW,
-    WIN32_FIND_DATAW, WriteFile,
+    UnlockFileEx, WIN32_FIND_DATAW, WriteFile,
 };
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
 use windows_sys::Win32::System::IO::OVERLAPPED;
@@ -128,25 +128,38 @@ pub(super) fn write(path: &str, data: &[u8]) -> Result<(), Error> {
     write_to(&handle, data, None)
 }
 
-/// Append `data` to the file at `path`, creating it if it does not exist.
-pub(super) fn append(path: &str, data: &[u8]) -> Result<(), Error> {
-    let handle = open(
-        path,
-        GENERIC_WRITE,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
-        OPEN_ALWAYS,
-    )?;
-    // Lock one byte beyond ordinary file contents so readers can still read the log.
-    let mut lock = OVERLAPPED::default();
-    lock.Anonymous.Anonymous.OffsetHigh = i32::MAX as u32;
-    // SAFETY: the handle is synchronous and the offset lives through the call.
-    if unsafe { LockFileEx(handle.0, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &mut lock) } == 0 {
-        return Err(Error);
+pub(crate) struct AppendFile(OwnedHandle);
+
+impl AppendFile {
+    pub(crate) fn open(path: &str) -> Result<Self, Error> {
+        open(
+            path,
+            GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            OPEN_ALWAYS,
+        )
+        .map(Self)
     }
-    let mut end = OVERLAPPED::default();
-    end.Anonymous.Anonymous.Offset = u32::MAX;
-    end.Anonymous.Anonymous.OffsetHigh = u32::MAX;
-    write_to(&handle, data, Some(&mut end))
+
+    pub(crate) fn append(&mut self, data: &[u8]) -> Result<(), Error> {
+        let handle = &self.0;
+        // Lock one byte beyond ordinary file contents so readers can still read the log.
+        let mut lock = OVERLAPPED::default();
+        lock.Anonymous.Anonymous.OffsetHigh = i32::MAX as u32;
+        // SAFETY: the handle is synchronous and the offset lives through the call.
+        if unsafe { LockFileEx(handle.0, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &mut lock) } == 0 {
+            return Err(Error);
+        }
+        let mut end = OVERLAPPED::default();
+        end.Anonymous.Anonymous.Offset = u32::MAX;
+        end.Anonymous.Anonymous.OffsetHigh = u32::MAX;
+        let result = write_to(handle, data, Some(&mut end));
+        // SAFETY: the same live handle and byte range were locked above.
+        if unsafe { UnlockFileEx(handle.0, 0, 1, 0, &mut lock) } == 0 {
+            return Err(Error);
+        }
+        result
+    }
 }
 
 /// Write all of `data` to the open file `handle`.

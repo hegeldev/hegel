@@ -437,9 +437,8 @@ pub(crate) struct ObservabilityConfig {
     start: f64,
     /// The directory records are written to, or `None` for no files.
     dir: Option<String>,
-    /// Whether this run has created `dir`.
     #[cfg(not(target_family = "wasm"))]
-    dir_created: bool,
+    testcase_file: Option<crate::sys::fs::AppendFile>,
     phases: Vec<crate::settings::Phase>,
 }
 
@@ -467,7 +466,7 @@ impl ObservabilityConfig {
                 .filter(|_| !cfg!(target_family = "wasm"))
                 .map(str::to_string),
             #[cfg(not(target_family = "wasm"))]
-            dir_created: false,
+            testcase_file: None,
             phases: settings.inner.observability_phases.clone(),
         }
     }
@@ -532,6 +531,10 @@ impl ObservabilityConfig {
                 let record = json!({"type":"info","title":"Hegel Statistics","content":content});
                 self.deliver(record, "info");
             }
+            #[cfg(not(target_family = "wasm"))]
+            {
+                self.testcase_file = None;
+            }
         }
     }
 
@@ -545,16 +548,9 @@ impl ObservabilityConfig {
         }
         #[cfg(not(target_family = "wasm"))]
         if let Some(dir) = &self.dir {
-            let written = write_record(
-                dir,
-                !self.dir_created,
-                crate::sys::timestamp(),
-                _kind,
-                &line,
-            );
-            if written.is_ok() {
-                self.dir_created = true;
-            } else {
+            let written = write_record(dir, &mut self.testcase_file, self.start, _kind, line);
+            if written.is_err() {
+                self.testcase_file = None;
                 crate::sys::stderr_line(&format!(
                     "Failed to append an observability record in {dir}"
                 ));
@@ -567,20 +563,26 @@ impl ObservabilityConfig {
 #[cfg(not(target_family = "wasm"))]
 fn write_record(
     dir: &str,
-    create: bool,
-    seconds: f64,
+    testcase_file: &mut Option<crate::sys::fs::AppendFile>,
+    run_start: f64,
     kind: &str,
-    line: &str,
+    mut line: String,
 ) -> Result<(), crate::sys::Error> {
     use crate::sys::{fs, sync::Mutex};
     /// The directory and day whose old files were last pruned.
     static LAST_PRUNED: Mutex<Option<(String, i64)>> = Mutex::new(None);
-    let day = (seconds as i64).div_euclid(86400);
+    line.push('\n');
+    if kind == "testcases" {
+        if let Some(file) = testcase_file {
+            return file.append(line.as_bytes());
+        }
+    }
+    let day = (run_start as i64).div_euclid(86400);
     let date = |day| {
         let date = crate::native::draws::special::civil_from_days(day);
         format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)
     };
-    if create {
+    if testcase_file.is_none() {
         fs::create_dir_all(dir)?;
     }
     let prune = {
@@ -615,10 +617,13 @@ fn write_record(
             }
         }
     }
-    fs::append(
-        &format!("{dir}/{}_{kind}.jsonl", date(day)),
-        format!("{line}\n").as_bytes(),
-    )
+    let path = format!("{dir}/{}_{kind}.jsonl", date(day));
+    if kind == "info" {
+        return fs::append(&path, line.as_bytes());
+    }
+    testcase_file
+        .insert(fs::AppendFile::open(&path)?)
+        .append(line.as_bytes())
 }
 
 #[cfg(test)]
