@@ -359,8 +359,11 @@ def test_observability_captures_stateful_reprs(output):
         has_dec = "generate:rule:dec" in timing and "execute:rule:dec" in timing
         assert has_inc or has_dec
         assert "amount" in row.arguments
+        assert "generate:state_machine" in timing
         assert all(
-            key.startswith("generate:rule:") for key in timing if key.startswith("generate:")
+            key.startswith("generate:rule:") or key == "generate:state_machine"
+            for key in timing
+            if key.startswith("generate:")
         )
 
 

@@ -409,14 +409,14 @@ def _run_sequential(
     step_count: int,
 ) -> None:
     machine = _register_machine(tc, [(r, [0]) for r in rules], invariants, 1, 1, step_count)
-    machine.start(tc._handle)
+    tc._generation_step("state_machine", machine.start)
     if invariants:
         tc.note("Checking invariants on the initial state.")
     _check_invariants(tc, invariants, None)
     steps_attempted = 0
     while True:
         tc.start_span(RULE_LABEL)
-        if machine.next_group(tc._handle) is None:
+        if tc._generation_step("state_machine", machine.next_group) is None:
             tc.stop_span(False)
             break
         round_rejected = False
@@ -571,7 +571,7 @@ def _run_concurrent(
     machine = _register_machine(
         tc, rule_specs, invariants, min_concurrency, max_concurrency, step_count
     )
-    concurrency = machine.start(tc._handle)
+    concurrency = tc._generation_step("state_machine", machine.start)
     if invariants:
         tc.note("Checking invariants on the initial state.")
     _check_invariants(tc, invariants, None)
@@ -595,7 +595,7 @@ def _run_concurrent(
     try:
         round_number = 0
         noted_level = None
-        while (round_ := machine.next_group(tc._handle)) is not None:
+        while (round_ := tc._generation_step("state_machine", machine.next_group)) is not None:
             group, level = round_
             if not 0 <= group < len(group_names):  # nocov
                 raise InternalError(f"state_machine_next_group returned unknown group id {group}")

@@ -232,6 +232,7 @@ def test_repeat_runs_body_and_reports_repetitions():
     assert any(
         "# Repetition #1" in row.representation for row in records if row.type == "test_case"
     )
+    assert any("generate:repeat" in row.timing for row in records if row.type == "test_case")
     error = info.value
     assert counts == []
     text = notes(error)[0]

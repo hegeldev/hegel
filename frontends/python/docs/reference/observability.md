@@ -44,7 +44,8 @@ reproductions are excluded.
 
 Run statistics include draw times from all search phases, including phases
 omitted from the case records. Draw time includes the generator's calls into
-libhegel. Hegel reports garbage collection separately. Final failures do
+libhegel. The `generate:repeat` and `generate:state_machine` entries measure
+repetition and state-machine scheduling. Hegel reports garbage collection separately. Final failures do
 not add to the search counts or timings.
 
 ### Collecting more information
