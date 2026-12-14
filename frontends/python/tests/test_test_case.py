@@ -18,6 +18,18 @@ from hegel.test_case import SHALLOW_SPANS, Collection, TestCase
 from tests.helpers import failing, notes, run_test
 
 
+def test_observed_nonfinite_floats_are_strings():
+    records = []
+
+    @hegel.test(test_cases=1)
+    def check(tc):
+        tc.draw(gs.just([float("nan"), float("inf"), float("-inf")]))
+
+    with hegel.observe(records.append):
+        check()
+    assert list(records[0].arguments.values()) == [["nan", "inf", "-inf"]]
+
+
 def test_observed_attrs_and_pydantic_arguments(monkeypatch):
     from types import SimpleNamespace
 
