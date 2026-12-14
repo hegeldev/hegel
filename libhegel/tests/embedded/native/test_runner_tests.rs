@@ -647,8 +647,10 @@ fn statistics_report_the_invalid_budget_when_generation_stops_after_one_valid_ca
 /// generated, so passing would be vacuous.
 #[test]
 fn an_all_invalid_run_under_suppression_is_unsatisfiable() {
+    let (settings, lines) = collecting_settings();
     let (result, execs) = tiny_invalid_run(
-        Settings::new()
+        settings
+            .show_statistics(true)
             .database(None)
             .test_cases(10_000)
             .suppress_health_check([HealthCheck::FilterTooMuch]),
@@ -664,6 +666,12 @@ fn an_all_invalid_run_under_suppression_is_unsatisfiable() {
         other => panic!("expected Unsatisfiable, got {other:?}"),
     }
     assert_eq!(execs, 459, "the invalid budget bounds the run");
+    assert!(
+        lines
+            .lock()
+            .iter()
+            .any(|line| line.starts_with("  - Stopped because"))
+    );
 }
 
 /// An all-overrun run with TestCasesTooLarge suppressed is Unsatisfiable
@@ -3143,10 +3151,12 @@ fn should_generate_more_stops_without_bug_markers() {
 
 #[test]
 fn shrink_verify_with_a_different_origin_is_flaky() {
+    let (settings, lines) = collecting_settings();
     use std::sync::atomic::{AtomicUsize, Ordering};
     let calls = AtomicUsize::new(0);
     let result = reuse_run(
-        Settings::new()
+        settings
+            .show_statistics(true)
             .database(None)
             .phases([Phase::Generate, Phase::Shrink])
             .nondeterminism_strictness(NondeterminismStrictness::Error)
@@ -3169,6 +3179,12 @@ fn shrink_verify_with_a_different_origin_is_flaky() {
         }
         other => panic!("expected RunError::Flaky, got {other:?}"),
     }
+    assert!(
+        lines
+            .lock()
+            .iter()
+            .any(|line| line.starts_with("  - Stopped because test was flaky"))
+    );
 }
 
 #[test]

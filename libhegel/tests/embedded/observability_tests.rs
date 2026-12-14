@@ -155,3 +155,14 @@ fn a_test_without_a_class_is_named_by_its_function() {
     });
     assert_eq!(ObservabilityConfig::new(&settings).property(), "standalone");
 }
+
+#[test]
+fn local_listener_only_requests_draw_times_on_its_own_thread() {
+    unsafe extern "C" fn listen(_: *mut core::ffi::c_void, _: crate::hegel_string_t, _: u64) {}
+    add(listen, core::ptr::null_mut(), None, false);
+    let local = listeners_enabled();
+    let other = std::thread::spawn(listeners_enabled).join().unwrap();
+    remove(listen, core::ptr::null_mut());
+    assert!(local);
+    assert!(!other);
+}
