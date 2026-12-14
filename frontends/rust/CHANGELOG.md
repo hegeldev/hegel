@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.54.6 - 2026-12-14
+
+This release updates the `hegeltest-c` dependency to 0.53.6.
+
 ## 0.54.5 - 2026-12-08
 
 This release updates the `hegeltest-c` dependency to 0.53.5.

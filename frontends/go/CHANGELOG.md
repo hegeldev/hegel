@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1 - 2026-12-14
+
+This release updates the bundled libhegel engine to 0.53.6.
+
 ## 0.11.0 - 2026-12-11
 
 This release raises the minimum Go version to 1.26.12.
