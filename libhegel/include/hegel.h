@@ -2133,9 +2133,9 @@ hegel_result_t hegel_settings_set_observability(hegel_context_t *ctx,
  Parameters:
  `phases`: A bitwise OR of `hegel_phase_t` values naming the phases whose
    test cases are observed. The default is `HEGEL_PHASE_GENERATE |
-   HEGEL_PHASE_TARGET`. `HEGEL_PHASE_EXPLICIT` has no effect here. Replays
-   are never observed, including the final replay of the minimal failing
-   case and a reproduction from a failure blob.
+   HEGEL_PHASE_TARGET`. `HEGEL_PHASE_EXPLICIT` has no effect here.
+   Each reproduced final failure is recorded separately regardless of
+   this mask. Other replays and blob reproductions are excluded.
 
  Returns `HEGEL_OK`.
  */
@@ -2557,9 +2557,11 @@ hegel_result_t hegel_remove_observability_callback(hegel_context_t *ctx,
  `metadata.reproduction_blob` accepted by `hegel_run_start_blob`.
  `metadata.phase` is the phase the case ran in. The engine records cases
  from the run's `observability_phases` (see
- `hegel_settings_set_observability_phases`). It never records replays,
- including the final replay of the minimal failing case and a reproduction
- from a failure blob. A shrink case has one timing entry, `shrink`, the time
+ `hegel_settings_set_observability_phases`). Each reproduced final failure
+ also gets a record with `how_generated` set to `minimal failing test case`
+ and a null phase. These records do not count toward search statistics.
+ Other replays and blob reproductions are excluded.
+ A shrink case has one timing entry, `shrink`, the time
  from handoff to completion. The phase durations in the run statistics
  include engine work between cases, and cover every phase, recorded or not.
  After the last case, an `info` record summarizes phase durations and

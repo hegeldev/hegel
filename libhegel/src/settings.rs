@@ -531,9 +531,9 @@ impl Settings {
     }
 
     /// Set which phases' test cases are observed. Defaults to
-    /// `[Phase::Generate, Phase::Target]`. Replays are never observed,
-    /// including the final replay of the minimal failing case and a
-    /// reproduction from a failure blob. [`Phase::Explicit`] has no effect here.
+    /// `[Phase::Generate, Phase::Target]`. Each reproduced final failure
+    /// is recorded separately. Other replays and blob reproductions are
+    /// excluded. [`Phase::Explicit`] has no effect here.
     pub fn observability_phases(mut self, phases: impl IntoIterator<Item = Phase>) -> Self {
         self.observability_phases = phases.into_iter().collect();
         self

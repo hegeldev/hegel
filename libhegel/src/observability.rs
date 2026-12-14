@@ -223,10 +223,21 @@ pub(crate) struct PredicateCounts {
     unsatisfied: u64,
 }
 
+#[derive(Default)]
+pub(crate) struct FinalFailures {
+    pub origin: Option<String>,
+    pub records: BTreeMap<String, Value>,
+}
+
+impl FinalFailures {
+    pub fn begin(&mut self, origin: &str) {
+        self.records.remove(origin);
+        self.origin = Some(origin.into());
+    }
+}
+
 pub(crate) struct TestCaseObservation {
     pub frontend: FrontendObservationData,
-    /// `None` for a replay or a case after the search, which is neither
-    /// recorded nor counted.
     phase: Option<Phase>,
     /// Whether this case's phase is recorded. The statistics count every
     /// search case either way.
@@ -248,7 +259,10 @@ impl TestCaseObservation {
     ) -> Self {
         Self {
             phase,
-            should_record: phase.is_some_and(|p| observations.phases.contains(&p)),
+            should_record: phase.map_or_else(
+                || exchange.is_final_replay(),
+                |p| observations.phases.contains(&p),
+            ),
             shrink: if phase == Some(Phase::Shrink) {
                 exchange.shrinking.shrink_step()
             } else {
@@ -265,9 +279,9 @@ impl TestCaseObservation {
 
     pub fn finish(&mut self, family: &FamilyShared) {
         let elapsed = family.started.map_or(0.0, |t| t.elapsed().as_secs_f64());
-        let Some(phase) = self.phase else {
+        if self.phase.is_none() && !self.should_record {
             return;
-        };
+        }
         let observed = family.ds.observation();
         let (mut frontend_drawtime, mut other_time) = (None, 0.);
         for (key, &seconds) in &self.frontend.timing {
@@ -279,6 +293,21 @@ impl TestCaseObservation {
         }
         // Host generation timings already include the engine draws they invoke.
         let drawtime = frontend_drawtime.unwrap_or(observed.drawtime);
+        if self.phase.is_none() {
+            let Some(origin) = observed.origin.clone() else {
+                return;
+            };
+            if self.exchange.final_failures.lock().origin.as_ref() == Some(&origin) {
+                let record =
+                    self.make_testcase(family, observed, elapsed, elapsed - drawtime - other_time);
+                self.exchange
+                    .final_failures
+                    .lock()
+                    .records
+                    .insert(origin, record);
+            }
+            return;
+        }
         if let Some(stats) = self.exchange.statistics.lock().as_mut() {
             stats.record(
                 observed.status,
@@ -292,31 +321,28 @@ impl TestCaseObservation {
         if !self.should_record {
             return;
         }
-        self.record = Some(self.make_testcase(
-            family,
-            phase,
-            observed,
-            elapsed,
-            elapsed - drawtime - other_time,
-        ));
+        self.record =
+            Some(self.make_testcase(family, observed, elapsed, elapsed - drawtime - other_time));
     }
 
     fn make_testcase(
         &mut self,
         family: &FamilyShared,
-        phase: Phase,
         data: EngineObservationData,
         elapsed: f64,
         execution_time: f64,
     ) -> Value {
+        let phase = self.phase;
         let frontend = core::mem::take(&mut self.frontend);
         let handle = &data.handle;
-        let nodes = if self.include_choices || data.status == Status::Interesting {
+        let encode_blob =
+            phase.is_some() && data.status == Status::Interesting && handle.lock().is_recorded();
+        let nodes = if self.include_choices || encode_blob {
             NativeDataSource::take_nodes(handle)
         } else {
             Vec::new()
         };
-        let blob = if data.status == Status::Interesting && handle.lock().is_recorded() {
+        let blob = if encode_blob {
             let choices = nodes.iter().map(|n| n.value()).collect::<Vec<_>>();
             crate::native::blob::encode_failure(&choices)
         } else {
@@ -343,7 +369,7 @@ impl TestCaseObservation {
             .status_reason
             .or_else(|| data.origin.clone())
             .unwrap_or_else(|| {
-                if phase == Phase::Shrink && data.status == Status::EarlyStop {
+                if phase == Some(Phase::Shrink) && data.status == Status::EarlyStop {
                     return "exceeded size of current best test case".into();
                 }
                 let reason = features
@@ -369,7 +395,7 @@ impl TestCaseObservation {
             })
             .collect();
         let timing = match phase {
-            Phase::Shrink => json!({"shrink": elapsed}),
+            Some(Phase::Shrink) => json!({"shrink": elapsed}),
             _ => {
                 let mut timing = frontend.timing;
                 timing
@@ -384,7 +410,7 @@ impl TestCaseObservation {
             "status_reason": reason,
             "representation": frontend.representation.unwrap_or_else(|| family.output.kept.lock().join("\n")),
             "arguments": arguments,
-            "how_generated": format!("during {} phase", phase.name()),
+            "how_generated": phase.map_or_else(|| "minimal failing test case".to_string(), |p| format!("during {} phase", p.name())),
             "features": features,
             "coverage": null,
             "timing": timing,
@@ -397,7 +423,7 @@ impl TestCaseObservation {
                 "sys.argv": frontend.argv,
                 "imported_at": frontend.imported_at.unwrap_or_else(crate::sys::imported_at),
                 "data_status": data.status as u8,
-                "phase": phase.name(),
+                "phase": phase.map(Phase::name),
                 "interesting_origin": data.origin,
                 "status_reason_location": frontend.status_reason_location,
                 "choice_nodes": self.include_choices.then(|| nodes_json(&nodes)),
@@ -493,8 +519,26 @@ impl ObservabilityConfig {
         self.deliver(record, "testcases");
     }
 
-    pub fn finish(&mut self, exchange: &CaseExchange, error: Option<&str>) {
+    pub fn finish(
+        &mut self,
+        exchange: &CaseExchange,
+        failures: &[crate::HegelFailure],
+        error: Option<&str>,
+    ) {
         if self.enabled() {
+            let mut records = core::mem::take(&mut exchange.final_failures.lock().records);
+            for failure in failures {
+                if let Some(mut record) = records.remove(failure.origin.as_str()) {
+                    record["metadata"]["reproduction_blob"] = serde_json::json!(
+                        failure
+                            .reproduce_blob
+                            .as_ref()
+                            .map(crate::StoredString::as_str)
+                    );
+                    self.deliver(record, "testcases");
+                }
+            }
+
             let stats = exchange.statistics.lock().take();
             if let Some(stats) = stats {
                 let record = json!({"type":"info","title":"Hegel Statistics","content":stats.describe(error, crate::sys::Instant::now())});

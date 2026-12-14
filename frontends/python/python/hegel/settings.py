@@ -269,8 +269,9 @@ class Settings:
         (``.hegel/observed``), or a directory path.
     ``observability_phases``
         The :class:`Phase` members whose test cases are observed (default
-        ``generate`` and ``target``). Replays of a failure are never
-        observed.
+        ``generate`` and ``target``). Each reproduced final failure gets a
+        separate record regardless of the selected phases. Other replays and
+        blob reproductions are excluded.
     ``report_multiple_failures``
         Report every distinct failure found, as a
         :class:`~hegel.MultipleFailures`, rather than only the smallest

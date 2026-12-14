@@ -2045,6 +2045,7 @@ impl<'a> Engine<'a> {
         let mut replayed: Vec<String> = Vec::new();
         while !pending.is_empty() {
             let origin = pending.remove(0);
+            self.exchange.final_failures.lock().begin(&origin);
             let nodes = self
                 .origins
                 .incumbent(&origin)

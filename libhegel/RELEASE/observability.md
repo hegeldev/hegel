@@ -11,12 +11,15 @@ Use `hegel_add_observability_callback` to listen across runs on the current
 thread or all threads. Listeners receive the same records as files and
 per-run callbacks, including the shrinker’s verdict when the run advances.
 
-By default only test cases from the generate and target phases are recorded.
+By default the engine records the generate and target phases.
 The `observability_phases` setting (`hegel_settings_set_observability_phases`,
 or `HEGEL_OBSERVABILITY_PHASES`) takes the same phase names as `phases` to
-choose others. Replays of a failure, including the final replay of the minimal
-failing case and a reproduction from a failure blob, are never recorded. A
-shrink-phase record names the shrink pass invocation that ran it in
+choose others. Each reproduced final failure gets a separate record with
+`how_generated` set to `minimal failing test case` and a null phase, regardless
+of the selected phases. It does not count toward the statistics. Other
+replays and blob reproductions are excluded.
+
+A shrink-phase record names the shrink pass invocation that ran it in
 `metadata.shrink`: the pass, its sweep, an invocation number counting pass
 invocations in order, and a candidate number within that invocation. It also
 says whether the candidate was a full choice sequence or a prefix the test

@@ -38,6 +38,7 @@ pub(crate) struct CaseExchange {
     /// Set while the engine replays a known failure inside a phase, such as
     /// a shrink verification. The replay's time counts toward the phase.
     replaying: Mutex<bool>,
+    pub(crate) final_failures: Mutex<crate::observability::FinalFailures>,
     pub(crate) shrinking: crate::observability::shrinking::ShrinkObserver,
     pub(crate) statistics: Mutex<Option<Box<crate::observability::statistics::Statistics>>>,
     slot: Mutex<Option<BoxedDataSource>>,
@@ -48,6 +49,7 @@ impl CaseExchange {
         CaseExchange {
             phase: Mutex::new(Some(Phase::Generate)),
             replaying: Mutex::new(false),
+            final_failures: Mutex::new(Default::default()),
             shrinking: crate::observability::shrinking::ShrinkObserver::new(),
             statistics: Mutex::new(None),
             slot: Mutex::new(None),
@@ -62,6 +64,10 @@ impl CaseExchange {
         } else {
             *self.phase.lock()
         }
+    }
+
+    pub(crate) fn is_final_replay(&self) -> bool {
+        !*self.replaying.lock() && self.final_failures.lock().origin.is_some()
     }
 
     pub fn set_phase(&self, phase: Option<Phase>) -> Option<Phase> {

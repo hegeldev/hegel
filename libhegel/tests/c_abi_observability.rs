@@ -94,12 +94,12 @@ fn records_observing(
             let arguments = inputs.as_str().into();
             ok(hegel_test_case_set_observation_data(ctx, tc, "{}".into()));
             ok(hegel_test_case_set_observation_data(ctx, tc, arguments));
-            if collect && cases == 0 {
+            if collect && cases == 0 && phases != Some(0) {
                 let mut wants = false;
                 ok(hegel_test_case_wants_observation(ctx, tc, &mut wants));
                 assert!(wants);
             }
-            if collect && cases == 0 {
+            if collect && cases == 0 && phases != Some(0) {
                 assert_eq!(
                     hegel_test_case_set_observation_data(ctx, tc, "[]".into()),
                     HEGEL_E_INVALID_ARG
@@ -187,8 +187,12 @@ fn records_observing(
         if !collect {
             assert!(rows.is_empty());
         } else if matches!(status, HEGEL_STATUS_INTERESTING) {
-            assert_eq!(count("during generate phase"), 1);
-            assert_eq!(count("minimal failing test case"), 0);
+            assert_eq!(
+                count("during generate phase"),
+                usize::from(phases.is_none_or(|mask| mask & HEGEL_PHASE_GENERATE as u32 != 0))
+            );
+            assert_eq!(count("minimal failing test case"), 1);
+            assert_eq!(generated.last(), Some(&"minimal failing test case"));
             assert!(generated.len() < cases);
         } else {
             assert_eq!(rows.len(), cases + 1);
@@ -242,14 +246,14 @@ fn observations_include_notes_features_status_and_run_statistics() {
             assert_eq!(row["metadata"]["imported_at"], 1.25);
             assert_eq!(row["metadata"]["status_reason_location"], "example:42");
             let timing = row["timing"].as_object().unwrap();
-            let phase = row["metadata"]["phase"].as_str().unwrap();
-            if phase == "generate" {
+            let phase = row["metadata"]["phase"].as_str();
+            if phase != Some("shrink") {
                 assert_eq!(timing["overall:gc"], 0.002);
                 assert_eq!(timing["generate:x"], 0.003);
                 assert!(timing["execute:test"].as_f64().unwrap() >= 0.0);
             } else {
                 assert_eq!(timing.len(), 1);
-                assert!(timing[phase].as_f64().unwrap() >= 0.0);
+                assert!(timing["shrink"].as_f64().unwrap() >= 0.0);
             }
             assert_eq!(row["metadata"]["predicates"]["assume(x)"]["satisfied"], 1);
             assert_eq!(row["metadata"]["backend"]["id"], 42);
@@ -510,6 +514,15 @@ fn independent_callbacks_on_concurrent_runs() {
 }
 
 #[test]
+fn final_failure_is_independent_of_search_phases() {
+    let rows = records_observing("property", HEGEL_STATUS_INTERESTING, true, Some(0));
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["how_generated"], "minimal failing test case");
+    assert_eq!(rows[0]["metadata"]["traceback"], "trace\nback");
+    assert_eq!(rows[1]["type"], "info");
+}
+
+#[test]
 fn only_the_selected_phases_are_observed() {
     let rows = records_observing(
         "property",
@@ -523,7 +536,12 @@ fn only_the_selected_phases_are_observed() {
         .collect();
     assert_eq!(
         phases,
-        ["during generate phase", "during shrink phase"].into()
+        [
+            "during generate phase",
+            "during shrink phase",
+            "minimal failing test case"
+        ]
+        .into()
     );
     let mut last = (0, 0);
     for row in &rows {
@@ -1014,9 +1032,15 @@ fn shrink_records_carry_the_shrinkers_verdict() {
             .filter(|row| row["type"] == "test_case")
             .collect::<Vec<_>>()
     };
-    assert!(!rows.is_empty());
+    let (minimal, rows) = rows.split_last().unwrap();
+    assert_eq!(minimal["how_generated"], "minimal failing test case");
+    assert_eq!(minimal["status"], "failed");
+    assert_eq!(minimal["arguments"]["x"], 10);
+    assert!(minimal["metadata"]["phase"].is_null());
+    assert!(minimal["metadata"]["shrink"].is_null());
+    assert!(minimal["metadata"]["reproduction_blob"].is_string());
     let mut accepted = Vec::new();
-    for row in &rows {
+    for row in rows {
         let step = &row["metadata"]["shrink"];
         assert!(step["kind"] == "full" || step["kind"] == "probe", "{step}");
         assert!(step["misaligned"].is_boolean(), "{step}");
