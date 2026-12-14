@@ -1828,7 +1828,7 @@ pub unsafe extern "C" fn hegel_settings_set_stop_on_first_failure(
 ///   output at the end of the run. It reports phase durations, typical
 ///   runtimes, outcomes, shrink attempts, target scores, nondeterminism
 ///   measurements and the stop reason. Draw times are included for phases
-///   where every case was observed. For each label recorded with
+///   where every case supplied draw timings. For each label recorded with
 ///   `hegel_event`, it reports the fraction of passing or failing generation cases it
 ///   occurred in, and for each label recorded with `hegel_event_value`, a
 ///   distribution summary of the observed values. Defaults to off.
@@ -3509,8 +3509,8 @@ pub unsafe extern "C" fn hegel_test_case_wants_detail(
 
 /// Writes into `*out_wants_observation` whether the engine will record this
 /// test case for observability, so the frontend should collect its
-/// arguments for `hegel_test_case_set_observation_data`. For observed cases
-/// that draw values, supply `generate:<name>` timings through
+/// arguments for `hegel_test_case_set_observation_data`. Frontends may
+/// also supply `generate:<name>` timings through
 /// `hegel_test_case_set_observation_metadata`. The result depends on the
 /// run's `observability` and `observability_phases` settings and on the
 /// registered observability callbacks. True implies
@@ -8960,8 +8960,6 @@ pub unsafe extern "C" fn hegel_note(
 /// - the status is `HEGEL_STATUS_INTERESTING` and `origin` is NULL or empty;
 /// - `summary` is NULL or empty while it is required, or contains a newline;
 /// - `detail` is NULL or empty while it is required;
-/// - the case drew values while `hegel_test_case_wants_observation` was true
-///   and the frontend supplied no `generate:<name>` timing;
 /// - a string is not valid UTF-8, or the status is unknown.
 ///
 /// A rejected call completes nothing: the test case stays in flight, so
@@ -9063,20 +9061,6 @@ pub unsafe extern "C" fn hegel_mark_complete(
     // not an error.)
     if guard.completed {
         return HEGEL_E_ALREADY_COMPLETE;
-    }
-    if let Some(case) = &tc.family.output.observation {
-        if !case
-            .lock()
-            .frontend
-            .timing
-            .keys()
-            .any(|k| k.starts_with("generate:"))
-            && tc.family.ds.has_draws()
-        {
-            return fail(
-                "missing draw time: supply generate:<name> timing with hegel_test_case_set_observation_metadata",
-            );
-        }
     }
     guard.completed = true;
     if failure_text.is_some() {

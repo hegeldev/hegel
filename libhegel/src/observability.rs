@@ -276,17 +276,14 @@ impl TestCaseObservation {
 
     pub fn finish(&mut self, family: &FamilyShared) {
         let elapsed = family.started.map_or(0.0, |t| t.elapsed().as_secs_f64());
-        let (mut drawtime, mut other_time) = (0., 0.);
+        let mut drawtime = None;
+        let mut execution_time = elapsed;
         for (key, &seconds) in &self.frontend.timing {
             if key.starts_with("generate:") {
-                drawtime += seconds;
-            } else if key != "execute:test" {
-                other_time += seconds;
+                *drawtime.get_or_insert(0.0) += seconds;
             }
-        }
-        if self.phase.is_some() {
-            if let Some(stats) = self.exchange.statistics.lock().as_mut() {
-                stats.record_draw_time(drawtime);
+            if key != "execute:test" {
+                execution_time -= seconds;
             }
         }
         let observed = family.ds.observation();
@@ -295,8 +292,7 @@ impl TestCaseObservation {
                 return;
             };
             if self.exchange.final_failures.lock().origin.as_ref() == Some(&origin) {
-                let record =
-                    self.make_testcase(family, observed, elapsed, elapsed - drawtime - other_time);
+                let record = self.make_testcase(family, observed, elapsed, execution_time);
                 self.exchange
                     .final_failures
                     .lock()
@@ -305,8 +301,12 @@ impl TestCaseObservation {
             }
             return;
         }
-        self.record =
-            Some(self.make_testcase(family, observed, elapsed, elapsed - drawtime - other_time));
+        if let Some(seconds) = drawtime {
+            if let Some(stats) = self.exchange.statistics.lock().as_mut() {
+                stats.record_draw_time(seconds);
+            }
+        }
+        self.record = Some(self.make_testcase(family, observed, elapsed, execution_time));
     }
 
     fn make_testcase(

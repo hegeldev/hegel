@@ -1990,10 +1990,6 @@ impl FamilyCore {
         self.conclusion.lock().clone()
     }
 
-    pub(crate) fn has_draws(&self) -> bool {
-        self.total_draws.load(Ordering::Relaxed) != 0
-    }
-
     /// Reserve one draw against the family budget. Returns `false` when the
     /// budget is exhausted.
     fn try_take_draw(&self) -> bool {

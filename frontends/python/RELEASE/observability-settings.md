@@ -10,5 +10,5 @@ conversion use the value's pretty-printed `repr`. The `representation` field use
 explicit rejections at each call site within a test case.
 
 The final statistics record contains the same report printed by
-`show_statistics=True`. Every search phase reports runtimes. Fully
-observed phases also report the time spent drawing data.
+`show_statistics=True`. Every search phase reports runtimes. A phase also
+reports time spent drawing data when every case has a draw timing.

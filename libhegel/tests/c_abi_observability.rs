@@ -509,51 +509,58 @@ fn independent_callbacks_on_concurrent_runs() {
 }
 
 #[test]
-fn missing_draw_time_is_an_error_for_observed_cases() {
+fn missing_draw_time_is_distinct_from_zero() {
     unsafe {
-        let ctx = hegel_context_new();
-        let settings = make_settings_no_db(ctx);
-        let run = start(ctx, settings);
-        let printed = Printed::default();
-        let (callback, data) = printed.sink();
-        ok(hegel_run_set_observability_callback(
-            ctx, run, callback, data,
-        ));
-        let tc = next_case(ctx, run);
-        let mut wants = false;
-        ok(hegel_test_case_wants_observation(ctx, tc, &mut wants));
-        assert!(wants);
-        let mut value = false;
-        ok(hegel_generate_boolean(
-            ctx, tc, 0.5, false, false, &mut value,
-        ));
-        let complete = || {
-            hegel_mark_complete(
+        for (metadata, timed) in [
+            (None, false),
+            (Some(r#"{"timing":{"execute:test":1}}"#), false),
+            (Some(r#"{"timing":{"generate:x":0}}"#), true),
+        ] {
+            let ctx = hegel_context_new();
+            let settings = make_settings_no_db(ctx);
+            ok(hegel_settings_set_test_cases(ctx, settings, 1));
+            let run = start(ctx, settings);
+            let printed = Printed::default();
+            let (callback, data) = printed.sink();
+            ok(hegel_run_set_observability_callback(
+                ctx, run, callback, data,
+            ));
+            let tc = next_case(ctx, run);
+            let mut value = false;
+            ok(hegel_generate_boolean(
+                ctx, tc, 0.5, false, false, &mut value,
+            ));
+            if let Some(metadata) = metadata {
+                ok(hegel_test_case_set_observation_metadata(
+                    ctx,
+                    tc,
+                    metadata.into(),
+                ));
+            }
+            ok(hegel_mark_complete(
                 ctx,
                 tc,
                 HEGEL_STATUS_VALID as u32,
                 ptr::null(),
                 ptr::null(),
                 ptr::null(),
-            )
-        };
-        assert_eq!(complete(), HEGEL_E_INVALID_ARG);
-        ok(hegel_test_case_set_observation_metadata(
-            ctx,
-            tc,
-            r#"{"timing":{"execute:test":1}}"#.into(),
-        ));
-        assert_eq!(complete(), HEGEL_E_INVALID_ARG);
-        ok(hegel_test_case_set_observation_metadata(
-            ctx,
-            tc,
-            r#"{"timing":{"generate:x":0}}"#.into(),
-        ));
-        ok(complete());
-        ok(hegel_test_case_free(ctx, tc));
-        ok(hegel_run_free(ctx, run));
-        ok(hegel_settings_free(ctx, settings));
-        ok(hegel_context_free(ctx));
+            ));
+            ok(hegel_test_case_free(ctx, tc));
+            assert!(next_case(ctx, run).is_null());
+            let output = printed.take();
+            let mut rows = output
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap());
+            let case = rows.next().unwrap();
+            assert_eq!(case["timing"].get("generate:x").is_some(), timed);
+            let info = rows.next().unwrap();
+            let report = info["content"].as_str().unwrap();
+            assert!(report.contains("Typical runtimes:"));
+            assert_eq!(report.contains("in data generation"), timed);
+            ok(hegel_run_free(ctx, run));
+            ok(hegel_settings_free(ctx, settings));
+            ok(hegel_context_free(ctx));
+        }
     }
 }
 

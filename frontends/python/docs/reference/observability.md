@@ -108,7 +108,7 @@ provide both readable and verifiable specifications.
 | `run_start` | `number` | The Unix timestamp at which we started running this test function, so that later analysis can group test cases by run. |
 
 Run statistics show total runtimes for every search phase. A phase also
-shows time spent drawing data when Hegel observed all its cases. Generation
+shows time spent drawing data when every case has a draw timing. Generation
 and targeting share one row, so if both ran, select both to see draw times.
 
 ### Test case
@@ -140,16 +140,12 @@ and `print_as_call` applies only to `representation`.
 Hegel reports time spent running the test body under `execute:test`, drawing
 each argument under `generate:{argname}`, and garbage collection under `overall:gc`.
 
-- `generate:repeat` measures how long the engine takes to decide whether to
-  run the body of {meth}`~hegel.TestCase.repeat` again.
-- `generate:state_machine` measures time spent starting the state machine and
-  deciding whether to run another round. For concurrent tests, this includes
-  choosing the worker count and which group of rules runs next.
-- `generate:rule:{name}` measures time spent selecting a rule and drawing its
-  arguments. `execute:rule:{name}` measures time spent running the rule.
+For state machines, `generate:rule:{name}` measures time spent selecting a
+rule and drawing its arguments. `execute:rule:{name}` measures time spent
+running the rule.
 
-Each shrink attempt has a single `shrink` duration. The run statistics still
-show the draw-time breakdown when you observe the shrink phase.
+Each shrink attempt has a single `shrink` duration. If you observe the shrink
+phase, Hegel also uses any draw timings for the run statistics.
 
 #### Hegel metadata
 

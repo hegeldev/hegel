@@ -252,7 +252,9 @@ def test_repeat_runs_body_and_reports_repetitions():
     assert any(
         "# Repetition #1" in row.representation for row in records if row.type == "test_case"
     )
-    assert any("generate:repeat" in row.timing for row in records if row.type == "test_case")
+    timings = [row.timing for row in records if row.type == "test_case"]
+    assert all("generate:repeat" not in timing for timing in timings)
+    assert any("generate:x_1" in timing for timing in timings)
     error = info.value
     assert counts == []
     text = notes(error)[0]
@@ -299,7 +301,11 @@ def test_repeat_runs_until_the_engine_stops_it():
         tc.repeat(step)
         after += 1
 
-    run_test(body, test_cases=3, derandomize=True)
+    records = []
+    with hegel.observe(records.append):
+        run_test(body, test_cases=3, derandomize=True)
+    assert "Typical runtimes:" in records[-1].content
+    assert "in data generation" not in records[-1].content
     assert repetitions > 0
     assert after == 0
 

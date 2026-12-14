@@ -9,8 +9,9 @@ Set `show_statistics=True` to see how long each phase took, how many cases
 passed, failed or were invalid, and why the run stopped. Hegel also reports
 distinct failures, shrink attempts and improvements, nondeterminism replays
 and the highest target scores when applicable. With observability enabled,
-fully observed phases also show the time spent drawing data. For example,
-include `Phase.shrink` in `observability_phases` to see draw times for shrinking.
+a phase also shows the time spent drawing data when every case has a draw
+timing. Include `Phase.shrink` in `observability_phases` to time draws during
+shrinking.
 
 To see which inputs the test generated, record events. {meth}`tc.event(label)
 <hegel.TestCase.event>` counts the test cases in which `label` occurred, and

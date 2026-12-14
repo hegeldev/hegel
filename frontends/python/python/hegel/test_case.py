@@ -407,16 +407,6 @@ class TestCase:
             return
         self._handle.event_value(float(value), str(label))
 
-    def _generation_step(self, name: str, step: Callable[[_native.TestCase], T]) -> T:
-        observation = self._global.observation
-        if observation is None:
-            return step(self._handle)
-        started = non_gc_time()
-        try:
-            return step(self._handle)
-        finally:
-            observation.add_time(f"generate:{name}", non_gc_time() - started)
-
     def repeat(self, body: Callable[[], Any]) -> NoReturn:
         """Run ``body`` an engine-chosen number of times, then end the test
         case successfully.
@@ -451,7 +441,7 @@ class TestCase:
             raise LoopDone()
         repeat = self._handle.new_repeat()
         iteration = 0
-        while self._generation_step("repeat", repeat.more):
+        while repeat.more(self._handle):
             iteration += 1
             self.note(f"# Repetition #{iteration}")
             outer = self._enter_block(2)
