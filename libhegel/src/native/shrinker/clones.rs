@@ -49,11 +49,11 @@ impl ShrinkProbe for NestedCloneProbe<'_, '_> {
         &mut self,
         pass: &'static str,
         sweep: SweepMode,
-    ) -> Option<crate::exchange::ShrinkStep> {
+    ) -> Option<crate::observability::shrinking::ShrinkStep> {
         self.test_fn.enter_pass(pass, sweep)
     }
 
-    fn leave_pass(&mut self, previous: Option<crate::exchange::ShrinkStep>) {
+    fn leave_pass(&mut self, previous: Option<crate::observability::shrinking::ShrinkStep>) {
         self.test_fn.leave_pass(previous);
     }
 

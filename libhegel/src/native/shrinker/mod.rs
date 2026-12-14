@@ -160,11 +160,11 @@ pub trait ShrinkProbe {
         &mut self,
         _pass: &'static str,
         _sweep: SweepMode,
-    ) -> Option<crate::exchange::ShrinkStep> {
+    ) -> Option<crate::observability::shrinking::ShrinkStep> {
         None
     }
 
-    fn leave_pass(&mut self, _previous: Option<crate::exchange::ShrinkStep>) {}
+    fn leave_pass(&mut self, _previous: Option<crate::observability::shrinking::ShrinkStep>) {}
 }
 
 impl<F> ShrinkProbe for F

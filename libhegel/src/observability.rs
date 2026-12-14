@@ -1,3 +1,4 @@
+pub(crate) mod shrinking;
 pub(crate) mod statistics;
 
 use crate::exchange::CaseExchange;
@@ -231,7 +232,7 @@ pub(crate) struct TestCaseObservation {
     /// search case either way.
     pub should_record: bool,
     /// The shrink pass invocation that ran a shrink-phase case.
-    shrink: Option<crate::exchange::ShrinkStep>,
+    shrink: Option<crate::observability::shrinking::ShrinkStep>,
     include_choices: bool,
     pub arguments: Map<String, Value>,
     pub notes: Vec<String>,
@@ -250,7 +251,7 @@ impl TestCaseObservation {
             should_record: phase.is_some_and(|p| observations.phases.contains(&p)),
             shrink: exchange
                 .as_ref()
-                .and_then(|exchange| exchange.shrink_step())
+                .and_then(|exchange| exchange.shrinking.shrink_step())
                 .filter(|_| phase == Some(Phase::Shrink)),
             frontend: FrontendObservationData::default(),
             include_choices: *OBSERVABILITY_CHOICES,
@@ -466,6 +467,10 @@ impl ObservabilityConfig {
         self.dir.is_some() || self.callback.has_destination() || listeners_enabled()
     }
 
+    pub fn observes_shrinking(&self) -> bool {
+        self.phases.contains(&Phase::Shrink)
+    }
+
     fn property(&self) -> &str {
         self.property.as_deref().unwrap_or("<unknown>")
     }
@@ -475,7 +480,7 @@ impl ObservabilityConfig {
     pub fn deliver_case(
         &mut self,
         mut record: Value,
-        verdict: Option<crate::exchange::ShrinkVerdict>,
+        verdict: Option<crate::observability::shrinking::ShrinkVerdict>,
     ) {
         if record.is_null() {
             return;

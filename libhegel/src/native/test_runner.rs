@@ -3362,6 +3362,7 @@ impl<'a> Engine<'a> {
             self.misaligned_replays += usize::from(misaligned_replay(choices, &run.nodes));
         }
         self.exchange
+            .shrinking
             .executed(|| misaligned_replay(choices, &run.nodes));
         if let Some(err) = mismatch {
             return Err(err);
@@ -3442,16 +3443,16 @@ impl ShrinkProbe for EngineShrinkProbe<'_, '_> {
         &mut self,
         pass: &'static str,
         sweep: crate::native::shrinker::SweepMode,
-    ) -> Option<crate::exchange::ShrinkStep> {
-        self.engine.exchange.enter_pass(pass, sweep)
+    ) -> Option<crate::observability::shrinking::ShrinkStep> {
+        self.engine.exchange.shrinking.enter_pass(pass, sweep)
     }
 
-    fn leave_pass(&mut self, previous: Option<crate::exchange::ShrinkStep>) {
-        self.engine.exchange.leave_pass(previous);
+    fn leave_pass(&mut self, previous: Option<crate::observability::shrinking::ShrinkStep>) {
+        self.engine.exchange.shrinking.leave_pass(previous);
     }
 
     fn candidate_adopted(&mut self) -> Result<(), crate::control::InternalError> {
-        self.engine.exchange.adopted();
+        self.engine.exchange.shrinking.adopted();
         Ok(())
     }
 
@@ -3462,6 +3463,7 @@ impl ShrinkProbe for EngineShrinkProbe<'_, '_> {
             }
             self.engine
                 .exchange
+                .shrinking
                 .next_candidate(matches!(req, ShrinkRun::Probe { .. }));
             let run = match req {
                 ShrinkRun::Full(nodes) => {

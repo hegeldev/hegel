@@ -922,9 +922,9 @@ impl ShrinkProbe for PassRecordingProbe {
         &mut self,
         pass: &'static str,
         sweep: SweepMode,
-    ) -> Option<crate::exchange::ShrinkStep> {
+    ) -> Option<crate::observability::shrinking::ShrinkStep> {
         self.current = Some(pass);
-        Some(crate::exchange::ShrinkStep {
+        Some(crate::observability::shrinking::ShrinkStep {
             pass,
             sweep,
             invocation: 0,
@@ -933,7 +933,7 @@ impl ShrinkProbe for PassRecordingProbe {
         })
     }
 
-    fn leave_pass(&mut self, _previous: Option<crate::exchange::ShrinkStep>) {
+    fn leave_pass(&mut self, _previous: Option<crate::observability::shrinking::ShrinkStep>) {
         self.current = None;
     }
 

@@ -3184,8 +3184,11 @@ unsafe fn advance(
         return HEGEL_OK;
     };
 
-    if run.observations.enabled() {
-        run.exchange.observe();
+    let enabled = run.observations.enabled();
+    run.exchange
+        .shrinking
+        .set_enabled(enabled && run.observations.observes_shrinking());
+    if enabled {
         run.exchange.statistics.lock().get_or_insert_with(|| {
             observability::statistics::Statistics::new(
                 *run.exchange.phase.lock(),
@@ -3195,7 +3198,7 @@ unsafe fn advance(
     }
     let polled = poll_engine(engine);
     if let Some(record) = previous {
-        let verdict = run.exchange.take_verdict();
+        let verdict = run.exchange.shrinking.take_verdict();
         run.observations.deliver_case(record, verdict);
     }
     match polled {
