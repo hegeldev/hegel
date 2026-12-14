@@ -22,8 +22,16 @@ struct Conclusion {
     target_observations: HashMap<String, f64>,
 }
 
+struct Step {
+    kind: ChoiceKind,
+    value: ChoiceValue,
+    forced: bool,
+    events: Vec<SpanEvent>,
+}
+
 #[derive(Default)]
 pub(super) struct DataTree {
+    path: Vec<Step>,
     kind: Option<ChoiceKind>,
     forced: bool,
     children: HashMap<ChoiceValue, Box<DataTree>>,
@@ -60,6 +68,19 @@ impl DataTree {
             }),
         );
     }
+}
+
+impl DataTree {
+    fn split_at(&mut self, offset: usize) {
+        let mut child = core::mem::take(self);
+        let tail = child.path.split_off(offset + 1);
+        let branch = child.path.swap_remove(offset);
+        self.path = core::mem::replace(&mut child.path, tail);
+        self.path.shrink_to_fit();
+        self.kind = Some(branch.kind);
+        self.forced = branch.forced;
+        self.children.insert(branch.value, Box::new(child));
+    }
 
     fn record_path(
         &mut self,
@@ -86,20 +107,35 @@ impl DataTree {
                 ),
             })
             .peekable();
+        let mut offset = 0;
         for pos in 0..=nodes.len() {
-            if current.disabled {
-                return;
-            }
             // An overrun describes the prefix but not what happens at
             // the next draw. Preserve any complete run's events there.
             if pos == nodes.len() && conclusion.is_none() {
                 return;
             }
-            current.span_events.clear();
+            let mut span_events = Vec::new();
             while let Some((_, ev)) = events.next_if(|(i, _)| *i == pos) {
-                current.span_events.push(ev);
+                span_events.push(ev);
             }
-            let Some(node) = nodes.get(pos) else {
+            let kind = nodes.get(pos).map(ChoiceNode::kind);
+            if let Some(step) = current.path.get_mut(offset) {
+                if nodes.get(pos).is_some_and(|node| {
+                    kind.as_ref() == Some(&step.kind)
+                        && step.forced == node.was_forced
+                        && node.data.value_ref() == step.value
+                }) {
+                    step.events = span_events;
+                    offset += 1;
+                    continue;
+                }
+                current.split_at(offset);
+            }
+            if current.disabled {
+                return;
+            }
+            let (Some(node), Some(kind)) = (nodes.get(pos), kind) else {
+                current.span_events = span_events;
                 if current.kind.is_some() {
                     current.disabled = true;
                 } else {
@@ -107,7 +143,7 @@ impl DataTree {
                 }
                 return;
             };
-            let kind = node.kind();
+
             if current.conclusion.is_some()
                 || current.kind.as_ref().is_some_and(|old| {
                     *old != kind
@@ -118,6 +154,24 @@ impl DataTree {
                 current.disabled = true;
                 return;
             }
+            if current.kind.is_none() && node.data.as_clone().is_none() {
+                if current.path.is_empty() {
+                    let len = nodes[pos..]
+                        .iter()
+                        .take_while(|n| n.data.as_clone().is_none())
+                        .count();
+                    current.path.reserve_exact(len);
+                }
+                current.path.push(Step {
+                    kind,
+                    value: node.value(),
+                    forced: node.was_forced,
+                    events: span_events,
+                });
+                offset += 1;
+                continue;
+            }
+            current.span_events = span_events;
             current.kind = Some(kind);
             current.forced = node.was_forced;
             if let Some(stream) = node.data.as_clone() {
@@ -136,6 +190,7 @@ impl DataTree {
                     );
             }
             current = current.children.entry(node.value()).or_default();
+            offset = 0;
         }
     }
 
@@ -149,20 +204,25 @@ impl DataTree {
         let mut nodes = Vec::new();
         let mut spans = Vec::new();
         let mut span_stack = Vec::new();
+        let mut offset = 0;
         loop {
-            if current.disabled {
+            let step = current.path.get(offset);
+            if step.is_none() && current.disabled {
                 return Ok(None);
             }
             let pos = nodes.len();
-            replay_span_events(&current.span_events, pos, &mut spans, &mut span_stack);
-            if current.conclusion.is_some() || pos == choices.len() {
-                let (status, origin, target_observations) = match &current.conclusion {
+            let events = step.map_or(&current.span_events, |s| &s.events);
+            replay_span_events(events, pos, &mut spans, &mut span_stack);
+            let conclusion = current.conclusion.as_ref().filter(|_| step.is_none());
+            let kind = step.map(|s| &s.kind).or(current.kind.as_ref());
+            if conclusion.is_some() || pos == choices.len() {
+                let (status, origin, target_observations) = match conclusion {
                     Some(end) => (
                         end.status,
                         end.origin.clone(),
                         end.target_observations.clone(),
                     ),
-                    None if current.kind.is_some() && extend == 0 => {
+                    None if kind.is_some() && extend == 0 => {
                         (Status::EarlyStop, None, HashMap::default())
                     }
                     None => return Ok(None),
@@ -179,20 +239,26 @@ impl DataTree {
                     ended: false,
                 }));
             }
-            let Some(kind) = &current.kind else {
+            let Some(kind) = kind else {
                 return Ok(None);
             };
-            let step = if current.forced {
-                current.children.iter().next().and_then(|(key, next)| {
-                    kind.resolve(key).map(|realised| (realised, next.as_ref()))
-                })
-            } else if matches!(kind, ChoiceKind::Clone) {
-                current
-                    .resolve_clone_position(&choices[pos])?
-                    .map(|(stream, next)| (ChoiceData::Clone(stream), next))
+            let forced = step.map_or(current.forced, |s| s.forced);
+            if matches!(kind, ChoiceKind::Clone) && !forced {
+                let Some((stream, next)) = current.resolve_clone_position(&choices[pos])? else {
+                    return Ok(None);
+                };
+                nodes.push(ChoiceNode::new(ChoiceData::Clone(stream), false));
+                current = next;
+                offset = 0;
+                continue;
+            }
+            let realised = if forced {
+                step.map(|s| &s.value)
+                    .or_else(|| current.children.keys().next())
+                    .and_then(|value| kind.resolve(value))
             } else {
                 let candidate = &choices[pos];
-                let realised = match kind.resolve(candidate) {
+                match kind.resolve(candidate) {
                     Some(r) => Some(r),
                     None => {
                         let is_simplest = match prefix_nodes.and_then(|pn| pn.get(pos)) {
@@ -206,19 +272,24 @@ impl DataTree {
                         };
                         kind.resolve(&punned)
                     }
-                };
-                realised.and_then(|realised| {
-                    current
-                        .children
-                        .get(&realised.value())
-                        .map(|next| (realised, next.as_ref()))
-                })
+                }
             };
-            let Some((realised, next)) = step else {
+            let Some(realised) = realised else {
                 return Ok(None);
             };
-            nodes.push(ChoiceNode::new(realised, current.forced));
-            current = next;
+            if let Some(step) = step {
+                if realised.value_ref() != step.value {
+                    return Ok(None);
+                }
+                offset += 1;
+            } else {
+                let Some(next) = current.children.get(&realised.value()) else {
+                    return Ok(None);
+                };
+                current = next;
+                offset = 0;
+            }
+            nodes.push(ChoiceNode::new(realised, forced));
         }
     }
 

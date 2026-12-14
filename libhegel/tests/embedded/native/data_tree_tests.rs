@@ -578,3 +578,87 @@ fn predicting_an_overrun_does_not_overwrite_recorded_spans() {
         .unwrap();
     assert_eq!(hit.spans, spans);
 }
+
+#[test]
+fn splitting_a_path_preserves_spans_and_both_conclusions() {
+    let mut tree = DataTree::default();
+    let spans: Vec<_> = (0..=4)
+        .map(|pos| Span {
+            start: pos,
+            end: pos,
+            label: u64::MAX,
+            depth: 0,
+            parent: None,
+            discarded: true,
+        })
+        .collect();
+    let events: Vec<_> = (0..=4)
+        .flat_map(|i| [SpanBoundary::Open(i), SpanBoundary::Close(i)])
+        .collect();
+    for (value, status) in [(1, Status::Valid), (2, Status::Interesting)] {
+        let nodes = [0, 1, value, 3].map(|v| int_node(0, 3, v));
+        tree.record_path(
+            &nodes,
+            &spans,
+            &events,
+            Some(Conclusion {
+                status,
+                origin: None,
+                target_observations: HashMap::default(),
+            }),
+        );
+        if value == 1 {
+            let path = &tree.path;
+            assert_eq!(path.len(), 4);
+        }
+    }
+    assert_eq!(tree.path.len(), 2);
+    assert_eq!(tree.children.len(), 2);
+    for (value, status) in [(1, Status::Valid), (2, Status::Interesting)] {
+        let choices = [0, 1, value, 3].map(|v| int_node(0, 3, v).value());
+        let run = tree.simulate_full(&choices, None, 0).unwrap().unwrap();
+        assert_eq!(run.status, status);
+        assert_eq!(run.spans, spans);
+    }
+}
+
+#[test]
+fn a_conflict_inside_a_path_keeps_earlier_overruns() {
+    let mut tree = DataTree::default();
+    for v in [true, false] {
+        record_tree(
+            &mut tree,
+            &[bool_node(false), bool_node(true), forced_bool_node(v)],
+            Status::Valid,
+        );
+    }
+    assert_eq!(
+        simulate(&tree, &[ChoiceValue::Boolean(false)]),
+        Some(Status::EarlyStop)
+    );
+    assert_eq!(
+        simulate(
+            &tree,
+            &[ChoiceValue::Boolean(false), ChoiceValue::Boolean(true)]
+        ),
+        None
+    );
+}
+
+#[test]
+fn an_unseen_branch_requires_execution() {
+    let mut tree = DataTree::default();
+    for v in [0, 1] {
+        record_tree(&mut tree, &[int_node(0, 2, v)], Status::Valid);
+    }
+    assert_eq!(simulate(&tree, &[int_node(0, 2, 2).value()]), None);
+}
+
+#[test]
+fn a_forced_clone_cannot_be_resolved_as_a_primitive() {
+    let mut tree = DataTree::default();
+    let mut node = realized_clone_node(vec![bool_node(true)]);
+    node.was_forced = true;
+    record_tree(&mut tree, core::slice::from_ref(&node), Status::Valid);
+    assert_eq!(simulate(&tree, &[node.value()]), None);
+}
