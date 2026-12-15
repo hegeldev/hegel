@@ -283,9 +283,7 @@ impl SettingsHandle {
                         ));
                     }
                     Observability::Path(path) => {
-                        // Here if we get a path that correlates to a term usd to enable/disable
-                        // observability we prepend ./ to avoid it being misinterpreted by
-                        // libhegel.
+                        // Convert paths that collide with keywords to avoid misinterpretation.
                         let dir = match path.as_str() {
                             "" | "disabled" | "false" | "0" | "default" | "true" | "1" => {
                                 Cow::Owned(format!("./{path}"))
