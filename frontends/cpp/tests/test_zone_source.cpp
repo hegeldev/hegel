@@ -701,7 +701,8 @@ TEST(ZoneSourceGenerators, AWrappedZonesGeneratorResolvesAgainstTheSource) {
                  .max_value = datetime(2024, 11, 3, 3, 0)}),
             [](const temporal::ZonedDateTime& z) {
                 return z.kind == TransitionKind::Fold && z.fold;
-            });
+            },
+            2000);
         EXPECT_EQ(fold.offset.seconds, -5 * 3600);
         EXPECT_EQ(fold.zone.primary_name, "Etc/TestEastern");
     }

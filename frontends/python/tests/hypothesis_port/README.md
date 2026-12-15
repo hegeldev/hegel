@@ -21,6 +21,5 @@ Conventions:
   search a generator by running a Hegel test, and `utils.capture_out` collects
   Hegel's output.
 
-`just python::check-coverage` includes these ports except for tests marked
-`slow`. The full check and CI run those separately with `just python::check-slow`.
-Use `just python::check-hypothesis-port` to run the ports alone.
+`just python::check-coverage` runs all tests. 
+Run just the Hypothesis port with `just python::check-hypothesis-port`.

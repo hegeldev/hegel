@@ -11,16 +11,14 @@ import (
 // libhegel artifact under libs/. Format: `libhegel-<goos>-<goarch>.<ext>`,
 // e.g. `libhegel-linux-amd64.so`.
 func libhegelAssetName() string {
-	return fmt.Sprintf("libhegel-%s-%s.%s", runtime.GOOS, runtime.GOARCH, libhegelExt())
+	return fmt.Sprintf("libhegel-%s-%s.%s", runtime.GOOS, runtime.GOARCH, libhegelExt(runtime.GOOS))
 }
 
-// libhegelExt returns the dynamic-library extension for the host OS
-// ("so"/"dylib"/"dll").
-func libhegelExt() string {
-	switch runtime.GOOS {
-	case "darwin": // coverage-ignore (unreachable on the linux CI runner)
+func libhegelExt(goos string) string {
+	switch goos {
+	case "darwin":
 		return "dylib"
-	case "windows": // coverage-ignore (unreachable on the linux CI runner)
+	case "windows":
 		return "dll"
 	default:
 		return "so"

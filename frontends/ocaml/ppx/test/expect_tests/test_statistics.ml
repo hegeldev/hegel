@@ -85,8 +85,8 @@ let%expect_test "shrink replays are excluded from event statistics" =
 
       - during shrink phase (TIME seconds):
         - Typical runtimes: TIME
-        - 20 passing, 13 failing, and 18 invalid test cases
-        - Tried 51 shrinks of which 10 were successful
+        - 20 passing, 13 failing, and 0 invalid test cases
+        - Tried 33 shrinks of which 10 were successful
 
       - Stopped because nothing left to do
     --- Failure --------------------------------------------------------------------

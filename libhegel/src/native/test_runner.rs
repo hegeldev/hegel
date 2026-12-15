@@ -38,6 +38,7 @@ use crate::native::core::{
 };
 use crate::native::counterexample::{Counterexample, Counterexamples};
 use crate::native::data_source::NativeDataSource;
+use crate::native::data_tree::DataTree;
 #[cfg(not(target_family = "wasm"))]
 use crate::native::database::DirectoryTestCaseDatabase;
 use crate::native::database::{
@@ -1555,8 +1556,8 @@ impl<'a> Persister<'a> {
 /// [`Self::test_function`] is the raw executor+recorder (generation goes
 /// straight through it); [`Self::cached_test_function`] is the single
 /// replay chokepoint shared by generation-phase span mutation and
-/// shrinking — it serves an
-/// exact repeat from the cache and otherwise falls through to
+/// shrinking. Only shrinking records and simulates choice paths.
+/// A miss falls through to
 /// `test_function`. `cached_test_function` returns the realised result; the
 /// interesting-origin filter is applied by its caller, and bugs with new
 /// origins surface through the same [`update_interesting`] path as
@@ -1568,6 +1569,7 @@ pub(crate) struct Engine<'a> {
     rng: EngineRng,
     persister: Persister<'a>,
     pub(crate) exec_cache: ExecCache,
+    shrink_tree: Option<Box<DataTree>>,
     /// Error-strictness generation-nondeterminism detector: within-run,
     /// cross-execution kind drift at a shared value prefix aborts with the
     /// tree's diagnostic. Maintained only under
@@ -1660,6 +1662,7 @@ impl<'a> Engine<'a> {
             rng: create_rng(settings, database_key),
             persister: Persister::new(db, database_key),
             exec_cache: ExecCache::default(),
+            shrink_tree: None,
             kind_ledger: KindLedger::default(),
             origins: Counterexamples::default(),
             targeting: crate::native::targeting::TargetingState::new(),
@@ -1701,6 +1704,7 @@ impl<'a> Engine<'a> {
         }
         self.nd_active = true;
         self.exec_cache.clear();
+        self.shrink_tree = None;
         self.kind_ledger.clear();
         if self.settings.nondeterminism_strictness == NondeterminismStrictness::Warn
             && self.settings.verbosity != Verbosity::Quiet
@@ -3196,6 +3200,10 @@ impl<'a> Engine<'a> {
         Ok(mismatch)
     }
 
+    fn shrinking(&self) -> bool {
+        !self.generating && *self.exchange.phase.lock() == Some(Phase::Shrink)
+    }
+
     /// Feed one executed run to the detectors the tree used to be: the kind
     /// ledger (`error` strictness only), then — for conclusions; an overrun
     /// concluded nothing — the execution cache, whose digest hit reports, on
@@ -3224,7 +3232,7 @@ impl<'a> Engine<'a> {
             run.origin.as_deref(),
             &run.nodes,
             &run.spans,
-            !self.generating,
+            !self.generating && !self.shrinking(),
         );
         if !recorded.verdict_mismatch {
             return Ok((None, None));
@@ -3255,7 +3263,7 @@ impl<'a> Engine<'a> {
     /// [`NativeDataSource::take_outcome`]).
     async fn execute(
         &mut self,
-        ntc: NativeTestCase,
+        mut ntc: NativeTestCase,
         measurement: bool,
     ) -> Result<(RunResult, core::time::Duration), RunError> {
         let tc_start = crate::sys::Instant::now();
@@ -3264,6 +3272,10 @@ impl<'a> Engine<'a> {
             Verbosity::Verbose | Verbosity::Debug
         ) {
             self.settings.output.line("Running test case");
+        }
+        let record_tree = !self.nd_active && self.shrinking();
+        if record_tree {
+            ntc.span_events = Some(Vec::new());
         }
         let (data_source, handle) = NativeDataSource::new(ntc);
         self.exchange.offer(Box::new(data_source)).await;
@@ -3294,19 +3306,23 @@ impl<'a> Engine<'a> {
                 );
             }
         }
-        Ok((
-            RunResult {
-                status,
-                nodes,
-                spans,
-                origin,
-                target_observations,
-                divergence,
-                settled,
-                ended,
-            },
-            elapsed,
-        ))
+        let run = RunResult {
+            status,
+            nodes,
+            spans,
+            origin,
+            target_observations,
+            divergence,
+            settled,
+            ended,
+        };
+        if record_tree {
+            let events = handle.lock().span_events.take().unwrap_or_default();
+            self.shrink_tree
+                .get_or_insert_with(Box::default)
+                .record_tree_full(&run, &events);
+        }
+        Ok((run, elapsed))
     }
 
     /// The single replay chokepoint — Hypothesis's `cached_test_function` —
@@ -3316,27 +3332,23 @@ impl<'a> Engine<'a> {
     /// interesting-origin filter) is applied by the caller, so replay and
     /// matching are not entangled.
     ///
-    /// An exact repeat of an executed conclusion — `choices` equal to some
-    /// earlier run's realized values — is served from the [`ExecCache`] with
-    /// its full outcome (status, origin, nodes, spans) without running the
-    /// body, for *any* status (interesting included) and any `extend`: the
-    /// cached conclusion consumed exactly those choices, so the continuation
-    /// budget is irrelevant to it. Anything else executes through
-    /// [`Self::test_function`] — bare when `extend == 0`, with up to
-    /// `extend` random draws past the end of `choices` otherwise — and its
-    /// conclusion enters the cache so a later repeat is served. The tree's
-    /// predictions beyond exact repeats (trailing-unread proposals,
-    /// truncated-proposal overruns, pun resolution) are gone: measured over
-    /// the suite, its serves were almost all exact repeats. Under
-    /// nondeterministic handling nothing is served: identical choices need
-    /// not produce identical outcomes, so every replay executes the body.
+    /// The shrink tree can serve an already known path even if the
+    /// proposal has unread choices or some choices must be reinterpreted.
+    /// A truncated path predicts an overrun only for a bare replay.
+    /// Nondeterministic runs always execute.
     pub(crate) async fn cached_test_function(
         &mut self,
         choices: &[ChoiceValue],
         nodes: Option<&[ChoiceNode]>,
         extend: usize,
     ) -> Result<RunResult, RunError> {
-        if !self.nd_active {
+        if !self.nd_active && self.shrinking() {
+            if let Some(tree) = &self.shrink_tree {
+                if let Some(hit) = tree.simulate_full(choices, nodes, extend)? {
+                    return Ok(hit);
+                }
+            }
+        } else if !self.nd_active {
             let key = crate::control::hegel_internal_unwrap!(
                 serialize_choices(choices),
                 "a replayed test case's clone values nest deeper than MAX_CLONE_DEPTH"

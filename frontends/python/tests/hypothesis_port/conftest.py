@@ -11,10 +11,6 @@ for minor in range(11, 20):
         collect_ignore_glob.append(f"cover/*py3{minor}*.py")
 
 
-def pytest_configure(config):
-    config.addinivalue_line("markers", "slow: slow tests")
-
-
 @pytest.fixture(autouse=True)
 def _port_default_profile(_quiet_default_profile) -> Iterator[None]:
     """Hypothesis's defaults, as far as Hegel has them: 100 test cases, no

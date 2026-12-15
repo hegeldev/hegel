@@ -24,11 +24,14 @@ fn fs_write_truncates_an_existing_file() {
 fn fs_append_creates_then_extends_a_file() {
     let dir = TempDir::new().unwrap();
     let path = temp_path(&dir, "file");
-    fs::append(&path, b"first line\n").unwrap();
-    fs::append(&path, b"second line\n").unwrap();
+    let mut first = fs::AppendFile::open(&path).unwrap();
+    let mut second = fs::AppendFile::open(&path).unwrap();
+    first.append(b"first line\n").unwrap();
+    second.append(b"second line\n").unwrap();
+    first.append(b"third line\n").unwrap();
     assert_eq!(
         fs::read(&path).unwrap(),
-        b"first line\nsecond line\n".to_vec()
+        b"first line\nsecond line\nthird line\n".to_vec()
     );
 }
 
@@ -39,15 +42,20 @@ fn append_holds_the_lock_across_short_writes() {
 
     let dir = TempDir::new().unwrap();
     let path = temp_path(&dir, "file");
-    let writer = imp::open_append(&path).unwrap();
+    let mut writer = fs::AppendFile::open(&path).unwrap();
     let other = open(&path, OFlags::WRONLY, Mode::empty()).unwrap();
     let try_lock = || flock(&other, FlockOperation::NonBlockingLockExclusive);
-    imp::write_all(b"record\n", |chunk| {
-        assert_eq!(try_lock(), Err(rustix::io::Errno::WOULDBLOCK));
-        rustix::io::write(&writer, &chunk[..1])
-    })
-    .unwrap();
-    drop(writer);
+    writer
+        .with_lock(|fd| {
+            imp::write_all(b"record\n", |chunk| {
+                assert_eq!(try_lock(), Err(rustix::io::Errno::WOULDBLOCK));
+                rustix::io::write(fd, &chunk[..1])
+            })
+        })
+        .unwrap();
+    try_lock().unwrap();
+    flock(&other, FlockOperation::Unlock).unwrap();
+    assert!(writer.with_lock(|_| Err(Error)).is_err());
     try_lock().unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"record\n");
 }

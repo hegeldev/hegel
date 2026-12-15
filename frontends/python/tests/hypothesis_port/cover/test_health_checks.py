@@ -8,16 +8,13 @@
 # v. 2.0. If a copy of the MPL was not distributed with this file, You can
 # obtain one at https://mozilla.org/MPL/2.0/.
 
-# Dropped from the Hypothesis original: test_slow_generation_inline_fails_a_health_check
-# (st.data() draws are no different from any other draw in Hegel; a duplicate of
-# test_slow_generation_fails_a_health_check); test_the_slow_test_health_check_can_be_disabled
-# (deadline); test_returning_non_none_is_forbidden, test_stateful_returnvalue_healthcheck
+# Dropped from the Hypothesis original: the slow-generation and suppression
+# tests (libhegel tests TooSlow with a zero-duration threshold),
+# test_returning_non_none_is_forbidden, test_stateful_returnvalue_healthcheck
 # (HealthCheck.return_value); test_differing_executors_fails_health_check
 # (HealthCheck.differing_executors); test_can_suppress_nested_given,
 # test_cant_suppress_nested_given_on_inner, test_suppress_triply_nested_given
 # (HealthCheck.nested_given: a nested Hegel test is always an error).
-
-import time
 
 import pytest
 
@@ -27,23 +24,6 @@ from hegel import generators as gs
 from tests.hypothesis_port.common.utils import no_shrink
 
 HEALTH_CHECK_SETTINGS = Settings(test_cases=11, database="", suppress_health_check=())
-
-# Hegel's too_slow health check fires when fewer than ten valid test cases
-# have taken thirty seconds of real time between them, so tripping it takes
-# a while (Hypothesis's suite patches time.sleep; this one cannot, since the
-# engine keeps its own clock).
-SLOW_SECONDS = 3.5
-SLOW_CASES = 9
-
-
-@pytest.mark.slow
-def test_slow_generation_fails_a_health_check():
-    @hegel.test(settings=HEALTH_CHECK_SETTINGS, test_cases=SLOW_CASES)
-    def test(tc):
-        tc.draw(gs.integers().map(lambda x: time.sleep(SLOW_SECONDS)))
-
-    with pytest.raises(FailedHealthCheck, match="TooSlow"):
-        test()
 
 
 def test_default_health_check_can_weaken_specific():
@@ -106,16 +86,6 @@ def test_filtering_most_things_fails_a_health_check():
 
     with pytest.raises(FailedHealthCheck, match="(?i)filter"):
         test()
-
-
-@pytest.mark.slow
-def test_the_slow_test_health_only_runs_if_health_checks_are_on():
-    @hegel.test(suppress_health_check=list(HealthCheck), test_cases=SLOW_CASES)
-    def a(tc):
-        tc.draw(gs.integers())
-        time.sleep(SLOW_SECONDS)
-
-    a()
 
 
 def test_it_is_an_error_to_suppress_non_iterables():

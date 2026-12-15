@@ -194,6 +194,32 @@ fn try_shortening_via_increment_keeps_a_later_value_the_shorter_branch_needs() {
 }
 
 #[test]
+fn integer_shrink_crosses_a_gap_on_either_side_of_a_nonzero_target() {
+    let target = 1000;
+    for sign in [-1, 1] {
+        let mut shrinker = Shrinker::with_probe(
+            Box::new(move |run: ShrinkRun<'_>| match run {
+                ShrinkRun::Full(nodes) if nodes.len() == 1 => {
+                    let distance = sign * (int_value(&nodes[0]) - target);
+                    let interesting = (59..=228).contains(&distance) || distance >= 125_702;
+                    (interesting, nodes.to_vec(), Spans::new())
+                }
+                _ => (false, Vec::new(), Spans::new()),
+            }),
+            vec![int_node_st(
+                target + sign * 125_702,
+                -200_000,
+                200_000,
+                target,
+            )],
+            Spans::new(),
+        );
+        drive_no_yield(shrinker.shrink()).unwrap();
+        assert_eq!(int_value(&shrinker.current_nodes[0]), target + sign * 59);
+    }
+}
+
+#[test]
 fn integer_shrink_divides_the_distance_through_a_sparse_set_of_multiples() {
     let mut shrinker = Shrinker::with_probe(
         Box::new(|run: ShrinkRun<'_>| match run {

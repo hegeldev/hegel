@@ -14,6 +14,35 @@ fn live_test_case() -> (RunHandle, TestCase) {
     (run, tc)
 }
 
+fn exhaust_stream(tc: &TestCase) {
+    let exhausted = catch_unwind(AssertUnwindSafe(|| {
+        loop {
+            tc.draw_silent(gs::binary().min_size(1024).max_size(1024));
+        }
+    }))
+    .unwrap_err();
+    assert!(exhausted.is::<crate::control::StopTest>());
+}
+
+#[test]
+fn starting_recursion_on_an_exhausted_stream_is_an_overrun() {
+    let (_run, tc) = live_test_case();
+    exhaust_stream(&tc);
+    let payload = catch_unwind(AssertUnwindSafe(|| {
+        gs::recursive(gs::just(0i64), |subtrees| subtrees).do_draw(&tc)
+    }))
+    .unwrap_err();
+    assert!(payload.is::<crate::control::StopTest>());
+}
+
+#[test]
+fn starting_repeat_on_an_exhausted_stream_is_an_overrun() {
+    let (_run, tc) = live_test_case();
+    exhaust_stream(&tc);
+    let payload = catch_unwind(AssertUnwindSafe(|| tc.repeat(|| unreachable!()))).unwrap_err();
+    assert!(payload.is::<crate::control::StopTest>());
+}
+
 /// A subtree core whose leaf exhausts the stream (catching the unwind, as a
 /// test body may) and hands a value straight back, with none of the span
 /// bookkeeping a `TestCase` draw would run in between: the finished-value
@@ -22,12 +51,7 @@ struct ExhaustingCore;
 
 impl SubtreeDraw<i64> for ExhaustingCore {
     fn draw_leaf(&self, tc: &TestCase, _printer: &mut PrettyPrinter) -> i64 {
-        let exhausted = catch_unwind(AssertUnwindSafe(|| {
-            loop {
-                tc.draw_silent(gs::integers::<i64>());
-            }
-        }));
-        assert!(exhausted.is_err(), "the draw budget is finite");
+        exhaust_stream(tc);
         0
     }
 
