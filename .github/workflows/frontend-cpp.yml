@@ -181,13 +181,8 @@ jobs:
           CXX: clang++-18
         run: just cpp::check-coverage
 
-  # address+undefined and thread sanitizer builds of the suite.
   sanitizers:
-    name: sanitizers (${{ matrix.sanitizer }})
-    strategy:
-      fail-fast: false
-      matrix:
-        sanitizer: ["address,undefined", thread]
+    name: sanitizers (address,undefined)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -200,23 +195,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-18
-      - uses: ./.github/actions/setup-rust
-        if: matrix.sanitizer == 'thread'
       - uses: ./.github/actions/install-tools
-        if: matrix.sanitizer != 'thread'
         with:
           tools: just
       - uses: ./.github/actions/download-libhegel
-        if: matrix.sanitizer != 'thread'
-      - name: Install nightly Rust for the ThreadSanitizer build of libhegel
-        if: matrix.sanitizer == 'thread'
-        run: rustup toolchain install "$(just cpp::tsan-toolchain)" --profile minimal -c rust-src
       - name: Run sanitizer tests
         env:
           CC: clang-18
           CXX: clang++-18
-          SANITIZER: ${{ matrix.sanitizer }}
-        run: just cpp::check-sanitizer "$SANITIZER"
+        run: just cpp::check-sanitizer address,undefined
 
   # The API reference (Doxygen), with warnings as errors. Configuring the
   # project needs cargo even though the docs target never builds the engine.

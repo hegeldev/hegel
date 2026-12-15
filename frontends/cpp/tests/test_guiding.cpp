@@ -146,7 +146,7 @@ TEST(Loop, NeverReturns) {
         },
         hegel::Settings{
             .test_cases = 3,
-            .derandomize = true,
+            .seed = 42,
             .database = hegel::Database::disabled(),
             .suppress_health_check = {hegel::HealthCheck::TooSlow}});
     EXPECT_FALSE(returned);

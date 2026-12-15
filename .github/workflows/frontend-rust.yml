@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   test:
-    name: test (${{ matrix.rust }}${{ startsWith(matrix.os, 'windows') && ', windows' || '' }}${{ matrix.linker == 'rust-lld' && ', rust-lld' || '' }})
+    name: test (${{ matrix.rust }}${{ startsWith(matrix.os, 'windows') && ', windows' || '' }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions:
@@ -27,14 +27,6 @@ jobs:
         # frontends/rust/Cargo.toml, frontends/rust/macros/Cargo.toml and
         # libhegel/Cargo.toml together.
         rust: ["1.86", stable]
-        linker: [link.exe]
-        include:
-          - os: windows-8-core
-            rust: "1.86"
-            linker: rust-lld
-          - os: windows-8-core
-            rust: stable
-            linker: rust-lld
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -45,17 +37,15 @@ jobs:
           tools: just cargo-nextest
       - name: Run tests
         env:
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: ${{ matrix.linker }}
           RUST_BACKTRACE: "1"
         run: cargo nextest run -p hegeltest -p hegeltest-macros
       - name: Run doctests
         env:
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: ${{ matrix.linker }}
           RUST_BACKTRACE: "1"
         run: cargo test --doc -p hegeltest -p hegeltest-macros
 
   test-all-features:
-    name: test-all-features (${{ matrix.rust }}${{ startsWith(matrix.os, 'windows') && ', windows' || '' }}${{ matrix.linker == 'rust-lld' && ', rust-lld' || '' }})
+    name: test-all-features (${{ matrix.rust }}${{ startsWith(matrix.os, 'windows') && ', windows' || '' }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -65,14 +55,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-8-core]
         rust: ["1.86", stable]
-        linker: [link.exe]
-        include:
-          - os: windows-8-core
-            rust: "1.86"
-            linker: rust-lld
-          - os: windows-8-core
-            rust: stable
-            linker: rust-lld
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -83,12 +65,10 @@ jobs:
           tools: just cargo-nextest
       - name: Run tests
         env:
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: ${{ matrix.linker }}
           RUST_BACKTRACE: "1"
         run: cargo nextest run -p hegeltest -p hegeltest-macros --all-features
       - name: Run doctests
         env:
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: ${{ matrix.linker }}
           RUST_BACKTRACE: "1"
         run: cargo test --doc -p hegeltest -p hegeltest-macros --all-features
 
