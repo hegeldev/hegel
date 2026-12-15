@@ -72,6 +72,30 @@ fn test_database_disabled() {
 }
 
 #[test]
+fn test_observability_flag() {
+    use crate::runner::Observability;
+    let parsed = apply(&["--observability", "/tmp/observed"]);
+    assert_eq!(
+        parsed.observability,
+        Observability::Path("/tmp/observed".to_string())
+    );
+    let parsed = apply(&["--observability=default"]);
+    assert_eq!(parsed.observability, Observability::Default);
+    let parsed = apply(&["--observability", "disabled"]);
+    assert_eq!(parsed.observability, Observability::Disabled);
+}
+
+#[test]
+fn test_observability_phases_flag() {
+    use crate::runner::Phase;
+    let parsed = apply(&["--observability-phases", "generate,shrink"]);
+    assert_eq!(
+        parsed.observability_phases,
+        vec![Phase::Generate, Phase::Shrink]
+    );
+}
+
+#[test]
 fn test_suppress_health_check_single() {
     let parsed = apply(&["--suppress-health-check", "too_slow"]);
     assert_eq!(
