@@ -168,6 +168,16 @@ func TestRecursiveRestartsRepricedAttemptWithoutRetry(t *testing.T) {
 	}
 }
 
+func TestRecursivePropagatesNewRecursionError(t *testing.T) {
+	t.Parallel()
+	tc := newStubTestCase(t, uintptr(0), libhegel.E_BACKEND, "new recursion failed")
+
+	_, err := recursiveTree().draw(tc)
+	if !errors.Is(err, libhegel.E_BACKEND) {
+		t.Fatalf("draw error = %v, want E_BACKEND", err)
+	}
+}
+
 func TestRecursivePropagatesRetryExhaustion(t *testing.T) {
 	t.Parallel()
 	tc := newStubTestCase(t,

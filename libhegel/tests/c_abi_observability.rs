@@ -1061,6 +1061,8 @@ fn shrink_records_carry_the_shrinkers_verdict() {
                 HEGEL_STATUS_OVERRUN
             } else if x >= 10 {
                 HEGEL_STATUS_INTERESTING
+            } else if hegel_generate_integer(ctx, tc, 0, 1000, &mut 0) == HEGEL_E_STOP_TEST {
+                HEGEL_STATUS_OVERRUN
             } else {
                 HEGEL_STATUS_VALID
             };
@@ -1105,6 +1107,8 @@ fn shrink_records_carry_the_shrinkers_verdict() {
     assert!(minimal["metadata"]["phase"].is_null());
     assert!(minimal["metadata"]["shrink"].is_null());
     assert!(minimal["metadata"]["reproduction_blob"].is_string());
+    assert!(rows.iter().any(|row| row["status"] == "gave_up"
+        && row["status_reason"] == "exceeded size of current best test case"));
     let mut accepted = Vec::new();
     for row in rows {
         let step = &row["metadata"]["shrink"];
