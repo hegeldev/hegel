@@ -16,6 +16,6 @@ public final class FfmBackend implements LibhegelBackend {
 
     @Override
     public Libhegel open(Path library) {
-        return new RealLibhegel(library);
+        return new FfmLibhegel(library);
     }
 }

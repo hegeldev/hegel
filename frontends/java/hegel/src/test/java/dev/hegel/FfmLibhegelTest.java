@@ -25,8 +25,8 @@ import java.util.List;
 import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
 
-/** Covers {@link RealLibhegel} edge branches that the normal engine path does not reach. */
-class RealLibhegelTest {
+/** Covers {@link FfmLibhegel} edge branches that the normal engine path does not reach. */
+class FfmLibhegelTest {
 
     static void throwsError() {
         throw new AssertionError("boom"); // an Error (Throwable, not RuntimeException)
@@ -39,15 +39,15 @@ class RealLibhegelTest {
     @Test
     void invokeWrapsNonRuntimeThrowable() throws Exception {
         MethodHandle h = MethodHandles.lookup()
-                .findStatic(RealLibhegelTest.class, "throwsError", MethodType.methodType(void.class));
-        assertThrows(HegelException.class, () -> RealLibhegel.invoke(h));
+                .findStatic(FfmLibhegelTest.class, "throwsError", MethodType.methodType(void.class));
+        assertThrows(HegelException.class, () -> FfmLibhegel.invoke(h));
     }
 
     @Test
     void invokeRethrowsRuntimeException() throws Exception {
         MethodHandle h = MethodHandles.lookup()
-                .findStatic(RealLibhegelTest.class, "throwsRuntime", MethodType.methodType(void.class));
-        assertThrows(IllegalStateException.class, () -> RealLibhegel.invoke(h));
+                .findStatic(FfmLibhegelTest.class, "throwsRuntime", MethodType.methodType(void.class));
+        assertThrows(IllegalStateException.class, () -> FfmLibhegel.invoke(h));
     }
 
     @Test
@@ -55,19 +55,19 @@ class RealLibhegelTest {
         try (Arena a = Arena.ofConfined()) {
             // A zeroed struct is {NULL, 0}: absent rather than empty.
             MemorySegment string = a.allocate(16);
-            assertNull(RealLibhegel.readString(string));
+            assertNull(FfmLibhegel.readString(string));
             // A length-delimited string keeps an interior NUL and ignores the terminator.
             byte[] bytes = "a\0b\0".getBytes(StandardCharsets.UTF_8);
             MemorySegment data = a.allocate(bytes.length);
             MemorySegment.copy(bytes, 0, data, ValueLayout.JAVA_BYTE, 0, bytes.length);
             string.set(ValueLayout.ADDRESS, 0, data);
             string.set(ValueLayout.JAVA_LONG, 8, 3);
-            assertEquals("a\0b", RealLibhegel.readString(string));
+            assertEquals("a\0b", FfmLibhegel.readString(string));
             // Through a `const hegel_string_t *` slot, NULL is absent and a pointer is read.
             MemorySegment slot = a.allocate(ValueLayout.ADDRESS);
-            assertNull(RealLibhegel.readStringPtr(slot));
+            assertNull(FfmLibhegel.readStringPtr(slot));
             slot.set(ValueLayout.ADDRESS, 0, string);
-            assertEquals("a\0b", RealLibhegel.readStringPtr(slot));
+            assertEquals("a\0b", FfmLibhegel.readStringPtr(slot));
         }
     }
 
@@ -76,23 +76,23 @@ class RealLibhegelTest {
         Path lib = LibraryLoader.fromEnvironment().resolve();
         try (Arena a = Arena.ofShared()) {
             SymbolLookup lookup = SymbolLookup.libraryLookup(lib, a);
-            assertNotNull(RealLibhegel.findSymbol(lookup, "hegel_version"));
-            assertThrows(HegelException.class, () -> RealLibhegel.findSymbol(lookup, "no_such_symbol_xyz"));
+            assertNotNull(FfmLibhegel.findSymbol(lookup, "hegel_version"));
+            assertThrows(HegelException.class, () -> FfmLibhegel.findSymbol(lookup, "no_such_symbol_xyz"));
         }
     }
 
     @Test
     void constructorRejectsBadPath() {
-        assertThrows(HegelException.class, () -> new RealLibhegel(Path.of("/nonexistent/libhegel.so")));
+        assertThrows(HegelException.class, () -> new FfmLibhegel(Path.of("/nonexistent/libhegel.so")));
     }
 
-    private static RealLibhegel real() {
-        return new RealLibhegel(LibraryLoader.fromEnvironment().resolve());
+    private static FfmLibhegel real() {
+        return new FfmLibhegel(LibraryLoader.fromEnvironment().resolve());
     }
 
     @Test
     void infrastructureCallsReportNullHandles() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         // A NULL handle on an infra call surfaces as a HegelException carrying the engine's
         // diagnostic rather than undefined behaviour.
         assertThrows(HegelException.class, () -> lib.runResultStatus(0));
@@ -108,7 +108,7 @@ class RealLibhegelTest {
 
     @Test
     void outputCallsReportNullHandles() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         // Out-slots are seeded with sentinels: a failed call must not copy anything out.
         long[] handle = {7};
         assertEquals(Abi.E_INVALID_HANDLE, lib.testCaseBlock(0, 2, handle));
@@ -143,7 +143,7 @@ class RealLibhegelTest {
 
     @Test
     void aDocumentWithOptionsLaysOutAndSplicesDeferredRegions() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         long options = lib.printerOptionsNew();
         assertEquals(Abi.E_INVALID_ARG, lib.printerOptionsSetMaxWidth(options, 0));
         assertEquals(Abi.OK, lib.printerOptionsSetMaxWidth(options, 8));
@@ -175,7 +175,7 @@ class RealLibhegelTest {
 
     @Test
     void aStandaloneDocumentRoundTrips() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         long printer = lib.printerNew();
         assertEquals(Abi.OK, lib.printerBeginGroup(printer, 1, "["));
         assertEquals(Abi.OK, lib.printerText(printer, "a"));
@@ -192,7 +192,7 @@ class RealLibhegelTest {
 
     @Test
     void structuredDrawsReportNullHandles() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         BindingEdges.structuredDrawsReportNullHandles(lib);
     }
 
@@ -203,13 +203,13 @@ class RealLibhegelTest {
 
     @Test
     void zoneSourcesCrossTheBinding() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         BindingEdges.zoneSources(lib, lib::liveLoaders);
     }
 
     @Test
     void observabilityCrossesTheBinding() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         BindingEdges.observability(lib, lib::liveObservers);
         HegelException late = assertThrows(HegelException.class, () -> {
             long[] out = new long[1];
@@ -228,7 +228,7 @@ class RealLibhegelTest {
 
     @Test
     void booleanDrawReportsNullHandle() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         // Seeded true because the draw's scratch segment is arena-allocated and therefore zeroed:
         // a copy-out on this failed call would read back false rather than leave the value alone.
         boolean[] out = {true};
@@ -238,7 +238,7 @@ class RealLibhegelTest {
 
     @Test
     void fixedBytesDrawsReportNullHandles() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         // A NULL test case is rejected before the engine writes anything, so fixedBytesDraw never
         // reaches its copy-out and each buffer keeps the caller's bytes.
         byte[] uuid = sentinel(16);
@@ -266,7 +266,7 @@ class RealLibhegelTest {
 
     @Test
     void stateMachineCallsReportNullHandle() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         // Both handles are NULL: the engine rejects the call on the test case before it
         // dereferences the state machine, so this is a clean error rather than undefined behaviour.
         // Out-parameters are read only on success, so a failed call leaves the caller's values alone.
@@ -295,7 +295,7 @@ class RealLibhegelTest {
 
     @Test
     void profilesAndTheNewerSettingsCrossTheBoundary() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         long[] out = {7};
         assertEquals(Abi.E_INVALID_ARG, lib.settingsNewForProfile("no-such-profile", out));
         assertEquals(0, out[0]);
@@ -309,7 +309,7 @@ class RealLibhegelTest {
         lib.settingsUnboundedChoices(s, true);
         lib.settingsTestLocation(s, "a/B.java", 3, "a.B", "f");
         assertEquals(Abi.E_INVALID_ARG, lib.settingsRegisterProfile("base", s));
-        assertEquals(Abi.OK, lib.settingsRegisterProfile("reallibhegel-binding-test", s));
+        assertEquals(Abi.OK, lib.settingsRegisterProfile("ffmlibhegel-binding-test", s));
         lib.settingsFree(s);
         assertEquals(Abi.E_INVALID_ARG, lib.setDefaultProfile("default"));
         assertEquals(Abi.OK, lib.setDefaultProfile(""));
@@ -317,7 +317,7 @@ class RealLibhegelTest {
 
     @Test
     void labelsAndErrorKindsCrossTheBoundary() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         long list = lib.labelFromName("dev.hegel.list");
         assertEquals(0x588C222984E69C23L, list);
         assertEquals(-0x6BA08FBF26A1271AL, lib.labelCombine(new long[] {list, -0x57664BBC5FB7D3A5L}));
@@ -327,7 +327,7 @@ class RealLibhegelTest {
 
     @Test
     void collectionAndPoolFreesAcceptNull() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         lib.collectionFree(0);
         lib.repeatFree(0);
         lib.poolFree(0);
@@ -335,7 +335,7 @@ class RealLibhegelTest {
 
     @Test
     void repeatCallsOnANullHandleAreRejected() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         assertEquals(Abi.E_INVALID_HANDLE, lib.newRepeat(0, new long[1]));
         assertEquals(Abi.E_INVALID_HANDLE, lib.repeatMore(0, 0, new boolean[1]));
         assertEquals(Abi.E_INVALID_HANDLE, lib.repeatFailed(0, 0));
@@ -343,7 +343,7 @@ class RealLibhegelTest {
 
     @Test
     void releasedThreadContextIsRecreatedOnNextUse() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         lib.releaseThreadContext();
         assertEquals(Abi.E_INVALID_HANDLE, lib.stopSpan(0, false));
         assertFalse(lib.lastErrorMessage().isEmpty());
@@ -354,7 +354,7 @@ class RealLibhegelTest {
 
     @Test
     void anEndedThreadsContextIsFreedWithoutBeingReleased() throws InterruptedException {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         Thread thread = new Thread(() -> lib.version());
         thread.start();
         thread.join();
@@ -370,7 +370,7 @@ class RealLibhegelTest {
 
     @Test
     void aCloneDrivenFromAnotherThreadHasItsContextFreedOnceTheThreadEnds() throws InterruptedException {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         lib.version();
         Thread[] cloneThread = new Thread[1];
         Runner.run(
@@ -400,7 +400,7 @@ class RealLibhegelTest {
 
     @Test
     void releasingAThreadsContextFreesIt() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         lib.version();
         assertEquals(1, lib.liveContexts());
         lib.releaseThreadContext();
@@ -409,7 +409,7 @@ class RealLibhegelTest {
 
     @Test
     void settingsAreSetFromStrings() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         long s = newSettings(lib);
         assertEquals(Abi.OK, lib.settingsFromString(s, "test_cases", "11"));
         assertEquals(11, lib.settingsGetTestCases(s));
@@ -421,7 +421,7 @@ class RealLibhegelTest {
 
     @Test
     void settingsGettersReadTheHandleBack() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         long s = newSettings(lib);
         lib.settingsTestCases(s, 7);
         assertEquals(7, lib.settingsGetTestCases(s));
@@ -462,7 +462,7 @@ class RealLibhegelTest {
         lib.settingsFree(s);
     }
 
-    private static long newSettings(RealLibhegel lib) {
+    private static long newSettings(FfmLibhegel lib) {
         long[] out = new long[1];
         assertEquals(Abi.OK, lib.settingsNew(out));
         return out[0];
@@ -470,7 +470,7 @@ class RealLibhegelTest {
 
     @Test
     void undecodableBlobWithDefaultOutputIsRejected() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         long s = newSettings(lib);
         long[] out = new long[1];
         // A null output callback is no destination; the garbage blob is rejected.
@@ -480,7 +480,7 @@ class RealLibhegelTest {
 
     @Test
     void blobRunWithDefaultOutputReplaysTheBlob() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         RunReport report = Hegel.run(
                 tc -> {
                     tc.draw(Generators.integers(), "x");
@@ -513,7 +513,7 @@ class RealLibhegelTest {
 
     @Test
     void undecodableBlobRunIsRejectedBeforeItStarts() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         long s = newSettings(lib);
         // Since libhegel 0.44.1 hegel_run_start_blob rejects a blob it cannot decode with
         // E_INVALID_ARG instead of starting a run that ends in an error.
@@ -524,7 +524,7 @@ class RealLibhegelTest {
 
     @Test
     void aGrammarDrawIsReadOnlyOnceComplete() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         long[] builder = new long[1];
         assertEquals(Abi.OK, lib.grammarBuilderNew("start: \"a\"", builder));
         String[] path = new String[1];
@@ -548,7 +548,7 @@ class RealLibhegelTest {
 
     @Test
     void regexGeneratorAcceptsATextAlphabet() {
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         long[] alphabet = new long[1];
         assertEquals(
                 Abi.OK,
@@ -564,7 +564,7 @@ class RealLibhegelTest {
         // A NUL inside the pattern must survive the call (the pattern crosses as a hegel_string_t:
         // pointer + byte length), and a null pattern crosses as {NULL, 0}, which the engine reads
         // as the empty pattern rather than crashing on it.
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         long[] regex = new long[1];
         assertEquals(Abi.OK, lib.stringGeneratorRegex("a\0b", true, 0, regex));
         assertTrue(regex[0] != 0);
@@ -580,7 +580,7 @@ class RealLibhegelTest {
         // target label), a nullable pointer (mark_complete's origin, the database path), a
         // contiguous array (state-machine names), and the by-value/by-pointer outputs the result
         // readers decode. A failure's origin coming back as the string sent proves the round trip.
-        RealLibhegel lib = real();
+        FfmLibhegel lib = real();
         assertNotNull(lib.version());
         String message = lib.lastErrorMessage();
         assertTrue(message == null || message.isEmpty(), String.valueOf(message));
