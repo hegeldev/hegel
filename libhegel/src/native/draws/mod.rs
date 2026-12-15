@@ -1,10 +1,14 @@
 //! Typed draw parameter handling for the `hegel_generate_*` C ABI.
 
+pub mod format;
 pub mod internet;
 pub mod regex;
+pub mod scalar;
 pub(crate) mod source;
 pub mod special;
 pub mod text;
+pub mod timezone;
+pub mod zoned;
 
 use crate::native::bignum::BigInt;
 use crate::native::core::StringChoice;
@@ -12,6 +16,7 @@ use crate::native::core::{
     EngineError, FloatChoice, FloatWidth, ManyState, NativeTestCase, RecursionState, Status,
     float_restrict_and_redraw,
 };
+use crate::native::floats::sign_aware_lte;
 use crate::native::intervalsets::IntervalSet;
 use crate::unicodedata::UnicodeVersion;
 use alloc::boxed::Box;
@@ -36,6 +41,12 @@ pub(crate) const LABEL_DOMAIN: u64 = label_from_name("hegel.domain");
 pub(crate) const LABEL_DATE: u64 = label_from_name("hegel.date");
 pub(crate) const LABEL_TIME: u64 = label_from_name("hegel.time");
 pub(crate) const LABEL_DATETIME: u64 = label_from_name("hegel.datetime");
+pub(crate) const LABEL_TIMEZONE: u64 = label_from_name("hegel.timezone");
+pub(crate) const LABEL_ZONED_DATETIME: u64 = label_from_name("hegel.zoned_datetime");
+pub(crate) const LABEL_TIMESTAMP: u64 = label_from_name("hegel.timestamp");
+pub(crate) const LABEL_OFFSET: u64 = label_from_name("hegel.offset");
+pub(crate) const LABEL_DURATION: u64 = label_from_name("hegel.duration");
+pub(crate) const LABEL_SPAN: u64 = label_from_name("hegel.span");
 pub(crate) const LABEL_UUID: u64 = label_from_name("hegel.uuid");
 pub(crate) const LABEL_IP_ADDRESS: u64 = label_from_name("hegel.ip_address");
 pub(crate) const LABEL_INTEGER: u64 = label_from_name("hegel.integer");
@@ -47,6 +58,8 @@ pub(crate) const LABEL_FRESH_ID: u64 = label_from_name("hegel.fresh_id");
 pub(crate) const LABEL_SET_CHOICE: u64 = label_from_name("hegel.set_choice");
 pub(crate) const LABEL_CONCURRENCY: u64 = label_from_name("hegel.concurrency");
 pub(crate) const LABEL_FEATURE_FLAG: u64 = label_from_name("hegel.feature_flag");
+pub(crate) const LABEL_ACTIVE_WORKERS: u64 = label_from_name("hegel.active_workers");
+pub(crate) const LABEL_RERANDOMIZE: u64 = label_from_name("hegel.rerandomize");
 
 /// Parameters of a float draw as accepted at the `hegel_generate_float` API
 /// surface. Width-32 handling (bound clamping, result rounding) and the
@@ -132,7 +145,7 @@ pub fn generate_float(ntc: &mut NativeTestCase, spec: &FloatSpec) -> Result<f64,
         min_value = min_value.max(f64::from(f32::MIN));
         max_value = max_value.min(f64::from(f32::MAX));
     }
-    if min_value > max_value {
+    if !sign_aware_lte(min_value, max_value) {
         return Err(EngineError::InvalidArgument(format!(
             "min_value ({min_value}) must be <= max_value ({max_value}) \
              after exclusive-bound adjustment"
@@ -712,6 +725,7 @@ pub(crate) fn new_recursion_state(
         attempt: 0,
         leaves: 0,
         base_span_depth,
+        attempt_spans: ntc.spans.len(),
         target,
         branch_probability: 0.0,
         closed_children: 0,
@@ -761,6 +775,8 @@ pub(crate) fn recursion_retry(
     while ntc.span_depth() > state.base_span_depth {
         ntc.stop_span(true);
     }
+    ntc.discard_spans_since(state.attempt_spans, state.base_span_depth);
+    state.attempt_spans = ntc.spans.len();
     state.discard_open_branches();
     state.leaves = 0;
     state.attempt += 1;
@@ -770,6 +786,24 @@ pub(crate) fn recursion_retry(
     }
     state.branch_probability = recursion_priced_probability(state);
     Ok(())
+}
+
+/// Whether the completed attempt landed far enough from its target that
+/// the pricing it started from was wrong.
+fn recursion_mispriced(state: &RecursionState) -> bool {
+    let target = recursion_effective_target(state);
+    if target == 1 {
+        recursion_priced_probability(state) - state.branch_probability > RECURSION_REPRICE_THRESHOLD
+    } else {
+        let reachable = recursion_profile(
+            target as f64,
+            recursion_arity_estimate(state),
+            0.0,
+            state.max_depth,
+        )
+        .expected_leaves;
+        state.leaves.saturating_mul(2) < target && 2.0 * reachable >= target as f64
+    }
 }
 
 /// Decide whether a completed generation attempt landed close enough to
@@ -802,28 +836,17 @@ pub(crate) fn recursion_finish(
     state: &mut RecursionState,
 ) -> Result<bool, EngineError> {
     state.close_remaining_branches();
-    if state.reprices >= RECURSION_MAX_REPRICES {
-        return Ok(true);
-    }
-    let target = recursion_effective_target(state);
-    let mispriced = if target == 1 {
-        recursion_priced_probability(state) - state.branch_probability > RECURSION_REPRICE_THRESHOLD
-    } else {
-        let reachable = recursion_profile(
-            target as f64,
-            recursion_arity_estimate(state),
-            0.0,
-            state.max_depth,
-        )
-        .expected_leaves;
-        state.leaves.saturating_mul(2) < target && 2.0 * reachable >= target as f64
-    };
-    if !mispriced {
+    let settled = state.reprices >= RECURSION_MAX_REPRICES;
+    let mispriced = !settled && recursion_mispriced(state);
+    let forced = settled.then_some(false);
+    if !spanned(ntc, LABEL_BOOLEAN, |ntc| ntc.decided(mispriced, forced))? {
         return Ok(true);
     }
     while ntc.span_depth() > state.base_span_depth {
         ntc.stop_span(true);
     }
+    ntc.discard_spans_since(state.attempt_spans, state.base_span_depth);
+    state.attempt_spans = ntc.spans.len();
     state.leaves = 0;
     state.reprices += 1;
     state.branch_probability = recursion_priced_probability(state);

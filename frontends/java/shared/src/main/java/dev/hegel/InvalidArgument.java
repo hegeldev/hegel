@@ -8,4 +8,8 @@ class InvalidArgument extends IllegalArgumentException {
     InvalidArgument(String message) {
         super(message);
     }
+
+    InvalidArgument(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

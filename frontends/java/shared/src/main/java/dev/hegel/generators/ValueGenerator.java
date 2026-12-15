@@ -10,7 +10,7 @@ import dev.hegel.TestCase;
  *
  * @param <T> the value type
  */
-abstract class ValueGenerator<T> implements PrintableGenerator<T> {
+public abstract class ValueGenerator<T> implements PrintableGenerator<T> {
     @Override
     public abstract T doDraw(TestCase tc);
 

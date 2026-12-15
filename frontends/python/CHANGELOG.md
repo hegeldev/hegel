@@ -1,5 +1,174 @@
 # Changelog
 
+## 0.5.8 - 2026-12-14
+
+This patch adds the `observability` and `observability_phases` settings. `observability` is `None` by default, which writes no files. `""` (or `True`) writes a JSON Lines record of each observed test case and the run statistics under `.hegel/observed`, and a directory path writes them there instead. `observability_phases` takes the `Phase` members whose test cases are recorded, `generate` and `target` by default. Each reproduced final failure gets a separate record regardless of the selected phases. Other replays and blob reproductions are excluded.
+
+Use `with hegel.observe(records.append):` to collect frozen dataclasses
+for test cases and run summaries across one or more runs. The `arguments` field
+contains JSON-compatible values for top-level draws. Values without a structured
+conversion use the value's pretty-printed `repr`. The `representation` field uses Hegel's terminal output. Notes are also available in `metadata.notes`.
+`metadata.predicates` counts satisfied and unsatisfied assumptions and
+explicit rejections at each call site within a test case.
+
+The final statistics record contains the same report printed by
+`show_statistics=True`. Every search phase reports runtimes. A phase also
+reports time spent drawing data when every case has a draw timing.
+
+## 0.5.7 - 2026-12-08
+
+This patch includes the test function's name in `Unsatisfiable` errors from `@hegel.test` when its source location is available.
+
+## 0.5.6 - 2026-12-07
+
+This release updates the bundled libhegel engine to 0.53.4.
+
+## 0.5.5 - 2026-12-07
+
+This patch tightens the type annotations across `hegel` and `hegel.generators` so strict type checkers (`mypy --strict`, `pyright` in strict mode) preserve types through generators, combinators, decorators, and stateful pools:
+
+- `Generator[T]` is now covariant in `T`, `nothing()` returns `Generator[Never]`, and `Generator.filter()` accepts predicates returning any truthy value (such as `str.strip`).
+- `Generator.__or__`, `one_of()`, `sampled_from()`, `dicts()`, `fixed_dicts()`, `tuples()`, `lists(unique_by=...)`, `iterables(unique_by=...)`, `from_regex()`, `ip_addresses()`, `from_type()`, and `builds()` now preserve element, key/value, tuple, and return types instead of collapsing to `Any`.
+- `@hegel.composite`, `@hegel.test`, `@hegel.main`, `@hegel.rule`, `@hegel.invariant`, `Machine.rule()`, and `Machine.invariant()` now preserve parameter and function signatures.
+- `Pool` and `ConcurrentPool` are now generic (`Pool[T]`, `ConcurrentPool[T]`), and `TestCase.reject()` is annotated as `NoReturn`.
+
+## 0.5.4 - 2026-12-01
+
+This release updates the bundled libhegel engine to 0.53.3.
+
+## 0.5.3 - 2026-11-25
+
+This patch adds wheels for Python 3.15, and wheels for Windows on ARM64.
+
+## 0.5.2 - 2026-11-24
+
+This release updates the bundled libhegel engine to 0.53.2.
+
+## 0.5.1 - 2026-11-20
+
+This patch sets a lower bound for the probability of checking a sampled invariant.
+
+## 0.5.0 - 2026-11-19
+
+This release moves the date and time generators into a `gs.temporal` namespace, under the names every Hegel frontend uses for them, moves date and time generation into the engine, which now bundles a pinned IANA time zone database, and adds `zoned_datetimes()`, `instants()`, `spans()`, `zone_names()`, `offsets()` and `tzdb_version()`.
+
+The released top-level names are deprecated. They keep working, with a `DeprecationWarning`, and take the arguments they were released with; the arguments this release adds are on the `gs.temporal` names only:
+
+```python
+# before
+gs.dates()
+gs.times(timezones=gs.timezones())
+gs.datetimes(timezones=gs.timezones())
+gs.timedeltas()
+gs.timezones()
+
+# after
+gs.temporal.dates()
+gs.temporal.times(zones=gs.temporal.zones())
+gs.temporal.datetimes(zones=gs.temporal.zones())
+gs.temporal.durations()
+gs.temporal.zones()
+```
+
+The module `hegel.generators.time` is now `hegel.generators.temporal`, with no alias under the old name, and `from_type` resolves `datetime.timedelta` to `durations()`, `datetime.tzinfo` and `zoneinfo.ZoneInfo` to `zones()`, `datetime.timezone` to `offsets()` and `gs.temporal.Span` to `spans()`.
+
+Every bound of every generator may be omitted or passed as `None`, and the `repr` of a date or time generator shows only the arguments it was given.
+
+`zones()` and the new `zone_names()` draw IANA zones and their names from the names `zoneinfo` can load. Half the draws are weighted toward zones with a rare feature (a fractional offset, negative daylight saving, a skipped day), and a name shrinks down a ladder from `UTC` through the zones a reader recognises rather than alphabetically. Link names such as `Asia/Calcutta` are included and legacy names such as `EST5EDT` excluded by default; `allow_links` and `allow_legacy` switch each. `names` restricts the draw to an explicit list instead, and cannot be combined with either.
+
+`datetimes()` with a `zones` generator now draws the wall-clock time in the engine when the zone is a `zoneinfo.ZoneInfo`, against the transitions `zoneinfo` itself reads for it: one draw in twenty on average lands within a second, an hour or a day of one of the zone's daylight-saving or offset transitions, or of a well-known instant such as the Unix epoch or the end of the signed 32-bit epoch. A repeated wall time is drawn with either value of `fold`, where `fold` used to be always 0, or with the one `ambiguous="earlier"` or `"later"` asks for, and a skipped wall time is reached deliberately; `allow_imaginary=False` now makes the engine draw a real wall time instead of rejecting the test case. A `tzinfo` of another kind (pytz, dateutil, a `ZoneInfo` with no key) is drawn without that targeting, and `fold` and `ambiguous` go by what the `tzinfo` itself reports.
+
+`datetimes()` also accepts timezone-aware bounds, as Hypothesis does: both bounds are then moments in time, and every datetime is aware and lies between them in a zone drawn from `zones`, which defaults to every zone of the zone source and must not generate `None`. One naive and one aware bound is an `InvalidArgument`. The new `zoned_datetimes()` takes the same arguments but always draws aware datetimes.
+
+The new `instants()` draws moments in time as UTC datetimes between two aware bounds, targeting instants such as the Unix epoch, the 32-bit boundaries and the transitions of every zone in the database. The new `spans()` draws calendar spans such as "1 month and 2 days", which a `timedelta` cannot represent, as `gs.temporal.Span` objects with a field per unit from years to nanoseconds; each unit takes a `(min, max)` bound, naming any unit draws only the named ones, and `sign` chooses one sign for the whole span (`"uniform"`, the default), a sign per unit (`"mixed"`) or magnitudes only (`"non_negative"`):
+
+```python
+span = tc.draw(gs.temporal.spans(months=(0, 11), days=(0, 30)))
+str(span)  # "3mo 12d", as every Hegel frontend prints it
+```
+
+A span with no positive unit prints one leading `-` (`"-3d 4h"` is minus three days and minus four hours), and one with units of both signs prints a sign on each (`"-3d +4h"`).
+
+`dates()` takes `weekdays` (numbered as `date.weekday()` numbers them) and `months` to draw only, say, weekends or Februaries, moving a drawn date to the nearest allowed one rather than filtering. `times()`, `datetimes()`, `zoned_datetimes()`, `instants()` and `durations()` take a `precision`, one of the `timespec` names `isoformat` uses (`"milliseconds"`, `"seconds"`, `"minutes"` or `"hours"`), so every drawn time or delta is a whole number of that unit. `tzdb_version()` reports the IANA release of the engine's bundled database. `offsets()` draws fixed offsets as `datetime.timezone` objects, within bounds and at a `granularity` of hours, quarter-hours, minutes or seconds, targeting the offsets real zones have used.
+
+`times()`, `datetimes()` and `durations()` draw whole microseconds, Python's resolution, rather than nanoseconds truncated afterwards. `times()` now raises `InvalidArgument` when its `zones` generator produces something that is not a `tzinfo`. `dates()` targets the leap days nearest the bounds, the year boundaries, the 2038 and 2106 overflow days and ISO week 53 in one draw of twenty on average, and `durations()` round durations such as a second, an hour, a day or a week; a `timedelta` now shrinks toward zero as a whole, so the simplest negative delta is a microsecond below zero rather than a whole day.
+
+Zoned draws take their time zone data from a `gs.temporal.ZoneSource`, so the gaps and folds they aim at are those of the database the code under test reads. The default, `ZoneSource.zoneinfo()`, is `zoneinfo`'s own database: the names `zoneinfo.available_timezones()` lists, and each zone read from the TZif file `zoneinfo.ZoneInfo` would load for it (from `zoneinfo.TZPATH`, then the `tzdata` package) the first time a draw needs it. `ZoneSource.bundled()` is the engine's database. `zones()`, `zone_names()`, `datetimes()` and `zoned_datetimes()` take a `source`; on the last two it is the data every drawn `ZoneInfo` is read against, and the zones drawn by default. `default_zone_source()` returns the default and `set_default_zone_source()` replaces it, returning the source it replaced. A generator reads its source, and the names the source knows, when it is built:
+
+```python
+BUNDLED = gs.temporal.ZoneSource.bundled()
+gs.temporal.zoned_datetimes(source=BUNDLED)
+gs.temporal.datetimes(zones=gs.temporal.zones(source=BUNDLED))
+```
+
+Where `zoneinfo` finds no time zone database at all (Windows without the `tzdata` package), a generator that needs the default source's zones (`zones()`, `zone_names()`, `zoned_datetimes()`, `datetimes()` with aware bounds, `from_type(datetime.tzinfo)`) raises `InvalidArgument` when it is built, saying to install `tzdata`; `zone_names(source=ZoneSource.bundled())` draws names without it. The deprecated `gs.timezones()` still generates only `datetime.UTC` there, as it always has.
+
+An integration with another date and time library can fill an empty `ZoneSource()` with that library's data, as TZif bytes (`add_tzif`), fields (`add_zone` with a `ZoneData`, built from `ZoneType`, `ZoneRule` and `RuleDate`), an offset oracle the engine probes (`add_oracle` with a `ZoneOracle`) or links (`add_link`), up front or from a loader the first time a draw needs a zone (`declare` and `set_loader`), and label it with a `version`. An exception the loader raises fails the draw with an `InvalidArgument` caused by it. `source.info(name)`, `name in source`, `source.resolve(name, wall_time)` and `source.offset_at(name, instant)` read back what the engine made of the data, to check it against the library's own answers.
+
+## 0.4.9 - 2026-11-18
+
+This patch makes verbose output (`verbosity="verbose"` or `"debug"`) stream as the test runs. A test case's drawn values and notes are printed as soon as they are final, rather than all at once when the test case ends, so a long-running test shows its progress as it goes and a stateful test prints each step, or each round of a concurrent state machine, as it happens. Hegel also no longer holds a test case's output in memory until it finishes, so memory use stays flat however long a test case runs. Failure reports are unchanged.
+
+An output sink installed with `with_output_override` may now be called while a test case is running, including from a test's own threads, and an exception it raises is reported through `sys.unraisablehook` rather than propagating into the test.
+
+A failing test case in a verbose run now ends with one line, the traceback's line for the frame in your test that raised the exception, followed by its type and the first line of its message (`File "tests/test_x.py", line 12, in test_x: AssertionError: x too big: 10`), instead of its full traceback, which is printed at `verbosity="debug"` instead. Hegel only formats a traceback when it will be printed or reported.
+
+`with_output_override(None)` sends Hegel's output nowhere: nothing is printed, and verbose output costs nothing, while a failure is still reported on its exception as usual.
+
+## 0.4.8 - 2026-11-16
+
+This release updates the bundled libhegel engine to 0.51.6.
+
+## 0.4.7 - 2026-11-13
+
+This patch adds a `pause_faults` flag to stateful invariants, next to `always_run`: on `@hegel.invariant(...)`, `Machine.invariant(...)` and the `Invariant` dataclass. An invariant declared with `pause_faults=True` has fault injection paused for the duration of each check, so that inside [Antithesis](https://antithesis.com/) the fault injector stops while the invariant runs and the check observes the system under test without a fault landing in the middle of it.
+
+```python
+class Cluster(hegel.StateMachine):
+    @hegel.invariant(pause_faults=True)
+    def replicas_agree(self, tc):
+        assert len({node.state() for node in self.nodes}) == 1
+```
+
+Outside Antithesis the flag has no effect.
+
+## 0.4.6 - 2026-11-13
+
+This release updates the bundled libhegel engine to 0.51.4.
+
+## 0.4.5 - 2026-11-13
+
+This release updates the bundled libhegel engine to 0.51.3.
+
+## 0.4.4 - 2026-11-13
+
+This release updates the bundled libhegel engine to 0.51.2.
+
+## 0.4.3 - 2026-11-10
+
+This release updates the bundled libhegel engine to 0.51.1.
+
+## 0.4.2 - 2026-11-09
+
+This patch lets a long state-machine run explore more than one configuration. Between rounds, a state machine now occasionally redraws its value distribution, the rules each worker has enabled, and the concurrency level. Previously these were fixed for the whole test case, so a single long-running test case kept one configuration for its whole run.
+
+A concurrent machine now always starts `max_concurrency` worker threads, and only the current concurrency level's worth of them run rules in a round. A failure report notes `Concurrency level: n` at the first round and whenever the level changes.
+
+## 0.4.1 - 2026-11-06
+
+This patch adds `@hegel.main`, which turns a function that takes a test case into the entry point of a program. Calling the decorated function reads the command line and runs one test case. Each setting except `test_cases` is a command-line option named after its `hegel.toml` key (`--seed`, `--phases`, `--backend` and so on), and `--profile` selects a settings profile.
+
+```python
+@hegel.main
+def workload(tc):
+    n = tc.draw(gs.integers())
+    assert n + 0 == n
+
+
+if __name__ == "__main__":
+    workload()
+```
+
 ## 0.4.0 - 2026-11-03
 
 This release lets a rule of a concurrent state machine belong to several concurrency groups. The `group` argument of `@hegel.rule` and `Machine.rule` is replaced by `groups`, a list of group names; a rule runs in the rounds of every group it names, so it may overlap the rules of each of them. `Rule.group` becomes `Rule.groups`, a tuple. Omitting `groups` still puts the rule in the anonymous group.

@@ -80,7 +80,7 @@ fn strings_reject_invalid_layouts_and_utf8_before_reading() {
             "base".into(),
             &mut settings,
         ));
-        let invalid_utf8 = [0xff];
+        let invalid_utf8 = [0xffu8];
         for value in [
             hegel_string_t {
                 data: ptr::null(),

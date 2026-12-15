@@ -33,6 +33,26 @@ fn fs_append_creates_then_extends_a_file() {
 }
 
 #[test]
+#[cfg(unix)]
+fn append_holds_the_lock_across_short_writes() {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    let dir = TempDir::new().unwrap();
+    let path = temp_path(&dir, "file");
+    let writer = imp::open_append(&path).unwrap();
+    let other = open(&path, OFlags::WRONLY, Mode::empty()).unwrap();
+    let try_lock = || flock(&other, FlockOperation::NonBlockingLockExclusive);
+    imp::write_all(b"record\n", |chunk| {
+        assert_eq!(try_lock(), Err(rustix::io::Errno::WOULDBLOCK));
+        rustix::io::write(&writer, &chunk[..1])
+    })
+    .unwrap();
+    drop(writer);
+    try_lock().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"record\n");
+}
+
+#[test]
 fn fs_append_into_missing_directory_fails() {
     let dir = TempDir::new().unwrap();
     assert!(fs::append(&temp_path(&dir, "missing/file"), b"data").is_err());
@@ -428,4 +448,61 @@ fn cwd_reports_an_absolute_directory() {
     let dir = cwd().unwrap();
     assert!(!dir.is_empty());
     assert!(fs::exists(&dir));
+}
+
+/// `body` as an executable `#!/bin/sh` script in `dir`, returning its path.
+/// A child shell writes it: a file this process wrote could still be open
+/// for writing in a sibling test's child between its fork and exec, and
+/// executing it would then fail with `ETXTBSY`.
+#[cfg(unix)]
+fn executable_script(dir: &TempDir, name: &str, body: &str) -> String {
+    let path = temp_path(dir, name);
+    let script = format!("#!/bin/sh\n{body}");
+    let write = "printf '%s\\n' \"$2\" > \"$1\" && chmod 755 \"$1\"";
+    assert_eq!(
+        process::run("/bin/sh", &["-c", write, "sh", &path, &script]).unwrap(),
+        0
+    );
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn process_run_reports_the_exit_status() {
+    assert_eq!(process::run("/bin/sh", &["-c", "exit 0"]).unwrap(), 0);
+    assert_eq!(process::run("/bin/sh", &["-c", "exit 7"]).unwrap(), 7);
+}
+
+#[cfg(unix)]
+#[test]
+fn process_run_passes_the_program_as_its_own_first_argument_then_the_rest() {
+    let dir = TempDir::new().unwrap();
+    let script = executable_script(
+        &dir,
+        "record",
+        "printf '%s\\n' \"$0\" \"$@\" > \"$(dirname \"$0\")/args\"",
+    );
+    assert_eq!(process::run(&script, &["--pause", "two words"]).unwrap(), 0);
+    assert_eq!(
+        fs::read(&temp_path(&dir, "args")).unwrap(),
+        format!("{script}\n--pause\ntwo words\n").into_bytes()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn process_run_fails_for_a_program_that_cannot_start() {
+    let dir = TempDir::new().unwrap();
+    assert!(process::run(&temp_path(&dir, "missing"), &[]).is_err());
+    let plain = temp_path(&dir, "plain");
+    fs::write(&plain, b"not executable").unwrap();
+    assert!(process::run(&plain, &[]).is_err());
+    assert!(process::run("/bin/sh\0", &[]).is_err());
+    assert!(process::run("/bin/sh", &["-c\0"]).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn process_run_fails_for_a_program_killed_by_a_signal() {
+    assert!(process::run("/bin/sh", &["-c", "kill -KILL $$"]).is_err());
 }

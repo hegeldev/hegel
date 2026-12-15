@@ -102,6 +102,9 @@ public final class Label {
     /** A lambda generator, which has no class name to be labelled by ({@link Generator#label}): {@code of("hegel.generator")}. */
     public static final long GENERATOR = 0xb86174e143a64e31L;
 
+    /** A zone and a wall-clock time in it ({@link Generators.Temporals#zonedDatetimes}). */
+    public static final long ZONED_DATETIME = of("dev.hegel.zoned_datetime");
+
     /**
      * Mint a stable label from a name: the engine's {@code hegel_label_from_name}, the 64-bit FNV-1a
      * hash of its UTF-8 bytes. The same name always yields the same label, so a frontend can label

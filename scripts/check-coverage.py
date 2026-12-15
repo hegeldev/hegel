@@ -28,8 +28,17 @@ ALLOWED UNCOVERED PATTERNS:
    paths that should never be reached.
 
 4. Multi-line macro continuations
-   Continuation lines inside multi-line unreachable!() or todo!()
-   calls (e.g. format string arguments).
+   Continuation lines inside multi-line unreachable!(), todo!() or assert!()
+   calls (e.g. format string arguments), and inside the internal-assertion
+   macros of libhegel/src/control.rs and frontends/rust/src/control.rs:
+   hegel_internal_assert!() (and its _eq / _ne / debug_ variants),
+   hegel_internal_unwrap!() and hegel_internal_error!(). Each of those
+   reports an engine bug, so the lines holding its message and arguments only
+   run when an invariant is already broken. From Rust 1.100 on, coverage is
+   reported for each line of a statement, so those lines show as uncovered.
+   The line that opens the call is not exempt: the check itself must run.
+   invalid_argument!() is deliberately not on this list. It reports a user
+   error, which a test can and must trigger.
 
 5. #[ignore]d test bodies
    LLVM-cov marks the body of #[ignore]d tests as uncovered because
@@ -75,6 +84,12 @@ SOURCE_DIRS = [
     Path("frontends/rust/macros/src"),
     Path("libhegel/src"),
 ]
+
+EXCLUDED_MACRO_START = re.compile(
+    r"\b(unreachable|todo|assert"
+    r"|hegel_internal_(debug_)?assert(_eq|_ne)?"
+    r"|hegel_internal_unwrap|hegel_internal_error)!\s*\("
+)
 
 # ──────────────────────────────────────────────────────────────────────
 # nocov block cache
@@ -220,7 +235,8 @@ class UncoveredLine:
 
     def is_inside_excluded_macro(self) -> bool:
         """
-        Check if this line is a continuation of a multi-line unreachable!/todo!()/assert!().
+        Check if this line is a continuation of a multi-line call to one of
+        the macros in EXCLUDED_MACRO_START.
 
         Looks backward for an unclosed macro call that spans multiple lines.
         """
@@ -237,7 +253,7 @@ class UncoveredLine:
             if start < 0 or start >= len(lines):
                 continue
             line = lines[start].strip()
-            if re.search(r"\b(unreachable|todo|assert)!\s*\(", line):
+            if EXCLUDED_MACRO_START.search(line):
                 # Count parens from macro start to line BEFORE current
                 paren_depth = 0
                 for check_idx in range(start, idx):
@@ -448,12 +464,9 @@ def _ensure_smoke_cdylib(target_dir: Path) -> None:
 
     Build it into cargo's target dir (separate from its `llvm-cov-target`
     subtree, so no instrumentation-flag thrash) and export
-    `HEGEL_C_LIB_DIR` so the smoke test loads it. The default-features
-    hegeltest phase rides on the same export: hegeltest's build.rs honours
-    `HEGEL_C_LIB_DIR` instead of nested-building the engine, and its loader
-    dlopens this cdylib. A non-instrumented cdylib is fine in both cases: the
-    engine's line coverage comes from the in-process tests (hegeltest driving
-    the C ABI under `static-engine` plus libhegel's embedded/`c_abi_inprocess`
+    `HEGEL_C_LIB_DIR` so the smoke test loads it. A non-instrumented cdylib
+    is fine: the engine's line coverage comes from the in-process tests
+    (hegeltest driving the C ABI plus libhegel's embedded/`c_abi_inprocess`
     tests), not from dlopening the library — the dlopen-based tests only
     exercise the FFI boundary behaviourally.
     """
@@ -507,36 +520,28 @@ def public_features() -> str:
 def run_coverage() -> Path:
     """Run coverage analysis and generate LCOV report.
 
-    A `--workspace` pass with every additive feature enabled. Running the
-    whole workspace (rather than hegeltest alone) covers the engine in
-    libhegel/src — both through hegeltest driving it over the C ABI and through
-    libhegel's own embedded tests — instead of excluding libhegel as a mere
-    dependency, while still covering the hegeltest frontend.
+    A `--workspace` pass with every additive feature enabled covers the
+    engine in libhegel/src through hegeltest (and the other workspace tests)
+    driving it over the C ABI, while still covering the hegeltest frontend.
+    Two more passes run libhegel's own tests: its integration tests, then its
+    lib tests. The LCOV files are union-merged per line.
 
-    A second pass then re-exports libhegel's lib tests on their own, after
-    cleaning the workspace artifacts, and the two LCOV files are union-merged
-    per line. This is a correctness requirement, not belt-and-braces: the
-    workspace pass links two distinct compilations of libhegel (the shared
-    rlib every other binary uses, and the crate's own `--test` build for its
-    embedded tests), and every `#[no_mangle] hegel_*` function has the *same*
-    coverage-record name but a *different* record hash in each. `llvm-cov`
-    resolves that collision by whichever object it reads the function's
-    mapping from and silently drops the other compilation's counts — so a
-    line inside a `no_mangle` function covered only by libhegel's embedded
-    tests deterministically shows as uncovered in the workspace export. The
-    isolated pass sees only the lib test's own object after workspace
-    artifacts are cleaned, where those counts resolve correctly; merging at
-    the LCOV line level is immune to record-name
-    collisions. Mangled functions are unaffected either way (their record
-    names are unique per compilation).
-
-    A third pass runs hegeltest with default features, where the engine is
-    the dlopened shared library rather than a linked rlib. The workspace pass
-    enables `static-engine` (a public feature, so `public_features()` picks
-    it up), which compiles out the runtime loader in `frontends/rust/src/ffi/sys/`; this
-    pass is what covers it. The dlopened cdylib is the non-instrumented one
-    `_ensure_smoke_cdylib` built, so this pass adds only frontend lines to
-    the union merge; the engine's lines come from the other two passes.
+    libhegel's tests stay out of the workspace pass (`--exclude-from-test`;
+    its sources stay in the report), and its lib tests out of its
+    integration-test pass. Every
+    `#[no_mangle] hegel_*` function has the same coverage-record name in
+    every compilation of libhegel but a different record hash, and `llvm-cov`
+    keeps the counts of whichever compilation it reads that record from,
+    silently dropping the others. With the crate's own `--test` build in the
+    workspace pass alongside the rlib every other binary links, which one
+    wins depends on object order, and that changes with crate metadata such
+    as the version: a version bump once left 1253 lines of the C ABI, covered
+    by the frontends, reported as uncovered. The integration tests link the
+    rlib and the lib tests are the `--test` build, so they cannot share a
+    pass either. Each pass links a single compilation of libhegel, so each record is unambiguous, and merging at
+    the LCOV line level is immune to record-name collisions. Mangled
+    functions are unaffected either way (their record names are unique per
+    compilation).
 
     hegel-macros is excluded from the report. It's a proc-macro crate whose
     code runs at the *compile* time of the test crates, which `cargo llvm-cov`
@@ -552,8 +557,8 @@ def run_coverage() -> Path:
     print("Running coverage analysis...")
     lcov_path = Path("lcov.info")
     raw_lcov = Path("lcov-all.info")
+    hegel_c_tests_lcov = Path("lcov-libhegel-tests.info")
     hegel_c_lib_lcov = Path("lcov-libhegel-lib.info")
-    ffi_lcov = Path("lcov-hegeltest-ffi.info")
     target_dir = cargo_target_dir()
 
     subprocess.run(["cargo", "llvm-cov", "clean"], check=True)
@@ -566,6 +571,8 @@ def run_coverage() -> Path:
             # (frontends/python/justfile `check-coverage`), not by Rust tests.
             "--exclude",
             "hegel-python",
+            "--exclude-from-test",
+            "hegeltest-c",
             "--features",
             public_features(),
             # proc-macro compile-time execution isn't runtime coverage; keep
@@ -579,21 +586,21 @@ def run_coverage() -> Path:
     )
 
     _run_lcov_phase(
-        cargo_args=["-p", "hegeltest-c", "--lib"],
-        output=hegel_c_lib_lcov,
-        label="libhegel lib tests, isolated no_mangle records",
+        cargo_args=["-p", "hegeltest-c", "--test", "*"],
+        output=hegel_c_tests_lcov,
+        label="libhegel integration tests",
         target_dir=target_dir,
     )
 
     _run_lcov_phase(
-        cargo_args=["-p", "hegeltest", "--lib"],
-        output=ffi_lcov,
-        label="hegeltest default features, shared-library engine",
+        cargo_args=["-p", "hegeltest-c", "--lib"],
+        output=hegel_c_lib_lcov,
+        label="libhegel lib tests",
         target_dir=target_dir,
     )
 
     print("  Merging LCOV output...")
-    _merge_lcov([raw_lcov, hegel_c_lib_lcov, ffi_lcov], lcov_path)
+    _merge_lcov([raw_lcov, hegel_c_tests_lcov, hegel_c_lib_lcov], lcov_path)
     if not lcov_path.exists():
         print("ERROR: lcov.info was not generated", file=sys.stderr)
         sys.exit(1)

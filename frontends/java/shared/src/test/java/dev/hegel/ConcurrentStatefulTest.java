@@ -252,7 +252,7 @@ class ConcurrentStatefulTest {
         List<String> notes = new ArrayList<>();
         Reporter collecting = new Reporter() {
             @Override
-            public void caseOutput(String line, boolean finalReplay) {
+            public void engineOutput(String line) {
                 notes.add(line);
             }
         };
@@ -305,6 +305,17 @@ class ConcurrentStatefulTest {
                 throw new IllegalStateException("concurrent boom " + x);
             }
         }
+    }
+
+    @Test
+    void theFailureReportNotesTheRoundsConcurrencyLevel() {
+        RunReport report = Hegel.run(
+                tc -> Stateful.run(new Boom(true), tc, Stateful.options().maxConcurrency(3)),
+                settings(),
+                Reporter.silent());
+        assertEquals(RunStatus.FAILED, report.status());
+        List<String> notes = report.failures().get(0).output();
+        assertTrue(notes.contains("Concurrency level: 1") && !notes.contains("Concurrency level: 3"), notes.toString());
     }
 
     @Test

@@ -6,7 +6,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@hegeldev/hegel/generators": fileURLToPath(
-        new URL("./src/generators/index.ts", import.meta.url),
+        new URL("./src/generators/node.ts", import.meta.url),
       ),
       "@hegeldev/hegel": fileURLToPath(new URL("./src/index.ts", import.meta.url)),
     },
@@ -18,7 +18,7 @@ export default defineConfig({
     silent: "passed-only",
     coverage: {
       provider: "v8",
-      include: ["src/**/*.ts"],
+      include: [fileURLToPath(new URL("./src/**/*.ts", import.meta.url))],
       exclude: ["src/index.ts", "src/generators/index.ts"],
       reporter: ["text", "json", "json-summary"],
       thresholds: {

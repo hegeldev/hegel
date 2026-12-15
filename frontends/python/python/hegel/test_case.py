@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
 
 from hegel import _native
 from hegel._draw_names import DrawName, name_for_call
+from hegel._observability import _Observation, non_gc_time
 from hegel.errors import AssumeFailed, InternalError, InvalidArgument, LoopDone, StopTest
 from hegel.pretty import _SILENT_PRINTER, DEFAULT_MAX_WIDTH, PrettyPrinter
 
@@ -51,30 +52,29 @@ def _generator_class() -> type:
     return Generator
 
 
-def _discard(_line: str) -> None:
-    pass
-
-
 class _Global:
     """State shared by every handle onto one test case: whether drawn
-    values are reported, and where."""
+    values and notes are printed (the engine reports them), and the
+    explicit case supplying its values, if any."""
 
-    __slots__ = ("emit", "explicit", "sink")
+    __slots__ = ("emit", "explicit", "observation")
 
-    def __init__(self, emit: bool, sink: OutputSink | None, explicit: Any) -> None:
+    def __init__(self, emit: bool, explicit: Any) -> None:
         self.emit = emit
-        self.sink: OutputSink = sink if (emit and sink is not None) else _discard
         self.explicit = explicit
+        self.observation: _Observation | None = None
 
 
 class _DrawState:
-    """Draw-name bookkeeping for one naming scope."""
+    """Draw names and timing for one naming scope."""
 
-    __slots__ = ("allocated", "counts", "lock")
+    __slots__ = ("allocated", "counts", "draw_time", "lock", "rule_timing_key")
 
     def __init__(self) -> None:
         self.counts: dict[str, int] = {}
         self.allocated: set[str] = set()
+        self.draw_time = 0.0
+        self.rule_timing_key: str | None = None
         self.lock = threading.Lock()
 
 
@@ -116,11 +116,10 @@ class TestCase:
         self,
         handle: _native.TestCase,
         emit: bool = False,
-        sink: OutputSink | None = None,
         explicit: Any = None,
     ) -> None:
         self._handle = handle
-        self._global = _Global(emit, sink, explicit)
+        self._global = _Global(emit, explicit)
         self._span_depth = 0
         self._span_frames: list[tuple[Any, int]] = []
         self._printing_depth = 0
@@ -203,12 +202,16 @@ class TestCase:
         display = self._allocate_display_name(draw_name)
         if display is None:
             return self.draw_and_print(generator, _UNREPORTED)
+        observation = self._global.observation
         self._printing_depth += 1
         try:
             printer = self._with_printer()
             with printer.speculate() as speculation:
                 printer.text(f"{display}{separator}")
-                value = self.draw_and_print(generator, printer)
+                if observation is None:
+                    value = self.draw_and_print(generator, printer)
+                else:
+                    value = self._observed_draw(generator, observation, display, printer)
                 printer.hard_break()
                 speculation.commit()
             return value
@@ -219,11 +222,38 @@ class TestCase:
         """Draw a value from ``generator`` without printing it in the
         failure report. Any generator can be drawn silently, printable or
         not. Use it for values that would only clutter the report, or in a
-        custom :class:`~hegel.generators.Generator`'s ``do_draw``."""
+        custom :class:`~hegel.generators.Generator`'s ``do_draw``. Observations
+        include top-level silent draws as structured values when possible.
+        Otherwise they use the value's pretty-printed repr."""
         explicit = self._global.explicit
         if explicit is not None:
             return explicit.draw_silent(self, generator)
-        return self.draw_and_print(generator, _SILENT_PRINTER)
+        observation = self._global.observation
+        if observation is None or self._span_depth or self._printing_depth:
+            return self.draw_and_print(generator, _SILENT_PRINTER)
+        frame = sys._getframe(1)
+        name = name_for_call(frame.f_code.co_filename, frame.f_lineno)
+        return self._observed_draw(generator, observation, name.name if name else "draw_silent")
+
+    def _observed_draw(
+        self,
+        generator: Generator[T],
+        observation: _Observation,
+        name: str,
+        printer: PrettyPrinter = _SILENT_PRINTER,
+    ) -> T:
+        key = observation.argument_key(name)
+        started = non_gc_time()
+        try:
+            value = self.draw_and_print(generator, printer)
+        finally:
+            elapsed = non_gc_time() - started
+            state = self._draw_state
+            observation.add_time(state.rule_timing_key or key, elapsed)
+            with state.lock:
+                state.draw_time += elapsed
+        observation.record(key, value)
+        return value
 
     def draw_and_print(self, generator: Generator[T], printer: PrettyPrinter) -> T:
         """Draw a value, printing its representation through ``printer``.
@@ -281,13 +311,21 @@ class TestCase:
         ``filter_too_much`` health check; a generator that only produces
         valid inputs is better where one is easy to write.
         """
-        if not condition:
-            self.reject()
+        satisfied = bool(condition)
+        if (observation := self._global.observation) is not None:
+            observation.record_predicate("assume", sys._getframe(1), satisfied)
+        if not satisfied:
+            self._reject()
 
-    def reject(self) -> None:
+    def reject(self) -> NoReturn:
         """Reject the current test case unconditionally, as
         ``tc.assume(False)`` does. It never returns: it raises
         :class:`~hegel.AssumeFailed`, which Hegel catches."""
+        if (observation := self._global.observation) is not None:
+            observation.record_predicate("reject", sys._getframe(1), False)
+        self._reject()
+
+    def _reject(self) -> NoReturn:
         explicit = self._global.explicit
         if explicit is not None:
             explicit.reject()
@@ -502,24 +540,6 @@ class TestCase:
             self._printer = PrettyPrinter(self._handle.printer(DEFAULT_MAX_WIDTH))
         return self._printer
 
-    def _emit_rendered_output(self) -> None:
-        """Render this instance's document and push it, line by line,
-        through the output sink."""
-        if not self._global.emit:
-            return
-        try:
-            output = PrettyPrinter(self._handle.printer(DEFAULT_MAX_WIDTH))._value()
-        except Exception as error:  # nocov
-            self._global.sink(
-                "Failed to render this test case's drawn values "
-                f"({error}). This indicates a bug in printing code the test "
-                "uses: check any do_draw_and_print method for unbalanced "
-                "begin_group/end_group calls."
-            )
-            return
-        for line in output.splitlines():
-            self._global.sink(line)
-
     # -- spans -----------------------------------------------------------
 
     def start_span(self, label: int) -> None:
@@ -637,21 +657,27 @@ class TestCase:
             draw.provide(value(terminal))
         return draw.result()
 
-    def _generate_date(self, min_value: _dt.date, max_value: _dt.date) -> _dt.date:
+    def _generate_date(
+        self, min_value: _dt.date, max_value: _dt.date, options: _native.DateOptions | None
+    ) -> _dt.date:
         year, month, day = self._handle.generate_date(
             (min_value.year, min_value.month, min_value.day),
             (max_value.year, max_value.month, max_value.day),
+            options,
         )
         return _dt.date(year, month, day)
 
-    def _generate_time(self, min_value: _dt.time, max_value: _dt.time) -> _dt.time:
+    def _generate_time(self, min_value: _dt.time, max_value: _dt.time, precision: int) -> _dt.time:
         hour, minute, second, nanosecond = self._handle.generate_time(
             (min_value.hour, min_value.minute, min_value.second, min_value.microsecond * 1000),
             (max_value.hour, max_value.minute, max_value.second, max_value.microsecond * 1000),
+            precision,
         )
         return _dt.time(hour, minute, second, nanosecond // 1000)
 
-    def _generate_datetime(self, min_value: _dt.datetime, max_value: _dt.datetime) -> _dt.datetime:
+    def _generate_datetime(
+        self, min_value: _dt.datetime, max_value: _dt.datetime, precision: int
+    ) -> _dt.datetime:
         result = self._handle.generate_datetime(
             (
                 min_value.year,
@@ -671,9 +697,68 @@ class TestCase:
                 max_value.second,
                 max_value.microsecond * 1000,
             ),
+            precision,
         )
         year, month, day, hour, minute, second, nanosecond = result
         return _dt.datetime(year, month, day, hour, minute, second, nanosecond // 1000)
+
+    def _generate_duration(
+        self, min_value: _dt.timedelta, max_value: _dt.timedelta, precision: int
+    ) -> _dt.timedelta:
+        seconds, nanoseconds = self._handle.generate_duration(
+            _duration_of(min_value), _duration_of(max_value), precision
+        )
+        return _dt.timedelta(seconds=seconds, microseconds=nanoseconds // 1000)
+
+    def _generate_instant(
+        self, min_value: tuple[int, int], max_value: tuple[int, int], precision: int
+    ) -> tuple[int, int]:
+        """Draw an instant, each value ``(seconds, nanoseconds)`` since the
+        Unix epoch."""
+        return self._handle.generate_timestamp(min_value, max_value, precision)
+
+    def _generate_span(
+        self, spec: _native.SpanSpec
+    ) -> tuple[int, int, int, int, int, int, int, int, int, int]:
+        return self._handle.generate_span(spec)
+
+    def _generate_offset(self, min_seconds: int, max_seconds: int, granularity: int) -> int:
+        return self._handle.generate_offset(min_seconds, max_seconds, granularity)
+
+    def _generate_timezone(self, spec: _native.TimeZoneSpec) -> str:
+        return self._handle.generate_timezone(spec)
+
+    def _generate_zoned_datetime(
+        self, tz_spec: _native.TimeZoneSpec, zoned_spec: _native.ZonedSpec
+    ) -> tuple[str, _dt.datetime]:
+        """Draw a zone and a wall-clock time in it, as the zone's name and a
+        naive datetime carrying the fold. A wall time outside the years
+        :mod:`datetime` represents, which instant bounds near its limits can
+        reach in a zone with a large offset, rejects the test case."""
+        key, civil, fold, _, _, _, _ = self._handle.generate_zoned_datetime(tz_spec, zoned_spec)
+        return key, self._wall_time(civil, fold)
+
+    def _generate_zoned_datetime_for_zone(
+        self, source: _native.ZoneSource, name: str, zoned_spec: _native.ZonedSpec
+    ) -> _dt.datetime:
+        """Draw a wall-clock time in the zone ``name`` of ``source``, as a
+        naive datetime carrying the fold. The zone was chosen by the
+        caller, so the draw records no zone choice, and a zone with no
+        value in the spec's bounds rejects the test case, as does a wall
+        time outside the years :mod:`datetime` represents."""
+        civil, fold, _, _, _, _ = self._handle.generate_zoned_datetime_for_zone(
+            source, name, zoned_spec
+        )
+        return self._wall_time(civil, fold)
+
+    def _wall_time(
+        self, civil: tuple[int, int, int, int, int, int, int], fold: bool
+    ) -> _dt.datetime:
+        year, month, day, hour, minute, second, nanosecond = civil
+        if not _dt.MINYEAR <= year <= _dt.MAXYEAR:
+            self.reject()
+        value = _dt.datetime(year, month, day, hour, minute, second, nanosecond // 1000)
+        return value.replace(fold=int(fold))
 
     def _generate_uuid(self, version: int | None = None) -> bytes:
         return self._handle.generate_uuid(version)
@@ -737,3 +822,11 @@ class Collection:
         if self._finished:
             return
         self._ensure().reject(self._tc._handle, why)
+
+
+def _duration_of(delta: _dt.timedelta) -> tuple[int, int]:
+    """A timedelta as the engine's ``(seconds, nanoseconds)`` of one sign."""
+    microseconds = delta // _dt.timedelta(microseconds=1)
+    seconds, remainder = divmod(abs(microseconds), 1_000_000)
+    sign = -1 if microseconds < 0 else 1
+    return sign * seconds, sign * remainder * 1000

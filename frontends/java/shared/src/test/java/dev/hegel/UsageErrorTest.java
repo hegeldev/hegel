@@ -79,34 +79,6 @@ class UsageErrorTest {
     }
 
     @Test
-    void anUnreadableDocumentDoesNotReplaceTheBodysFailure() {
-        FakeLibhegel fake = new FakeLibhegel();
-        fake.runStatus = Abi.RUN_STATUS_FAILED;
-        fake.failureBlobs.add(null);
-        fake.printerValueRc = Abi.E_BACKEND;
-        AssertionError error = new AssertionError("the property failed");
-        RunReport report = Runner.run(
-                fake,
-                SETTINGS,
-                tc -> {
-                    tc.draw(integers(), "x");
-                    throw error;
-                },
-                Reporter.silent());
-        Failure failure = report.failures().get(0);
-        assertSame(error, failure.exception());
-        assertEquals(List.of(), failure.output());
-        assertInstanceOf(HegelException.class, error.getSuppressed()[0]);
-    }
-
-    @Test
-    void anUnreadableDocumentFailsAPassingCase() {
-        FakeLibhegel fake = new FakeLibhegel();
-        fake.printerValueRc = Abi.E_BACKEND;
-        assertThrows(HegelException.class, () -> Runner.run(fake, SETTINGS, tc -> {}, Reporter.silent()));
-    }
-
-    @Test
     void theRootPrinterIsFreedWhenTheBodyRaisesAnEngineError() {
         for (RuntimeException control : List.of(new HegelException("engine"), new InvalidArgument("usage"))) {
             FakeLibhegel fake = new FakeLibhegel();

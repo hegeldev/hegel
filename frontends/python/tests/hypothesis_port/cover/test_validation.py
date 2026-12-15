@@ -120,5 +120,5 @@ def test_valid_sizes(generator, min_size, max_size):
 
 
 def test_text_alphabet_must_be_collection_or_generator():
-    with pytest.raises(InvalidArgument, match="alphabet"):
+    with pytest.raises(InvalidArgument, match="alphabet=123 must be a collection"):
         gs.text(alphabet=123)

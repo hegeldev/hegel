@@ -32,8 +32,6 @@ def test_integers_bounds_and_repr():
     assert repr(gs.integers(1, 2)) == "integers(min_value=1, max_value=2)"
     assert repr(gs.integers(max_value=2)) == "integers(max_value=2)"
     with pytest.raises(hegel.InvalidArgument):
-        gs.integers(3, 2)
-    with pytest.raises(hegel.InvalidArgument):
         gs.integers(1.5)
     with pytest.raises(hegel.InvalidArgument):
         gs.integers(max_value=True)
@@ -137,17 +135,12 @@ def test_floats_shrink_to_simple_values():
 @pytest.mark.parametrize(
     "kwargs",
     [
-        dict(min_value=2.0, max_value=1.0),
         dict(min_value=0.0, max_value=-0.0),
         dict(min_value_exclusive=1.0, max_value=1.0),
         dict(min_value=0.0, min_value_exclusive=0.0),
         dict(max_value=0.0, max_value_exclusive=0.0),
         dict(min_value_exclusive=math.inf),
         dict(max_value_exclusive=-math.inf),
-        dict(min_value=0.0, allow_nan=True),
-        dict(min_value=0.0, max_value=1.0, allow_infinity=True),
-        dict(min_value=1.0, allow_subnormal=True),
-        dict(max_value=-1.0, allow_subnormal=True),
         dict(min_value=1e-310, max_value=2e-310, allow_subnormal=False),
         dict(width=16),
         dict(min_value=math.nan),

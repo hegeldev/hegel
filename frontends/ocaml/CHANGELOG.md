@@ -1,5 +1,98 @@
 # Changelog
 
+## 0.28.3 - 2026-12-15
+
+This release updates the bundled libhegel engine to 0.53.6.
+
+This patch expands the output of `show_statistics` with phase runtimes,
+case counts, shrink results, target scores and the reason the run stopped.
+
+## 0.28.2 - 2026-12-07
+
+This release updates the bundled libhegel engine to 0.53.4.
+
+## 0.28.1 - 2026-11-30
+
+This release updates the bundled libhegel engine to 0.53.2.
+
+## 0.28.0 - 2026-11-23
+
+This release makes concurrent state machines reuse a fixed set of workers throughout each run when using `Concurrency.threads`, `Concurrency.domains`, or `Hegel_jane_concurrent.of_concurrent`. Workers are released when the run ends, including when a test fails.
+
+`Concurrency.t` is now abstract. Custom runners use `Concurrency.create ~spawn_join_n` in place of a `{ spawn_join_n }` record. On OxCaml, `Hegel_jane_concurrent.create_local` accepts custom schedulers with a local context.
+
+This release adds `Hegel.Temporal`, with typed generators for dates, times, naive datetimes, instants, UTC offsets, time zone names, zoned datetimes, signed durations and calendar spans.
+
+Zoned datetimes include skipped (`Gap`) and repeated (`Fold`) wall times:
+
+```ocaml
+let new_york =
+  Temporal.zoned_datetimes
+    ~zones:(Temporal.zones ~names:[ "America/New_York" ] ())
+    ~precision:`Seconds
+    ()
+
+let%hegel_test skipped_hours tc =
+  let z = draw tc new_york in
+  match z.kind with
+  | Gap -> assert (not (Temporal.Offset.equal z.offset_before z.offset_after))
+  | Unique | Fold -> ()
+```
+
+Time zones use Hegel's bundled IANA database by default. To use your own data, create a `Temporal.Zone_source.t` from TZif files, structured zone data, lookup callbacks or a lazy loader. Pass `~source` to a generator, or call `Temporal.set_default_zone_source` before creating generators. `Temporal.resolve`, `Temporal.offset_at` and `Temporal.info` query the source directly.
+
+The string `dates`, `times` and `datetimes` generators, the `make_dates`, `make_times` and `make_datetimes` builders, and the `date` and `time` types are deprecated. The types are now aliases of `Temporal.Date.t` and `Temporal.Time.t`.
+
+Use the `Temporal` records and map them to strings or your own types as needed:
+
+```ocaml
+(* before *)
+let d = draw tc (dates ~min_date:{ year = 2024; month = 1; day = 1 } ()) in
+(* after *)
+let d = draw tc (Temporal.dates ~min_value:{ year = 2024; month = 1; day = 1 } ()) in
+```
+
+`Temporal.dates` defaults to years -999999 to 999999, while the old `dates` generator defaults to years 1 to 9999.
+
+This patch significantly improves the performance of drawing values and of running stateful
+tests.
+
+This release moves the printing of a test case's output (its drawn values, notes and state machine steps) into the engine. Under `Verbose` and `Debug` verbosity, each test case's output now streams as it happens instead of appearing once the test case finishes, so a long-running or stateful test shows its progress and a concurrent state machine prints round by round. A test case no longer holds all its output in memory until it completes, so memory stays flat however long it runs.
+
+A failing test case is now followed by a one-line summary under `Verbose` (`Exception: <exn>`, led by the failing line in your test when a backtrace is recorded) and by the exception with its backtrace under `Debug`. Failure reports are unchanged.
+
+This patch sets a lower bound for the probability of checking a sampled invariant.
+
+This release updates the bundled libhegel engine to 0.53.1.
+
+## 0.27.2 - 2026-11-16
+
+This release updates the bundled libhegel engine to 0.51.6.
+
+This patch adds `?pause_faults` to `Stateful.Invariant.create`, and the matching `pause_faults` option of `[@@invariant]`, for an invariant that should observe the system under test with fault injection paused. Every run of such an invariant (on the initial state, after a sampled step or round, and on the final state) is bracketed with the engine's new `hegel_pause_faults` and `hegel_unpause_faults` calls, on sequential, concurrent and Async machines alike, and the unpause runs even when the invariant raises. The option combines with `always_check` in either order.
+
+```ocaml
+module%hegel_state_machine Stack = struct
+  type state = int list ref
+
+  let push tc stack =
+    let n = draw tc (integers ~min_value:0 ~max_value:9 ()) in
+    stack := n :: !stack
+  [@@rule]
+
+  let consistent _tc stack = assert (List.length !stack >= 0)
+  [@@invariant { always_check = true; pause_faults = true }]
+end
+```
+
+Outside [Antithesis](https://antithesis.com/) the option has no effect. `Stateful.Invariant.always_check` and `Stateful.Invariant.pause_faults` read the two flags back.
+
+## 0.27.1 - 2026-11-09
+
+This patch lets a long state-machine run explore more than one configuration. Between rounds, a state machine now occasionally redraws its value distribution, the rules each worker has enabled, and the concurrency level. Previously these were fixed for the whole test case, so a `let%hegel_main` binary kept one configuration for its whole run.
+
+A concurrent machine now always runs `max_concurrency` workers, and only the current concurrency level's worth of them run rules in a round. A failure report notes `Concurrency level: n` at the first round and whenever the level changes.
+
 ## 0.27.0 - 2026-11-03
 
 This release lets a rule of a concurrent state machine belong to several concurrency groups.

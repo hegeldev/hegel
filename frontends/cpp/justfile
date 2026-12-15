@@ -2,6 +2,8 @@ set ignore-comments := true
 
 jobs := num_cpus()
 
+tsan_toolchain := "nightly-2026-10-01"
+
 # Homebrew's llvm kegs are deliberately off PATH; fall back to them when
 # clang-tidy is not installed anywhere else, preferring the version CI runs
 # (newer check sets flag code CI accepts).
@@ -12,8 +14,31 @@ clang_tidy := env("CLANG_TIDY", if path_exists("/opt/homebrew/opt/llvm@18/bin/cl
 build-libhegel:
     cargo build --release -p hegeltest-c --manifest-path ../../Cargo.toml
 
+tsan-toolchain:
+    @echo {{ tsan_toolchain }}
+
+# Build libhegel instrumented for ThreadSanitizer and print its path. Needs
+# the tsan_toolchain nightly with rust-src and Linux: on macOS rustc links
+# its own TSan runtime into the library, which clashes with the one clang
+# links into the tests.
+build-libhegel-tsan:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "$(uname -s)" != Linux ]]; then
+        echo "build-libhegel-tsan: the ThreadSanitizer build of libhegel needs Linux" >&2
+        exit 1
+    fi
+    target="$(rustc +{{ tsan_toolchain }} -vV | sed -n 's/^host: //p')"
+    target_dir="$(cd ../.. && pwd)/target/tsan"
+    RUSTFLAGS=-Zsanitizer=thread CARGO_TARGET_DIR="$target_dir" \
+        cargo +{{ tsan_toolchain }} build -Zbuild-std --target "$target" --release \
+        -p hegeltest-c --manifest-path ../../Cargo.toml >&2
+    echo "$target_dir/$target/release/libhegel_c.so"
+
+# The main build and the coverage build include the Boost.DateTime adapter
+# and its tests (HEGEL_BOOST_DATE_TIME, off unless a consumer asks for it).
 build:
-    cmake -B build ${CMAKE_FLAGS:-}
+    cmake -B build -DHEGEL_BOOST_DATE_TIME=ON ${CMAKE_FLAGS:-}
     cmake --build build -j{{ jobs }}
 
 check-tests: build
@@ -26,13 +51,28 @@ check-tests: build
 # separate, mutually exclusive builds. Verifies handle-ownership (no leak /
 # double-free / use-after-free) and thread-safety of clone()/spawn(), which the
 # coverage gate cannot check. LeakSanitizer runs on Linux (unsupported on macOS).
-check-sanitizers: (check-sanitizer "address,undefined") (check-sanitizer "thread")
+check-sanitizers: (check-sanitizer "address,undefined") check-sanitizer-thread
 
+check-sanitizer-thread:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "$(uname -s)" != Linux ]]; then
+        echo "check-sanitizers: skipping the thread sanitizer build, which needs Linux" >&2
+        exit 0
+    fi
+    just check-sanitizer thread
+
+# The thread build links a libhegel instrumented for ThreadSanitizer (see
+# build-libhegel-tsan), so TSan sees the engine's own locking.
 check-sanitizer SANITIZERS:
     #!/usr/bin/env bash
     set -euo pipefail
     dir="build/san-$(echo '{{ SANITIZERS }}' | tr ',' '-')"
-    cmake -B "$dir" -DHEGEL_SANITIZE='{{ SANITIZERS }}' ${CMAKE_FLAGS:-}
+    engine=()
+    if [[ '{{ SANITIZERS }}' == *thread* ]]; then
+        engine=(-DHEGEL_LIBHEGEL_LIBRARY="$(just build-libhegel-tsan)")
+    fi
+    cmake -B "$dir" -DHEGEL_SANITIZE='{{ SANITIZERS }}' ${engine[@]+"${engine[@]}"} ${CMAKE_FLAGS:-}
     cmake --build "$dir" -j{{ jobs }}
     # LeakSanitizer is on by default under ASan on Linux and unsupported on
     # macOS, so detect_leaks is left at its platform default rather than forced.
@@ -79,10 +119,15 @@ docs:
     cmake --build build --target docs
     open build/docs/html/index.html
 
-# MODE is one of: subdirectory, fetchcontent, install, tests_on. The
-# fetchcontent mode clones the monorepo at HEAD (so it only sees committed
-# changes) and links the engine this checkout already built instead of
-# building a second one inside the clone.
+# MODE is one of: subdirectory, fetchcontent, install,
+# install_boost_date_time, tests_on. The fetchcontent mode clones the
+# monorepo at HEAD (so it only sees committed changes) and links the engine
+# this checkout already built instead of building a second one inside the
+# clone. The install_boost_date_time mode installs the library with
+# HEGEL_BOOST_DATE_TIME=ON and links hegel::boost_date_time from the
+# package. An installed package finds Boost on the consumer's machine, so
+# the mode is skipped where CMake finds no installed Boost 1.73+, or fails
+# there when HEGEL_REQUIRE_BOOST is set (as CI sets it).
 check-consumer MODE="subdirectory":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -96,6 +141,26 @@ check-consumer MODE="subdirectory":
         cmake --install build/consumer-hegel-install \
             --prefix "$ROOT/build/consumer-hegel-prefix"
         EXTRA_ARGS+=(-DCMAKE_PREFIX_PATH="$ROOT/build/consumer-hegel-prefix")
+    elif [ "{{ MODE }}" = "install_boost_date_time" ]; then
+        mkdir -p build
+        rm -rf build/consumer-find-boost
+        if ! cmake -B build/consumer-find-boost \
+            -S tests/consumer/install_boost_date_time/find_boost \
+            >build/consumer-find-boost.log 2>&1; then
+            if [ -n "${HEGEL_REQUIRE_BOOST:-}" ]; then
+                cat build/consumer-find-boost.log >&2
+                echo "check-consumer {{ MODE }}: CMake found no installed Boost 1.73+" >&2
+                exit 1
+            fi
+            echo "check-consumer {{ MODE }}: skipped, CMake found no installed Boost 1.73+"
+            exit 0
+        fi
+        cmake -B build/consumer-hegel-boost-install \
+            -DHEGEL_BUILD_TESTS=OFF -DHEGEL_BOOST_DATE_TIME=ON
+        cmake --build build/consumer-hegel-boost-install -j{{ jobs }}
+        cmake --install build/consumer-hegel-boost-install \
+            --prefix "$ROOT/build/consumer-hegel-boost-prefix"
+        EXTRA_ARGS+=(-DCMAKE_PREFIX_PATH="$ROOT/build/consumer-hegel-boost-prefix")
     elif [ "{{ MODE }}" = "fetchcontent" ]; then
         just build-libhegel
         target_dir="${CARGO_TARGET_DIR:-$ROOT/../../target}"
@@ -117,7 +182,7 @@ consumer MODE="subdirectory": (check-consumer MODE)
 check-consumer-all:
     #!/usr/bin/env bash
     set -uo pipefail
-    modes=(subdirectory fetchcontent install tests_on)
+    modes=(subdirectory fetchcontent install install_boost_date_time tests_on)
     mkdir -p build/consumer-logs
     pids=()
     for mode in "${modes[@]}"; do
@@ -128,7 +193,11 @@ check-consumer-all:
     for i in "${!pids[@]}"; do
         mode="${modes[$i]}"
         if wait "${pids[$i]}"; then
-            echo "consumer ($mode): passed"
+            if grep -q "^check-consumer $mode: skipped" "build/consumer-logs/$mode.log"; then
+                echo "consumer ($mode): skipped"
+            else
+                echo "consumer ($mode): passed"
+            fi
         else
             rc=1
             echo "::group::consumer ($mode) FAILED"
@@ -167,7 +236,7 @@ check-nix:
 check-coverage:
     #!/usr/bin/env bash
     set -euo pipefail
-    cmake -B build/coverage -DHEGEL_COVERAGE=ON ${CMAKE_FLAGS:-}
+    cmake -B build/coverage -DHEGEL_COVERAGE=ON -DHEGEL_BOOST_DATE_TIME=ON ${CMAKE_FLAGS:-}
     cmake --build build/coverage -j{{ jobs }}
 
     # LLVM source-based coverage needs llvm-profdata/llvm-cov matching the

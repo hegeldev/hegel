@@ -167,7 +167,11 @@ class HandleLeakTest {
         }
 
         RunReport run(Settings settings, Consumer<TestCase> body) {
-            return Runner.run(lib, settings.database(Database.disabled()), body, Reporter.silent());
+            return run(settings, body, Reporter.silent());
+        }
+
+        RunReport run(Settings settings, Consumer<TestCase> body, Reporter reporter) {
+            return Runner.run(lib, settings.database(Database.disabled()), body, reporter);
         }
 
         void assertNothingLeaked() {
@@ -314,11 +318,13 @@ class HandleLeakTest {
     @Test
     void printersAndRuleBlocksAreFreed() {
         Tracker tracker = new Tracker(Engine.get());
-        RunReport report =
-                tracker.run(new Settings().verbosity(Verbosity.VERBOSE).testCases(20), tc -> {
+        RunReport report = tracker.run(
+                new Settings().verbosity(Verbosity.VERBOSE).testCases(20),
+                tc -> {
                     tc.draw(integers(), "x");
                     Stateful.run(new StatefulTest.PoolMachine(), tc);
-                });
+                },
+                new Reporter() {});
         assertTrue(report.passed());
         assertTrue(tracker.blocksCreated > 0);
         assertTrue(tracker.printersCreated > 0);

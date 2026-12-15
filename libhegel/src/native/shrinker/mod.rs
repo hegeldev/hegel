@@ -13,6 +13,7 @@ pub(crate) mod search;
 mod sequence;
 mod spans;
 mod strings;
+mod timezone;
 
 pub use scheduling::ShrinkPass;
 
@@ -28,7 +29,7 @@ use core::pin::Pin;
 
 use crate::sys::Instant;
 
-use crate::native::core::{ChoiceNode, ChoiceValue, MAX_SHRINKS, Spans, sort_key};
+use crate::native::core::{ChoiceNode, ChoiceValue, MAX_SHRINKS, Spans, Status, sort_key};
 
 /// Request passed to the shrinker's test function.
 ///
@@ -46,12 +47,45 @@ pub enum ShrinkRun<'a> {
     },
 }
 
-/// The boxed future a [`ShrinkProbe`] resolves to: the
-/// `(is_interesting, actual_nodes, actual_spans)` outcome of one run, or
-/// the [`ShrinkHalt`] that cut it short (a run-level error raised inside
-/// the engine's replay machinery).
-pub type ProbeFuture<'s> =
-    Pin<Box<dyn Future<Output = ShrinkResult<(bool, Vec<ChoiceNode>, Spans)>> + Send + 's>>;
+/// The boxed future a [`ShrinkProbe`] resolves to: the [`ProbeOutcome`]
+/// of one run, or the [`ShrinkHalt`] that cut it short (a run-level error
+/// raised inside the engine's replay machinery).
+pub type ProbeFuture<'s> = Pin<Box<dyn Future<Output = ShrinkResult<ProbeOutcome>> + Send + 's>>;
+
+/// What one [`ShrinkProbe::run`] observed.
+pub struct ProbeOutcome {
+    /// Whether the run reproduced the failure being shrunk. A run can end
+    /// [`Status::Interesting`] with a different failure, so this is not
+    /// implied by `status`.
+    pub interesting: bool,
+    /// How the run ended.
+    pub status: Status,
+    /// The choice nodes the run realised. For [`ShrinkRun::Full`], this may
+    /// be shorter than the candidate (early exit / flatmap bindings), or
+    /// hold different values where the candidate was punned because the
+    /// kind changed at that position.
+    pub nodes: Vec<ChoiceNode>,
+    /// The span tree the run recorded.
+    pub spans: Spans,
+}
+
+/// Converts the `(interesting, nodes, spans)` tuple that closure probes
+/// return. The status is [`Status::Interesting`] when `interesting` is set
+/// and [`Status::Valid`] otherwise.
+impl From<(bool, Vec<ChoiceNode>, Spans)> for ProbeOutcome {
+    fn from((interesting, nodes, spans): (bool, Vec<ChoiceNode>, Spans)) -> Self {
+        ProbeOutcome {
+            interesting,
+            status: if interesting {
+                Status::Interesting
+            } else {
+                Status::Valid
+            },
+            nodes,
+            spans,
+        }
+    }
+}
 
 /// How a probe judges candidates. `Fast` is the default
 /// regime: a stochastic probe may reject a candidate on a single
@@ -63,6 +97,15 @@ pub type ProbeFuture<'s> =
 pub enum SweepMode {
     Fast,
     Confirm,
+}
+
+impl SweepMode {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            SweepMode::Fast => "fast",
+            SweepMode::Confirm => "confirm",
+        }
+    }
 }
 
 /// Runs one test case for the shrinker, returning
@@ -79,6 +122,12 @@ pub enum SweepMode {
 /// driver. Synchronous probes (the shape every shrinker unit test uses)
 /// get this for free through the blanket [`FnMut`] impl.
 pub trait ShrinkProbe {
+    /// A single probe can replay a candidate several times to check for nondeterminism.
+    /// Returning the replay and misalignment counts lets the profiler charge all of them to the pass.
+    fn execution_counts(&self) -> Option<(usize, usize)> {
+        None
+    }
+
     fn run<'s>(&'s mut self, req: ShrinkRun<'s>) -> ProbeFuture<'s>;
 
     /// Select the [`SweepMode`] for subsequent [`ShrinkProbe::run`] calls,
@@ -103,6 +152,19 @@ pub trait ShrinkProbe {
     fn candidate_adopted(&mut self) -> Result<(), InternalError> {
         Ok(())
     }
+
+    /// The shrinker is about to invoke `pass`. Returns what the probe needs
+    /// to restore in [`ShrinkProbe::leave_pass`]. A probe wrapping another
+    /// must forward both, or the inner probe never sees the passes.
+    fn enter_pass(
+        &mut self,
+        _pass: &'static str,
+        _sweep: SweepMode,
+    ) -> Option<crate::observability::shrinking::ShrinkStep> {
+        None
+    }
+
+    fn leave_pass(&mut self, _previous: Option<crate::observability::shrinking::ShrinkStep>) {}
 }
 
 impl<F> ShrinkProbe for F
@@ -110,7 +172,7 @@ where
     F: FnMut(ShrinkRun<'_>) -> (bool, Vec<ChoiceNode>, Spans),
 {
     fn run<'s>(&'s mut self, req: ShrinkRun<'s>) -> ProbeFuture<'s> {
-        Box::pin(core::future::ready(Ok(self(req))))
+        Box::pin(core::future::ready(Ok(self(req).into())))
     }
 }
 
@@ -227,6 +289,9 @@ pub struct Shrinker<'a> {
     /// so gauntlet depth can never trip the stall guard; physical cost is
     /// bounded separately by the wall-clock [`Shrinker::deadline`].
     pub calls: usize,
+    probe_runs: usize,
+    initial_counts: (usize, usize),
+    initial_size: usize,
     /// Value of `calls` at the moment of the most recent
     /// `accept_improvement`, or at the start of the current
     /// `fixate_shrink_passes` outer iteration if that is later — each
@@ -292,6 +357,9 @@ impl<'a> Shrinker<'a> {
         initial_spans: Spans,
     ) -> Self {
         Shrinker {
+            initial_counts: (0, 0),
+            initial_size: 0,
+            probe_runs: 0,
             test_fn,
             last_checkpoint_nodes: initial_nodes.clone(),
             current_nodes: initial_nodes,
@@ -331,6 +399,8 @@ impl<'a> Shrinker<'a> {
     /// or one line of the end-of-shrink profiling report.  Wired by the
     /// test runner at `Verbosity::Debug`.
     pub fn set_debug<F: FnMut(&str) + Send + 'a>(&mut self, f: F) {
+        self.initial_counts = self.execution_counts();
+        self.initial_size = crate::native::core::flattened_len(&self.current_nodes);
         self.debug = Some(Box::new(f));
     }
 
@@ -387,8 +457,12 @@ impl<'a> Shrinker<'a> {
             return Ok(false);
         }
 
-        let (is_interesting, actual_nodes, actual_spans) =
-            self.run_test_fn(ShrinkRun::Full(nodes)).await?;
+        let ProbeOutcome {
+            interesting: is_interesting,
+            nodes: actual_nodes,
+            spans: actual_spans,
+            ..
+        } = self.run_test_fn(ShrinkRun::Full(nodes)).await?;
         self.calls += 1;
         if is_interesting && sort_key(&actual_nodes) < sort_key(&self.current_nodes) {
             self.accept_improvement(actual_nodes, actual_spans)?;
@@ -419,7 +493,12 @@ impl<'a> Shrinker<'a> {
         {
             return Ok(None);
         }
-        let (is_interesting, actual_nodes, actual_spans) = self.run_test_fn(run).await?;
+        let ProbeOutcome {
+            interesting: is_interesting,
+            nodes: actual_nodes,
+            spans: actual_spans,
+            ..
+        } = self.run_test_fn(run).await?;
         self.calls += 1;
         if is_interesting && sort_key(&actual_nodes) < sort_key(&self.current_nodes) {
             self.accept_improvement(actual_nodes.clone(), actual_spans)?;
@@ -435,25 +514,30 @@ impl<'a> Shrinker<'a> {
     /// `replace`, and the inspection re-runs in individual passes all funnel
     /// through it, so a passed deadline stops every further test-body run and
     /// the `?` operator unwinds the current pass.
-    pub(super) async fn run_test_fn(
-        &mut self,
-        run: ShrinkRun<'_>,
-    ) -> ShrinkResult<(bool, Vec<ChoiceNode>, Spans)> {
+    pub(super) async fn run_test_fn(&mut self, run: ShrinkRun<'_>) -> ShrinkResult<ProbeOutcome> {
         if self.past_deadline() {
             return Err(ShrinkHalt::Stop);
         }
+        self.probe_runs += usize::from(self.debug.is_some());
         self.test_fn.run(run).await
+    }
+
+    fn execution_counts(&self) -> (usize, usize) {
+        self.test_fn
+            .execution_counts()
+            .unwrap_or((self.probe_runs, 0))
     }
 
     /// Run a probe: replay `prefix` then continue with random draws (capped at
     /// `max_size` choices), the continuation drawn from the engine's RNG by the
     /// test closure. If the resulting run is interesting and shortlex-smaller
-    /// than `current_nodes`, update `current_nodes`.
+    /// than `current_nodes`, update `current_nodes`. Returns how the run
+    /// ended, or `None` when the stall guard skipped it.
     pub(super) async fn probe(
         &mut self,
         prefix: &[ChoiceValue],
         max_size: usize,
-    ) -> ShrinkResult<()> {
+    ) -> ShrinkResult<Option<Status>> {
         if self.improvements >= self.max_improvements {
             return Err(ShrinkHalt::Stop);
         }
@@ -461,16 +545,16 @@ impl<'a> Shrinker<'a> {
             && self.improvements > 0
             && self.calls.saturating_sub(self.calls_at_last_shrink) >= self.max_stall
         {
-            return Ok(());
+            return Ok(None);
         }
-        let (is_interesting, actual_nodes, actual_spans) = self
+        let outcome = self
             .run_test_fn(ShrinkRun::Probe { prefix, max_size })
             .await?;
         self.calls += 1;
-        if is_interesting && sort_key(&actual_nodes) < sort_key(&self.current_nodes) {
-            self.accept_improvement(actual_nodes, actual_spans)?;
+        if outcome.interesting && sort_key(&outcome.nodes) < sort_key(&self.current_nodes) {
+            self.accept_improvement(outcome.nodes, outcome.spans)?;
         }
-        Ok(())
+        Ok(Some(outcome.status))
     }
 
     /// Common bookkeeping when a candidate becomes the new shrink target:
@@ -577,28 +661,26 @@ impl<'a> Shrinker<'a> {
     /// the debug callback. Passes with zero calls are filtered out, the
     /// remainder are split into useful (`shrinks > 0`) and useless
     /// buckets, each bucket sorted by `(-calls, deletions, shrinks)`.
-    fn emit_profile_report(
-        &mut self,
-        passes: &[ShrinkPass<'a>],
-        initial_size: usize,
-        initial_calls: usize,
-    ) {
+    fn emit_profile_report(&mut self, passes: &[ShrinkPass<'a>]) {
         if self.debug.is_none() {
             return;
         }
         fn s(n: usize) -> &'static str {
             if n == 1 { "" } else { "s" }
         }
-        let stats = self.pass_stats(passes);
-        let total_calls = self.calls.saturating_sub(initial_calls);
-        let total_deleted = initial_size.saturating_sub(self.current_nodes.len());
+        let (calls, misaligned) = self.execution_counts();
+        let total_calls = calls.saturating_sub(self.initial_counts.0);
+        let misaligned = misaligned.saturating_sub(self.initial_counts.1);
+        let initial_size = self.initial_size;
+        let total_deleted =
+            initial_size.saturating_sub(crate::native::core::flattened_len(&self.current_nodes));
         let shrinks = self.improvements;
         self.debug_msg("---------------------");
         self.debug_msg("Shrink pass profiling");
         self.debug_msg("---------------------");
         self.debug_msg("");
         self.debug_msg(&format!(
-            "Shrinking made a total of {total_calls} call{} of which {shrinks} shrank. \
+            "Shrinking made a total of {total_calls} call{} of which {shrinks} shrank and {misaligned} were misaligned. \
              This deleted {total_deleted} choice{} out of {initial_size}.",
             s(total_calls),
             s(total_deleted),
@@ -611,19 +693,15 @@ impl<'a> Shrinker<'a> {
                 "Useless passes:"
             });
             self.debug_msg("");
-            let mut buckets: Vec<&(&'static str, usize, usize, usize)> = stats
+            let mut buckets: Vec<_> = passes
                 .iter()
-                .filter(|(_, calls, shrinks, _)| *calls > 0 && ((*shrinks > 0) == useful))
+                .filter(|p| p.calls > 0 && (p.shrinks != 0) == useful)
                 .collect();
-            buckets.sort_by_key(|(_, calls, shrinks, deletions)| {
-                (core::cmp::Reverse(*calls), *deletions, *shrinks)
-            });
-            for (name, calls, shrinks, deletions) in buckets {
+            buckets.sort_by_key(|p| (core::cmp::Reverse(p.calls), p.deletions, p.shrinks));
+            for pass in buckets {
                 self.debug_msg(&format!(
-                    "  * {name} made {calls} call{} of which {shrinks} shrank, \
-                     deleting {deletions} choice{}.",
-                    s(*calls),
-                    s(*deletions),
+                    "  * {} made {} call{} of which {} shrank and {} were misaligned, deleting {} choice{}.",
+                    pass.name, pass.calls, s(pass.calls),pass.shrinks, pass.misaligned, pass.deletions, s(pass.deletions)
                 ));
             }
         }
@@ -756,6 +834,10 @@ impl<'a> Shrinker<'a> {
                 Box::new(|sh| boxed_pass(sh.redistribute_bytes_pairs())),
             ),
             ShrinkPass::new(
+                "shrink_timezones",
+                Box::new(|sh| boxed_pass(sh.shrink_timezones())),
+            ),
+            ShrinkPass::new(
                 "shrink_grammar_strings",
                 Box::new(|sh| boxed_pass(sh.shrink_grammar_strings())),
             ),
@@ -793,10 +875,8 @@ impl<'a> Shrinker<'a> {
             )
             .stochastic(),
         ];
-        let initial_size = self.current_nodes.len();
-        let initial_calls = self.calls;
         let outcome = self.fixate_shrink_passes(&mut passes).await;
-        self.emit_profile_report(&passes, initial_size, initial_calls);
+        self.emit_profile_report(&passes);
         absorb_stop(outcome)
     }
 }

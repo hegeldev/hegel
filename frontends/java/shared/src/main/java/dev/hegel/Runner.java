@@ -3,6 +3,8 @@ package dev.hegel;
 import dev.hegel.lowlevel.Abi;
 import dev.hegel.lowlevel.Libhegel;
 import dev.hegel.lowlevel.LibhegelException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -10,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
 
 /**
@@ -18,13 +21,18 @@ import java.util.function.LongFunction;
  *
  * <p>The engine owns the whole run — generation, shrinking, the replays that confirm a failure, and
  * the final replay of every failure it is about to report — so the loop only pumps cases and keeps
- * the report material as they run. The engine stamps the executions a failure report can be built
- * from ({@code hegel_test_case_should_capture}); a stamped case prints its draws and notes into the
- * engine's document for the case and keeps the rendered lines, and every interesting case's
- * exception is kept per origin, a stamped capture winning over an unstamped one and the newest
- * winning at equal rank. Once the loop drains, each reported failure is built from its origin's
- * capture: the rendered lines go to the reporter, the exception is the body's own, and the
- * engine's caveat and reproduce blob are attached. A {@link
+ * the report material as they run. The engine says which cases' output it will use ({@code
+ * hegel_test_case_wants_output}: every case of a verbose run, and the executions a failure report
+ * can be built from); such a case prints its draws and notes into the engine's document for the
+ * case, which the engine prints or keeps, and, if it fails, completes with a one-line summary (the
+ * exception and the user frame it was thrown from), plus its rendered stack trace as the detail
+ * when the engine wants that too ({@code hegel_test_case_wants_detail}: every case of a debug run,
+ * and the executions a failure report can be built from). Every interesting case's exception is
+ * kept per origin, one whose output was wanted winning over one whose output was not and the
+ * newest winning at equal rank. Once the loop drains, each reported failure is built from its
+ * origin's capture: the lines the engine kept ({@code hegel_failure_output}) go to the reporter,
+ * the exception is the body's own, and the engine's caveat, the detail it kept ({@code
+ * hegel_failure_diagnostic}) and reproduce blob are attached. A {@link
  * Settings#reproduceFailure} run is the same loop over {@code hegel_run_start_blob}. Run-level errors
  * (a failed health check, a nondeterminism abort under {@link NondeterminismStrictness#ERROR}, an
  * engine panic) surface with the engine's own message.
@@ -52,42 +60,52 @@ final class Runner {
             + " is fixed.";
 
     /**
-     * The body's outcome against one case: whether the engine stamped it for capture, its rendered
-     * output and draws (when it was stamped), the exception that made it interesting ({@code null}
-     * otherwise), and the origin the case was marked complete with.
+     * The body's outcome against one case: whether the engine wanted its output, its draws (when it
+     * did), the exception that made it interesting ({@code null} otherwise), and the origin the
+     * case was marked complete with.
      */
     private static final class CaseRun {
         final boolean captured;
-        final List<String> output;
         final Map<String, Object> draws;
         final Throwable interesting;
         final String origin;
 
-        CaseRun(
-                boolean captured,
-                List<String> output,
-                Map<String, Object> draws,
-                Throwable interesting,
-                String origin) {
+        CaseRun(boolean captured, Map<String, Object> draws, Throwable interesting, String origin) {
             this.captured = captured;
-            this.output = output;
             this.draws = draws;
             this.interesting = interesting;
             this.origin = origin;
         }
 
-        /** A stamped capture outranks an unstamped one, whose only material is the exception. */
+        /** A case whose output was wanted outranks one whose only material is the exception. */
         int rank() {
             return captured ? 1 : 0;
         }
     }
 
     static RunReport run(Libhegel lib, Settings settings, Consumer<TestCase> body, Reporter reporter) {
-        RunReport report = withSettings(lib, settings, s -> {
+        return run(lib, settings, body, reporter, null);
+    }
+
+    /**
+     * As {@link #run(Libhegel, Settings, Consumer, Reporter)}, but calls {@code configure} with the
+     * settings handle after applying {@code settings}, so values set by {@code configure} override
+     * values from {@code settings}. The run and its reporters use the values after both are
+     * applied.
+     */
+    static RunReport run(
+            Libhegel lib, Settings given, Consumer<TestCase> body, Reporter reporter, LongConsumer configure) {
+        RunReport report = withSettings(lib, given, s -> {
+            Settings settings = given;
+            if (configure != null) {
+                configure.accept(s);
+                settings = given.readFrom(lib, s);
+            }
             reporter.runStarted(settings);
+            Consumer<String> output = reporter instanceof SilentReporter ? null : reporter::engineOutput;
             RunStatistics.Counter counts = new RunStatistics.Counter();
             if (!settings.reproduceFailure.isEmpty()) {
-                return replay(lib, s, settings, body, reporter, counts);
+                return replay(lib, s, settings, body, reporter, output, counts);
             }
             List<Failure> explicitFailures = List.of();
             if (!settings.examples.isEmpty() && (settings.phasesMask & Abi.PHASE_EXPLICIT) != 0) {
@@ -97,8 +115,7 @@ final class Runner {
                     return reportFailures(reporter, counts, explicitFailures, null);
                 }
             }
-            Verdict verdict = drive(
-                    lib, lib.runStart(s, reporter::engineOutput), settings, body, reporter, counts, explicitFailures);
+            Verdict verdict = drive(lib, lib.runStart(s, output), settings, body, reporter, counts, explicitFailures);
             List<Failure> failures = new ArrayList<>(explicitFailures);
             failures.addAll(verdict.failures());
             if (failures.isEmpty()) {
@@ -123,12 +140,12 @@ final class Runner {
             Settings settings,
             Consumer<TestCase> body,
             Reporter reporter,
+            Consumer<String> output,
             RunStatistics.Counter counts) {
         List<Failure> failures = new ArrayList<>();
         RunReport error = null;
         for (String blob : settings.reproduceFailure) {
-            Verdict verdict = drive(
-                    lib, lib.runStartBlob(s, blob, reporter::engineOutput), settings, body, reporter, counts, failures);
+            Verdict verdict = drive(lib, lib.runStartBlob(s, blob, output), settings, body, reporter, counts, failures);
             failures.addAll(verdict.failures());
             error = verdict.error();
             if (error != null) {
@@ -208,7 +225,13 @@ final class Runner {
                 return null;
             }
             return new Failure(
-                    originOf(failure, settings.infrastructurePackages), null, null, failure, testCase.draws(), output);
+                    originOf(failure, settings.infrastructurePackages),
+                    null,
+                    null,
+                    failure,
+                    testCase.draws(),
+                    output,
+                    null);
         }
     }
 
@@ -243,7 +266,7 @@ final class Runner {
     }
 
     static void setFromString(Libhegel lib, long s, String key, String value) {
-        checkUserCall(lib, lib.settingsSetFromString(s, key, value), "hegel_settings_set_from_string");
+        checkUserCall(lib, lib.settingsFromString(s, key, value), "hegel_settings_set_from_string");
     }
 
     /** Register {@code settings} as the profile {@code name}. */
@@ -366,9 +389,14 @@ final class Runner {
                     lib.failureCaveat(result, i),
                     capture.interesting,
                     capture.draws,
-                    capture.output));
+                    outputLines(lib.failureOutput(result, i)),
+                    lib.failureDiagnostic(result, i)));
         }
         return failures;
+    }
+
+    private static List<String> outputLines(String output) {
+        return output == null || output.isEmpty() ? List.of() : output.lines().toList();
     }
 
     /**
@@ -401,8 +429,8 @@ final class Runner {
     /**
      * Run the body once against {@code tc}, report the outcome to the engine and the reporter, and
      * free the handle. The returned {@link CaseRun} carries the exception that made the case
-     * interesting ({@code null} for any other outcome) and, if the engine stamped the case for
-     * capture, its rendered output and draws.
+     * interesting ({@code null} for any other outcome) and, if the engine wanted the case's output,
+     * its draws.
      */
     private static CaseRun driveOneCase(
             Libhegel lib,
@@ -413,12 +441,11 @@ final class Runner {
             RunStatistics.Counter counts) {
         LiveDataSource source = new LiveDataSource(lib, tc);
         try {
-            boolean captured = lib.testCaseShouldCapture(tc);
-            boolean verbose = settings.verbosity.code >= Verbosity.VERBOSE.code;
-            boolean quiet = settings.verbosity == Verbosity.QUIET;
-            TestCase testCase = new TestCase(source, captured, (captured && !quiet) || verbose);
+            boolean wantsOutput = lib.testCaseWantsOutput(tc);
+            boolean wantsDetail = lib.testCaseWantsDetail(tc);
+            TestCase testCase = new TestCase(source, wantsOutput);
             try {
-                return runBody(lib, tc, testCase, body, settings, reporter, counts);
+                return runBody(lib, tc, testCase, wantsDetail, body, settings, reporter, counts);
             } finally {
                 testCase.releaseAll();
             }
@@ -431,11 +458,12 @@ final class Runner {
         }
     }
 
-    /** Run the body against {@code testCase}, collect its output and report the outcome. */
+    /** Run the body against {@code testCase} and report the outcome. */
     private static CaseRun runBody(
             Libhegel lib,
             long tc,
             TestCase testCase,
+            boolean wantsDetail,
             Consumer<TestCase> body,
             Settings settings,
             Reporter reporter,
@@ -443,6 +471,8 @@ final class Runner {
         reporter.caseStarted(false);
         CaseOutcome outcome;
         String origin = null;
+        String summary = null;
+        String detail = null;
         Throwable interesting = null;
         try {
             body.accept(testCase);
@@ -459,39 +489,23 @@ final class Runner {
             outcome = CaseOutcome.INTERESTING;
             origin = originOf(e, settings.infrastructurePackages);
             interesting = e;
-        }
-        List<String> output = output(testCase, interesting);
-        if (settings.verbosity.code >= Verbosity.VERBOSE.code) {
-            for (String line : output) {
-                reporter.caseOutput(line, false);
+            if (testCase.wantsOutput()) {
+                summary = summary(e, settings.infrastructurePackages);
+            }
+            if (wantsDetail) {
+                detail = diagnostic(e);
             }
         }
-        int rc = lib.markComplete(tc, outcome.status, origin);
+        int rc = lib.markComplete(tc, outcome.status, origin, summary, detail);
         if (rc != Abi.OK) {
             throw new HegelException(
                     "hegel_mark_complete failed (rc=" + rc + "): " + nullToEmpty(lib.lastErrorMessage()));
         }
         counts.record(outcome);
         reporter.caseFinished(outcome, false);
-        return testCase.isFinal()
-                ? new CaseRun(true, output, testCase.draws(), interesting, origin)
-                : new CaseRun(false, List.of(), Map.of(), interesting, origin);
-    }
-
-    /**
-     * The case's rendered output. An error reading it never replaces the body's own failure: it is
-     * attached to {@code interesting} as suppressed, and the case reported without output.
-     */
-    private static List<String> output(TestCase testCase, Throwable interesting) {
-        try {
-            return testCase.output();
-        } catch (RuntimeException e) {
-            if (interesting == null) {
-                throw e;
-            }
-            interesting.addSuppressed(e);
-            return List.of();
-        }
+        return testCase.wantsOutput()
+                ? new CaseRun(true, testCase.draws(), interesting, origin)
+                : new CaseRun(false, Map.of(), interesting, origin);
     }
 
     /**
@@ -568,16 +582,56 @@ final class Runner {
     }
 
     /**
+     * A failure in one line, as a verbose run prints it after the case: the exception as {@link
+     * Throwable#toString()} renders it, cut at its first line (followed by {@code " …"}) when the
+     * message spans several, led by the file and line of the frame {@link #originOf} picks when
+     * there is one, e.g. {@code SortTest.java:23: java.lang.AssertionError: not sorted}.
+     */
+    static String summary(Throwable e, List<String> infrastructurePackages) {
+        String text = e.toString();
+        if (text == null || text.isBlank()) {
+            text = e.getClass().getName();
+        }
+        String[] lines = text.split("\\R", 2);
+        if (lines.length > 1) {
+            text = lines[0].stripTrailing() + " …";
+        }
+        StackTraceElement frame = userFrame(e, infrastructurePackages);
+        return frame == null ? text : location(frame) + ": " + text;
+    }
+
+    private static String location(StackTraceElement frame) {
+        String file = frame.getFileName() == null ? frame.getClassName() : frame.getFileName();
+        return frame.getLineNumber() < 0 ? file : file + ":" + frame.getLineNumber();
+    }
+
+    /** A failure's detail as the engine prints it: the exception's stack trace. */
+    static String diagnostic(Throwable e) {
+        StringWriter trace = new StringWriter();
+        e.printStackTrace(new PrintWriter(trace));
+        return trace.toString().stripTrailing();
+    }
+
+    /**
      * The shrink-dedup origin of a failure: the exception's simple type name and the first stack
      * frame outside Hegel, the JDK, the test framework, and {@code infrastructurePackages}.
      */
     static String originOf(Throwable e, List<String> infrastructurePackages) {
+        StackTraceElement f = userFrame(e, infrastructurePackages);
+        if (f == null) {
+            return e.getClass().getName();
+        }
+        return e.getClass().getSimpleName() + " at " + f.getFileName() + ":" + f.getLineNumber();
+    }
+
+    /** The first stack frame of {@code e} outside Hegel, the JDK, the test framework and {@code infrastructurePackages}. */
+    private static StackTraceElement userFrame(Throwable e, List<String> infrastructurePackages) {
         for (StackTraceElement f : e.getStackTrace()) {
             if (isUserFrame(f.getClassName(), infrastructurePackages)) {
-                return e.getClass().getSimpleName() + " at " + f.getFileName() + ":" + f.getLineNumber();
+                return f;
             }
         }
-        return e.getClass().getName();
+        return null;
     }
 
     private static boolean isUserFrame(String className, List<String> infrastructurePackages) {

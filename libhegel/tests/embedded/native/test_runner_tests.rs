@@ -599,13 +599,58 @@ fn filter_too_much_fires_on_an_exhausted_space() {
     assert_eq!(execs, FILTER_TOO_MUCH_THRESHOLD);
 }
 
+#[test]
+fn statistics_report_the_invalid_budget_when_generation_stops_after_one_valid_case() {
+    let exchange = CaseExchange::new();
+    *exchange.statistics.lock() = Some(crate::native::run_statistics::RunStatistics::new(
+        Some(crate::settings::Phase::Generate),
+        None,
+    ));
+    let settings = Settings::new()
+        .database(None)
+        .derandomize(true)
+        .test_cases(100)
+        .suppress_health_check([HealthCheck::FilterTooMuch]);
+    crate::exchange::drive(
+        &exchange,
+        run_main(
+            &settings,
+            None,
+            &exchange,
+            Duration::from_secs(30),
+            Duration::ZERO,
+        ),
+        |ds| {
+            let result = if (0..12).all(|_| matches!(rint(&*ds, 0, I32_MAX), Ok(0))) {
+                TestCaseResult::Valid
+            } else {
+                TestCaseResult::Invalid
+            };
+            ds.mark_complete(&result);
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        exchange
+            .statistics
+            .lock()
+            .as_ref()
+            .unwrap()
+            .stop_reason
+            .as_deref(),
+        Some("settings.test_cases=100, but < 1% of test cases satisfied assumptions")
+    );
+}
+
 /// With FilterTooMuch suppressed an all-invalid run spends the whole
 /// invalid budget and then fails as Unsatisfiable: no valid input was ever
 /// generated, so passing would be vacuous.
 #[test]
 fn an_all_invalid_run_under_suppression_is_unsatisfiable() {
+    let (settings, lines) = collecting_settings();
     let (result, execs) = tiny_invalid_run(
-        Settings::new()
+        settings
+            .show_statistics(true)
             .database(None)
             .test_cases(10_000)
             .suppress_health_check([HealthCheck::FilterTooMuch]),
@@ -621,6 +666,12 @@ fn an_all_invalid_run_under_suppression_is_unsatisfiable() {
         other => panic!("expected Unsatisfiable, got {other:?}"),
     }
     assert_eq!(execs, 459, "the invalid budget bounds the run");
+    assert!(
+        lines
+            .lock()
+            .iter()
+            .any(|line| line.starts_with("  - Stopped because"))
+    );
 }
 
 /// An all-overrun run with TestCasesTooLarge suppressed is Unsatisfiable
@@ -715,17 +766,23 @@ fn a_tiny_passing_space_generates_to_its_test_case_budget() {
     assert!(execs >= 50, "a valid space is budget-bounded: {execs}");
 }
 
-/// Verbose output announces every executed test case, the simplest input
-/// that opens generation included.
+/// Verbose and debug output announce every executed test case, the
+/// simplest input that opens generation included.
 #[test]
 fn verbose_output_announces_every_case() {
+    for verbosity in [Verbosity::Verbose, Verbosity::Debug] {
+        verbose_output_announces_every_case_at(verbosity);
+    }
+}
+
+fn verbose_output_announces_every_case_at(verbosity: Verbosity) {
     let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let sink = std::sync::Arc::clone(&lines);
     let (result, execs) = tiny_invalid_run(
         Settings::new()
             .database(None)
             .test_cases(50)
-            .verbosity(Verbosity::Verbose)
+            .verbosity(verbosity)
             .output(Output::callback(move |line| {
                 sink.lock().unwrap().push(line.to_string());
             })),
@@ -793,8 +850,8 @@ fn overrun_during_draw_overrides_a_swallowed_valid_outcome() {
             TestCaseResult::Valid
         },
         async |ctx, _| {
-            let run = ctx
-                .execute(NativeTestCase::for_choices(&[], None, None))
+            let (run, _) = ctx
+                .execute(NativeTestCase::for_choices(&[], None, None), false)
                 .await
                 .unwrap();
             assert_eq!(run.status, Status::EarlyStop);
@@ -1066,37 +1123,43 @@ fn grammar_mutation_leaves_what_it_cannot_grow_alone() {
 
 /// A recursive value's span and its first sub-value's span share a label
 /// and a start; whichever the probe picks as the donor, the proposal must
-/// splice without reaching outside the choice sequence.
+/// splice without reaching outside the choice sequence. Which span the probe
+/// takes first is the RNG's call, so the test runs under enough seeds for
+/// both orders (the outer span nesting the inner, and the inner span with no
+/// choices between its end and the outer's start) to come up.
 #[test]
 fn span_mutation_handles_same_label_spans_sharing_a_start() {
-    with_counting_ctx(
-        |ds| {
-            for _ in 0..3 {
-                if rbool(ds).is_err() {
-                    return TestCaseResult::Overrun;
+    for seed in 0..10u64 {
+        with_counting_ctx_under(
+            Settings::new().database(None).seed(Some(seed)),
+            |ds| {
+                for _ in 0..3 {
+                    if rbool(ds).is_err() {
+                        return TestCaseResult::Overrun;
+                    }
                 }
-            }
-            TestCaseResult::Valid
-        },
-        async |ctx, count| {
-            let nodes = vec![bool_node(false), bool_node(true), bool_node(false)];
-            let span = |start, end| Span {
-                start,
-                end,
-                label: 1,
-                depth: 0,
-                parent: None,
-                discarded: false,
-            };
-            let spans = vec![span(0, 3), span(0, 1)];
+                TestCaseResult::Valid
+            },
+            async |ctx, count| {
+                let nodes = vec![bool_node(false), bool_node(true), bool_node(false)];
+                let span = |start, end| Span {
+                    start,
+                    end,
+                    label: 1,
+                    depth: 0,
+                    parent: None,
+                    discarded: false,
+                };
+                let spans = vec![span(0, 3), span(0, 1)];
 
-            ctx.try_span_mutation(&nodes, &spans).await.unwrap();
+                ctx.try_span_mutation(&nodes, &spans).await.unwrap();
 
-            assert!(count.get() >= 1);
-            assert_eq!(ctx.calls as usize, count.get());
-            assert!(!ctx.origins.any_live());
-        },
-    );
+                assert!(count.get() >= 1, "seed {seed}");
+                assert_eq!(ctx.calls as usize, count.get(), "seed {seed}");
+                assert!(!ctx.origins.any_live(), "seed {seed}");
+            },
+        );
+    }
 }
 
 /// Two same-label spans whose first draws are of different kinds come from
@@ -1254,6 +1317,64 @@ fn span_mutation_extends_diverged_proposals_with_random_draws() {
     );
 }
 
+/// A label only says which spans belong together: under one seed, the
+/// proposals tried for a test case are the same whatever values its two
+/// groups of spans are labelled with, including the same two values the
+/// other way round.
+#[test]
+fn span_mutation_proposals_do_not_depend_on_label_values() {
+    let proposals = |seed: u64, first: u64, second: u64| {
+        let drawn: Rc<RefCell<Vec<Vec<i64>>>> = Rc::new(RefCell::new(Vec::new()));
+        let record = drawn.clone();
+        with_counting_ctx_under(
+            Settings::new().database(None).seed(Some(seed)),
+            move |ds| {
+                let mut values = Vec::new();
+                for _ in 0..4 {
+                    match rint(ds, 0, 100) {
+                        Ok(v) => values.push(v),
+                        Err(()) => return TestCaseResult::Overrun,
+                    }
+                }
+                record.borrow_mut().push(values);
+                TestCaseResult::Valid
+            },
+            async |ctx, _count| {
+                let nodes = vec![int_node(1), int_node(2), int_node(3), int_node(4)];
+                let span = |start, end, label| Span {
+                    start,
+                    end,
+                    label,
+                    depth: 0,
+                    parent: None,
+                    discarded: false,
+                };
+                let spans = vec![
+                    span(0, 1, first),
+                    span(1, 2, first),
+                    span(2, 3, second),
+                    span(3, 4, second),
+                ];
+
+                ctx.try_span_mutation(&nodes, &spans).await.unwrap();
+            },
+        );
+        drawn.take()
+    };
+
+    for seed in 0..10u64 {
+        let expected = proposals(seed, 1, 2);
+        assert!(!expected.is_empty(), "seed {seed}");
+        for (first, second) in [(2, 1), (7, 12345), (14695981039346656037, 7)] {
+            assert_eq!(
+                proposals(seed, first, second),
+                expected,
+                "seed {seed}, labels {first} and {second}"
+            );
+        }
+    }
+}
+
 #[test]
 fn create_rng_default_backend_is_prng() {
     let settings = Settings::new().seed(Some(123));
@@ -1331,6 +1452,33 @@ fn collecting_settings() -> (Settings, Arc<crate::sys::sync::Mutex<Vec<String>>>
             sink.lock().push(line.to_string())
         }));
     (settings, lines)
+}
+
+#[test]
+fn deterministic_failure_statistics_omit_nondeterministic_handling() {
+    let (settings, lines) = collecting_settings();
+    let settings = settings
+        .seed(Some(42))
+        .test_cases(100)
+        .show_statistics(true)
+        .nondeterminism_strictness(NondeterminismStrictness::Error);
+    let (result, _) = single_case_run(&settings, None, |ds| match rint(ds, 0, 100) {
+        Ok(n) if n >= 50 => boom("n >= 50"),
+        Ok(_) => TestCaseResult::Valid,
+        Err(()) => TestCaseResult::Overrun,
+    });
+    let result = result.unwrap();
+    assert_eq!(result.failures.len(), 1);
+    assert!(result.failures[0].caveat.is_none());
+    let lines = lines.lock();
+    assert!(lines.iter().any(|line| line.starts_with("Statistics (")));
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("nondeterministic handling")),
+        "{:?}",
+        *lines
+    );
 }
 
 /// The blob replay's did-not-reproduce line, naming the divergence.
@@ -1841,6 +1989,199 @@ fn run_main_with_urandom_backend_finds_counterexample() {
     );
 }
 
+/// The settings of a run whose one test case is generated unrecorded.
+fn unrecorded_settings() -> Settings {
+    Settings::base(true).test_cases(1).database(None)
+}
+
+/// Run `body` as the one test case of a run under `settings`, returning
+/// the run's result and how many times the body executed.
+fn single_case_run(
+    settings: &Settings,
+    key: Option<&str>,
+    mut body: impl FnMut(&dyn DataSource) -> TestCaseResult,
+) -> (
+    Result<crate::backend::TestRunResult, crate::backend::RunError>,
+    usize,
+) {
+    let mut execs = 0;
+    let result = run_main_sync(
+        settings,
+        key,
+        |ds| {
+            execs += 1;
+            let result = body(&*ds);
+            ds.mark_complete(&result);
+        },
+        Duration::from_secs(30),
+        Duration::from_secs(300),
+    );
+    (result, execs)
+}
+
+/// A single test case inside Antithesis with no database is run
+/// once and its failure reported as it happened: nothing was recorded to
+/// shrink, replay or encode as a blob.
+#[test]
+fn a_failing_unrecorded_run_reports_its_one_execution_without_a_blob() {
+    let (result, execs) = single_case_run(&unrecorded_settings(), None, |ds| {
+        for _ in 0..100 {
+            rint(ds, I32_MIN, I32_MAX).unwrap();
+        }
+        boom("unrecorded")
+    });
+    assert_eq!(execs, 1);
+    let failures = result.unwrap().failures;
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].origin, "Panic: unrecorded");
+    assert_eq!(failures[0].reproduce_blob, None);
+    assert_eq!(failures[0].caveat, None);
+}
+
+#[test]
+fn a_passing_unrecorded_run_executes_once() {
+    let (result, execs) = single_case_run(&unrecorded_settings(), None, |ds| {
+        rbool(ds).unwrap();
+        TestCaseResult::Valid
+    });
+    assert_eq!(execs, 1);
+    assert!(result.unwrap().failures.is_empty());
+}
+
+/// A recorded run of one failing test case replays it, which is what an
+/// unrecorded run goes without: with a database to save the failure to,
+/// the same settings record.
+#[test]
+fn a_single_antithesis_case_with_a_database_is_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = unrecorded_settings().database(Some(dir.path().to_str().unwrap().to_string()));
+    let (result, execs) = single_case_run(&settings, Some("key"), |_| boom("recorded"));
+    assert!(execs > 1, "{execs}");
+    assert!(result.unwrap().failures[0].reproduce_blob.is_some());
+}
+
+/// A database with no key to save under saves nothing, so the run is
+/// unrecorded all the same.
+#[test]
+fn a_single_antithesis_case_with_a_keyless_database_is_unrecorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = unrecorded_settings().database(Some(dir.path().to_str().unwrap().to_string()));
+    let (result, execs) = single_case_run(&settings, None, |_| boom("keyless"));
+    assert_eq!(execs, 1);
+    assert_eq!(result.unwrap().failures[0].reproduce_blob, None);
+}
+
+#[test]
+fn a_single_case_outside_antithesis_is_recorded() {
+    let settings = Settings::base(false).test_cases(1).database(None);
+    let (result, execs) = single_case_run(&settings, None, |_| boom("outside"));
+    assert!(execs > 1, "{execs}");
+    assert!(result.unwrap().failures[0].reproduce_blob.is_some());
+}
+
+#[test]
+fn several_cases_inside_antithesis_are_recorded() {
+    let settings = Settings::base(true).test_cases(2).database(None);
+    let (result, execs) = single_case_run(&settings, None, |_| boom("several"));
+    assert!(execs > 1, "{execs}");
+    assert!(result.unwrap().failures[0].reproduce_blob.is_some());
+}
+
+#[test]
+fn an_antithesis_run_without_the_generate_phase_runs_nothing() {
+    let settings = unrecorded_settings().phases([Phase::Shrink]);
+    let (result, execs) = single_case_run(&settings, None, |_| boom("never runs"));
+    assert_eq!(execs, 0);
+    assert!(result.unwrap().failures.is_empty());
+}
+
+#[test]
+fn a_rejected_unrecorded_run_is_unsatisfiable() {
+    let (result, execs) =
+        single_case_run(&unrecorded_settings(), None, |_| TestCaseResult::Invalid);
+    assert_eq!(execs, 1);
+    match result {
+        Err(RunError::Unsatisfiable(msg)) => assert!(
+            msg.contains("1 inputs were rejected by assume() or a filter and 0 overran"),
+            "{msg}"
+        ),
+        other => panic!("expected Unsatisfiable, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_overrun_unrecorded_run_is_unsatisfiable() {
+    let (result, execs) =
+        single_case_run(&unrecorded_settings(), None, |_| TestCaseResult::Overrun);
+    assert_eq!(execs, 1);
+    match result {
+        Err(RunError::Unsatisfiable(msg)) => {
+            assert!(msg.contains("1 overran the choice limit"), "{msg}")
+        }
+        other => panic!("expected Unsatisfiable, got {other:?}"),
+    }
+}
+
+/// An unrecorded test case still stops at the choice bound, which the
+/// family's draw budget enforces without a recorded sequence to measure.
+#[test]
+fn an_unrecorded_run_past_the_choice_bound_is_unsatisfiable() {
+    let mut draws = 0usize;
+    let (result, execs) = single_case_run(&unrecorded_settings(), None, |ds| {
+        loop {
+            if rbool(ds).is_err() {
+                return TestCaseResult::Overrun;
+            }
+            draws += 1;
+        }
+    });
+    assert_eq!(execs, 1);
+    assert_eq!(draws, BUFFER_SIZE);
+    assert!(matches!(result, Err(RunError::Unsatisfiable(_))));
+}
+
+/// With the choice bound lifted, an unrecorded test case draws past it.
+#[test]
+fn an_unrecorded_run_with_unbounded_choices_draws_past_the_choice_bound() {
+    let settings = unrecorded_settings().unbounded_choices(true);
+    let (result, execs) = single_case_run(&settings, None, |ds| {
+        for _ in 0..BUFFER_SIZE + 10 {
+            rbool(ds).unwrap();
+        }
+        TestCaseResult::Valid
+    });
+    assert_eq!(execs, 1);
+    assert!(result.unwrap().failures.is_empty());
+}
+
+#[test]
+fn an_unrecorded_run_announces_its_phase_and_shows_statistics() {
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sink = std::sync::Arc::clone(&lines);
+    let settings = unrecorded_settings()
+        .verbosity(Verbosity::Verbose)
+        .show_statistics(true)
+        .output(Output::callback(move |line| {
+            sink.lock().unwrap().push(line.to_string());
+        }));
+    let (result, _) = single_case_run(&settings, None, |ds| {
+        ds.event_observation("seen", None).unwrap();
+        TestCaseResult::Valid
+    });
+    assert!(result.unwrap().failures.is_empty());
+    let lines = lines.lock().unwrap();
+    let start = lines
+        .iter()
+        .position(|l| l == "Starting phase: Generate")
+        .unwrap();
+    assert_eq!(lines[start + 1], "Running test case", "{lines:?}");
+    assert!(
+        lines.iter().any(|l| l == "Ending phase: Generate"),
+        "{lines:?}"
+    );
+    assert!(lines.iter().any(|l| l.contains("seen")), "{lines:?}");
+}
+
 #[test]
 fn slow_shrink_warning_mentions_shrinking() {
     let w = slow_shrink_warning();
@@ -1881,12 +2222,31 @@ fn run_main_stops_shrinking_when_budget_is_exhausted() {
         .test_cases(200)
         .database(None)
         .derandomize(true);
-    let exploration = run_main_sync(
-        &settings,
+    let exchange = CaseExchange::new();
+    *exchange.statistics.lock() = Some(crate::native::run_statistics::RunStatistics::new(
+        Some(crate::settings::Phase::Generate),
         None,
+    ));
+    let exploration = crate::exchange::drive(
+        &exchange,
+        run_main(
+            &settings,
+            None,
+            &exchange,
+            Duration::from_secs(30),
+            Duration::ZERO,
+        ),
         &mut run_case,
-        Duration::from_secs(30),
-        Duration::ZERO,
+    );
+    assert_eq!(
+        exchange
+            .statistics
+            .lock()
+            .as_ref()
+            .unwrap()
+            .stop_reason
+            .as_deref(),
+        Some("shrinking was very slow")
     );
     let result = exploration.unwrap();
     assert!(
@@ -2791,10 +3151,12 @@ fn should_generate_more_stops_without_bug_markers() {
 
 #[test]
 fn shrink_verify_with_a_different_origin_is_flaky() {
+    let (settings, lines) = collecting_settings();
     use std::sync::atomic::{AtomicUsize, Ordering};
     let calls = AtomicUsize::new(0);
     let result = reuse_run(
-        Settings::new()
+        settings
+            .show_statistics(true)
             .database(None)
             .phases([Phase::Generate, Phase::Shrink])
             .nondeterminism_strictness(NondeterminismStrictness::Error)
@@ -2817,6 +3179,12 @@ fn shrink_verify_with_a_different_origin_is_flaky() {
         }
         other => panic!("expected RunError::Flaky, got {other:?}"),
     }
+    assert!(
+        lines
+            .lock()
+            .iter()
+            .any(|line| line.starts_with("  - Stopped because test was flaky"))
+    );
 }
 
 #[test]
@@ -3360,7 +3728,6 @@ fn interesting_at(origin: &str, nodes: Vec<ChoiceNode>) -> RunResult {
         nodes,
         origin: Some(origin.to_string()),
         target_observations: crate::native::HashMap::default(),
-        events: Vec::new(),
         divergence: None,
         settled: Vec::new(),
         ended: false,
@@ -3376,7 +3743,6 @@ fn valid_at(nodes: Vec<ChoiceNode>) -> RunResult {
         nodes,
         origin: None,
         target_observations: crate::native::HashMap::default(),
-        events: Vec::new(),
         divergence: None,
         settled: Vec::new(),
         ended: false,
@@ -3390,6 +3756,11 @@ fn history_records_raw_displacements_and_shrink_accepts() {
         None,
         |_ds| TestCaseResult::Valid,
         async |ctx| {
+            *ctx.exchange.statistics.lock() =
+                Some(crate::native::run_statistics::RunStatistics::new(
+                    Some(crate::settings::Phase::Shrink),
+                    None,
+                ));
             let origin = "Panic: bug";
             ctx.record_run(
                 &interesting_at(origin, vec![bool_node(true), bool_node(true)]),
@@ -3412,6 +3783,7 @@ fn history_records_raw_displacements_and_shrink_accepts() {
                 false,
             )
             .unwrap();
+            assert_eq!(ctx.exchange.statistics.lock().as_ref().unwrap().shrinks, 1);
             let history = ctx.origins.get(origin).unwrap().history();
             assert_eq!(history.entries().len(), 3);
             assert!(history.entries()[0].accept, "founding sighting");
@@ -4876,7 +5248,7 @@ fn a_mid_shrink_flip_requeues_from_the_pre_shrink_nodes() {
             // Generation-window records keep digests only, so the shrink
             // probes that repeat these keys execute (nothing to serve) and
             // the contradicting verdicts are the observed mid-shrink flip.
-            ctx.collect_statistics = true;
+            ctx.generating = true;
             ctx.record_run(
                 &interesting_at(origin, vec![int_node(70)]),
                 Duration::ZERO,
@@ -4887,7 +5259,7 @@ fn a_mid_shrink_flip_requeues_from_the_pre_shrink_nodes() {
                 ctx.record_run(&valid_at(vec![int_node(v)]), Duration::ZERO, false)
                     .unwrap();
             }
-            ctx.collect_statistics = false;
+            ctx.generating = false;
             let output = ctx.settings.output.clone();
             let mut shrunk = crate::native::HashSet::default();
             let calls_before = ctx.calls;
@@ -6295,7 +6667,6 @@ fn measurement_runs_move_no_counters_but_still_admit_origins() {
                 spans: Vec::new(),
                 origin: None,
                 target_observations: crate::native::HashMap::default(),
-                events: Vec::new(),
                 divergence: None,
                 settled: Vec::new(),
                 ended: false,
@@ -6769,7 +7140,7 @@ fn branching_graph() -> Graph {
 #[test]
 fn measurement_replays_are_counted_in_the_run_statistics() {
     with_engine(
-        nd_settings(),
+        nd_settings().show_statistics(true),
         None,
         |ds| {
             if rbool(ds).is_err() {
@@ -6785,8 +7156,12 @@ fn measurement_replays_are_counted_in_the_run_statistics() {
             )
             .unwrap();
             assert!(
-                !ctx.statistics
-                    .render()
+                !ctx.exchange
+                    .statistics
+                    .lock()
+                    .as_ref()
+                    .unwrap()
+                    .event_lines(ctx.nd_handling())
                     .iter()
                     .any(|l| l.contains("measurement"))
             );
@@ -6795,8 +7170,12 @@ fn measurement_replays_are_counted_in_the_run_statistics() {
                 .await
                 .unwrap();
             assert!(
-                ctx.statistics
-                    .render()
+                ctx.exchange
+                    .statistics
+                    .lock()
+                    .as_ref()
+                    .unwrap()
+                    .event_lines(ctx.nd_handling())
                     .iter()
                     .any(|l| l.contains("nondeterministic handling: measurement replays")),
                 "the statistics block reports the measurement replays"
@@ -7529,6 +7908,46 @@ fn nd_targeting_races_adopt_improvements_onto_a_fresh_reference() {
                 "the reference must come from measurement, not the recorded \
                  raw maximum"
             );
+        },
+    );
+}
+
+/// With a failure already found, a perturbation that would run a
+/// prefix-cut probe gives no candidate and runs nothing.
+#[test]
+fn nd_target_perturb_runs_no_probe_once_a_failure_is_live() {
+    let execs = Rc::new(Cell::new(0u64));
+    let counter = execs.clone();
+    with_engine(
+        nd_settings(),
+        None,
+        move |_ds| {
+            counter.set(counter.get() + 1);
+            TestCaseResult::Valid
+        },
+        async |ctx| {
+            let timeline = [ChoiceValue::Boolean(true)];
+            assert!(
+                ctx.nd_target_perturb(&[], &timeline)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            assert_eq!(execs.get(), 1);
+            ctx.record_run(
+                &interesting_at("Panic: a", vec![bool_node(true)]),
+                Duration::ZERO,
+                false,
+            )
+            .unwrap();
+            assert!(ctx.origins.any_live());
+            assert!(
+                ctx.nd_target_perturb(&[], &timeline)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(execs.get(), 1);
         },
     );
 }
@@ -8655,13 +9074,13 @@ fn error_strictness_aborts_on_a_shrink_probe_verdict_flip() {
             }
         },
         async |ctx| {
-            ctx.collect_statistics = true;
+            ctx.generating = true;
             let first = ctx
                 .cached_test_function(&[ChoiceValue::Boolean(true)], None, 0)
                 .await
                 .unwrap();
             assert_eq!(first.status, Status::Valid);
-            ctx.collect_statistics = false;
+            ctx.generating = false;
             let err = match ctx
                 .cached_test_function(&[ChoiceValue::Boolean(true)], None, 0)
                 .await
@@ -9197,6 +9616,11 @@ fn a_graph_shrink_accept_is_installed_and_reported_at_debug_verbosity() {
             boom("bug")
         },
         async |ctx| {
+            *ctx.exchange.statistics.lock() =
+                Some(crate::native::run_statistics::RunStatistics::new(
+                    Some(crate::settings::Phase::Shrink),
+                    None,
+                ));
             let witness = interesting_at("Panic: bug", vec![bool_node(true)]);
             let origin = ctx.origins.entry("Panic: bug");
             origin.adopt(witness.nodes.clone(), witness.spans.clone());
@@ -9221,6 +9645,16 @@ fn a_graph_shrink_accept_is_installed_and_reported_at_debug_verbosity() {
             )
             .await
             .unwrap();
+            let accepts = lines
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|line| line.starts_with("nd graph accept:"))
+                .count();
+            assert_eq!(
+                ctx.exchange.statistics.lock().as_ref().unwrap().shrinks,
+                accepts
+            );
             let counterexample = ctx.origins.get("Panic: bug").unwrap();
             assert_eq!(counterexample.graph().unwrap().edge_count(), 1);
             assert_eq!(counterexample.incumbent().unwrap(), &[bool_node(false)]);
@@ -9278,6 +9712,108 @@ fn a_boost_winner_the_graph_already_walks_is_installed_over_the_incumbent() {
             assert_eq!(counterexample.graph().unwrap().edge_count(), 1);
             assert_eq!(counterexample.longest(), 1);
             assert_eq!(counterexample.anchor().unwrap(), lcb);
+        },
+    );
+}
+
+#[test]
+fn replay_profile_counts_executed_cases_and_misalignment_once_per_case() {
+    with_counting_ctx_under(
+        Settings::new().database(None).verbosity(Verbosity::Debug),
+        |ds| {
+            rint(ds, 0, 10).unwrap();
+            let child = ds.clone_stream().unwrap();
+            rbool(&*child).unwrap();
+            rbool(&*child).unwrap();
+            TestCaseResult::Valid
+        },
+        async |engine, count| {
+            let incompatible = [
+                ChoiceValue::Integer(5.into()),
+                ChoiceValue::Clone(Arc::new(crate::native::core::CloneRecord::from_values(
+                    vec![
+                        ChoiceValue::Integer(3.into()),
+                        ChoiceValue::Integer(4.into()),
+                    ],
+                ))),
+            ];
+            let result = engine
+                .cached_test_function(&incompatible, None, 0)
+                .await
+                .unwrap();
+            assert_eq!(engine.misaligned_replays, 1);
+            let actual = realized_values(&result);
+            engine.cached_test_function(&actual, None, 0).await.unwrap();
+            assert_eq!(engine.replay_executions, count.get());
+            assert_eq!(
+                (engine.replay_executions, engine.misaligned_replays),
+                (1, 1)
+            );
+        },
+    );
+}
+
+#[test]
+fn debug_profile_attributes_misaligned_replays_to_the_pass_that_ran_them() {
+    with_counting_ctx_under(
+        Settings::new().database(None).verbosity(Verbosity::Debug),
+        |ds| match rint(ds, 0, 10) {
+            Ok(5) if rint(ds, 0, 10).is_ok() => boom("bug"),
+            Ok(_) if rbool(ds).is_ok() => TestCaseResult::Valid,
+            _ => TestCaseResult::Overrun,
+        },
+        async |engine, count| {
+            let initial = engine
+                .cached_test_function(
+                    &[
+                        ChoiceValue::Integer(5.into()),
+                        ChoiceValue::Integer(0.into()),
+                    ],
+                    None,
+                    0,
+                )
+                .await
+                .unwrap();
+            let before = count.get();
+            let log = std::sync::Mutex::new(Vec::new());
+            {
+                let probe = EngineShrinkProbe {
+                    engine,
+                    target_origin: initial.origin.unwrap(),
+                };
+                let mut shrinker = Shrinker::with_probe(
+                    Box::new(probe),
+                    initial.nodes,
+                    Spans::from(initial.spans),
+                );
+                shrinker.set_debug(|line| log.lock().unwrap().push(line.to_string()));
+                shrinker.shrink().await.unwrap();
+            }
+            let log = log.into_inner().unwrap();
+            let calls = count.get() - before;
+            let misaligned = engine.misaligned_replays;
+            assert!(misaligned > 0);
+            let summary = format!(
+                "Shrinking made a total of {calls} calls of which 0 shrank and {misaligned} were misaligned. This deleted 0 choices out of 2."
+            );
+            assert!(log.contains(&summary), "{log:?}");
+            let useless = log.iter().position(|s| s == "Useless passes:").unwrap();
+            let row = regex::Regex::new(r"^  \* \S+ made (\d+) calls? of which 0 shrank and (\d+) were misaligned, deleting 0 choices\.").unwrap();
+            let pass_counts: Vec<_> = log[useless + 1..]
+                .iter()
+                .filter_map(|s| row.captures(s))
+                .map(|m| {
+                    (
+                        m[1].parse::<usize>().unwrap(),
+                        m[2].parse::<usize>().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                pass_counts.iter().map(|(_, m)| m).sum::<usize>(),
+                misaligned
+            );
+            assert!(pass_counts.windows(2).all(|pair| pair[0].0 >= pair[1].0));
         },
     );
 }

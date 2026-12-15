@@ -16,8 +16,9 @@ import sys
 import types
 import typing
 import uuid
+import zoneinfo
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeVar, overload
 
 from hegel.errors import InvalidArgument, ResolutionFailed
 from hegel.generators.base import Generator
@@ -34,9 +35,20 @@ from hegel.generators.combinators import just, none, one_of, sampled_from
 from hegel.generators.numeric import booleans, floats, integers
 from hegel.generators.recursive import Deferred
 from hegel.generators.strings import binary, ip_addresses, text, uuids
-from hegel.generators.time import dates, datetimes, timedeltas, times
+from hegel.generators.temporal import (
+    Span,
+    dates,
+    datetimes,
+    durations,
+    offsets,
+    spans,
+    times,
+    zones,
+)
 
 __all__ = ["from_type", "register_type_generator"]
+
+T = TypeVar("T")
 
 _registry: dict[Any, Any] = {}
 _TypeAliasType: Any = getattr(typing, "TypeAliasType", None)  # Python 3.12+
@@ -132,7 +144,11 @@ _BUILTINS: dict[Any, Callable[[], Generator[Any]]] = {
     dt.date: dates,
     dt.time: times,
     dt.datetime: datetimes,
-    dt.timedelta: timedeltas,
+    dt.timedelta: durations,
+    dt.tzinfo: zones,
+    dt.timezone: offsets,
+    zoneinfo.ZoneInfo: zones,
+    Span: spans,
     uuid.UUID: uuids,
     ipaddress.IPv4Address: lambda: ip_addresses(v=4),
     ipaddress.IPv6Address: lambda: ip_addresses(v=6),
@@ -208,6 +224,14 @@ def _bytes_satisfies(element: Any) -> bool:
     if typing.get_origin(element) in (typing.Union, types.UnionType):
         return any(_bytes_satisfies(member) for member in typing.get_args(element))
     return isinstance(element, type) and _safe_issubclass(int, element)
+
+
+@overload
+def from_type(type_: type[T]) -> Generator[T]: ...
+
+
+@overload
+def from_type(type_: Any) -> Generator[Any]: ...
 
 
 def from_type(type_: Any) -> Generator[Any]:

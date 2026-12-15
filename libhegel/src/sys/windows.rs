@@ -12,13 +12,14 @@ use windows_sys::Win32::Foundation::{
     SetLastError,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CREATE_ALWAYS, CreateDirectoryW, CreateFileW, DeleteFileW, FILE_APPEND_DATA,
-    FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FindClose,
-    FindFirstFileW, FindNextFileW, GetFileAttributesW, INVALID_FILE_ATTRIBUTES,
+    CREATE_ALWAYS, CreateDirectoryW, CreateFileW, DeleteFileW, FILE_ATTRIBUTE_NORMAL,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FindClose, FindFirstFileW, FindNextFileW,
+    GetFileAttributesW, INVALID_FILE_ATTRIBUTES, LOCKFILE_EXCLUSIVE_LOCK, LockFileEx,
     MOVEFILE_REPLACE_EXISTING, MoveFileExW, OPEN_ALWAYS, OPEN_EXISTING, ReadFile, RemoveDirectoryW,
     WIN32_FIND_DATAW, WriteFile,
 };
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
+use windows_sys::Win32::System::IO::OVERLAPPED;
 
 use super::Error;
 
@@ -124,17 +125,36 @@ pub(super) fn read(path: &str) -> Result<Vec<u8>, Error> {
 /// Create (or truncate) the file at `path` and write `data` to it.
 pub(super) fn write(path: &str, data: &[u8]) -> Result<(), Error> {
     let handle = open(path, GENERIC_WRITE, 0, CREATE_ALWAYS)?;
-    write_to(&handle, data)
+    write_to(&handle, data, None)
 }
 
 /// Append `data` to the file at `path`, creating it if it does not exist.
 pub(super) fn append(path: &str, data: &[u8]) -> Result<(), Error> {
-    let handle = open(path, FILE_APPEND_DATA, FILE_SHARE_READ, OPEN_ALWAYS)?;
-    write_to(&handle, data)
+    let handle = open(
+        path,
+        GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        OPEN_ALWAYS,
+    )?;
+    // Lock one byte beyond ordinary file contents so readers can still read the log.
+    let mut lock = OVERLAPPED::default();
+    lock.Anonymous.Anonymous.OffsetHigh = i32::MAX as u32;
+    // SAFETY: the handle is synchronous and the offset lives through the call.
+    if unsafe { LockFileEx(handle.0, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &mut lock) } == 0 {
+        return Err(Error);
+    }
+    let mut end = OVERLAPPED::default();
+    end.Anonymous.Anonymous.Offset = u32::MAX;
+    end.Anonymous.Anonymous.OffsetHigh = u32::MAX;
+    write_to(&handle, data, Some(&mut end))
 }
 
 /// Write all of `data` to the open file `handle`.
-fn write_to(handle: &OwnedHandle, data: &[u8]) -> Result<(), Error> {
+fn write_to(
+    handle: &OwnedHandle,
+    data: &[u8],
+    mut offset: Option<&mut OVERLAPPED>,
+) -> Result<(), Error> {
     let mut remaining = data;
     while !remaining.is_empty() {
         let mut n: u32 = 0;
@@ -143,9 +163,11 @@ fn write_to(handle: &OwnedHandle, data: &[u8]) -> Result<(), Error> {
             WriteFile(
                 handle.0,
                 remaining.as_ptr(),
-                remaining.len() as u32,
+                remaining.len().min(u32::MAX as usize) as u32,
                 &mut n,
-                core::ptr::null_mut(),
+                offset
+                    .as_deref_mut()
+                    .map_or(core::ptr::null_mut(), core::ptr::from_mut),
             )
         };
         if ok == 0 || n == 0 {
@@ -411,4 +433,17 @@ pub(super) fn abort_process() -> ! {
     // preconditions.
     unsafe { TerminateProcess(GetCurrentProcess(), 3) };
     loop {}
+}
+
+pub(crate) fn timestamp() -> f64 {
+    let mut filetime = windows_sys::Win32::Foundation::FILETIME::default();
+    unsafe {
+        windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut filetime)
+    };
+    let ticks = (u64::from(filetime.dwHighDateTime) << 32) | u64::from(filetime.dwLowDateTime);
+    ticks.saturating_sub(116444736000000000) as f64 * 1e-7
+}
+
+pub(crate) fn thread_id() -> u64 {
+    u64::from(unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() })
 }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import enum
 import os
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -32,8 +33,11 @@ class Verbosity(enum.Enum):
     - ``normal``: the default. A failing test's drawn values and notes,
       attached to the exception, and any warnings.
     - ``verbose``: also every test case's drawn values and notes as it
-      runs, and the start and end of each phase.
-    - ``debug``: also the engine's own diagnostics.
+      runs, a failing test case's exception on one line (where it was
+      raised, its type and the first line of its message), and the start
+      and end of each phase.
+    - ``debug``: also a failing test case's full traceback, in place of
+      that line, and the engine's own diagnostics.
 
     Settings accept a member or its name: ``verbosity="verbose"``.
     """
@@ -257,6 +261,17 @@ class Settings:
         none).
     ``phases``
         The :class:`Phase` members to run (default all).
+    ``observability``
+        Where to write a JSON Lines record of each observed test case and
+        the run statistics: ``None`` (the default), ``"disabled"``,
+        ``"false"`` or ``"0"`` for no files, ``""``, ``"default"``,
+        ``"true"``, ``"1"`` (or ``True``) for the engine's default directory
+        (``.hegel/observed``), or a directory path.
+    ``observability_phases``
+        The :class:`Phase` members whose test cases are observed (default
+        ``generate`` and ``target``). Each reproduced final failure gets a
+        separate record regardless of the selected phases. Other replays and
+        blob reproductions are excluded.
     ``report_multiple_failures``
         Report every distinct failure found, as a
         :class:`~hegel.MultipleFailures`, rather than only the smallest
@@ -268,9 +283,9 @@ class Settings:
         ``report_multiple_failures`` off only the smallest is shrunk and
         reported.
     ``show_statistics``
-        Print the end-of-run statistics of the events recorded with
-        :meth:`~hegel.TestCase.event` and
-        :meth:`~hegel.TestCase.event_value` (default ``False``).
+        Print phase runtimes, case counts, events, nondeterminism replays,
+        shrink results, target scores and the stop reason (default ``False``).
+        A phase reports draw times when every case has a draw timing.
     ``unbounded_choices``
         Let a test case make any number of choices (default ``False``).
         Otherwise a test case that makes more than 2**20 choices (draws,
@@ -312,6 +327,8 @@ class Settings:
     database: str | None
     suppress_health_check: frozenset[HealthCheck]
     phases: frozenset[Phase]
+    observability: str | None
+    observability_phases: frozenset[Phase]
     report_multiple_failures: bool
     stop_on_first_failure: bool
     show_statistics: bool
@@ -413,6 +430,16 @@ class Settings:
         """A copy of these settings with ``overrides`` applied."""
         return Settings(self, **overrides)
 
+    def _with_string(self, key: str, value: str) -> Settings:
+        """A copy of these settings with ``key`` set from ``value``, both
+        written as in ``hegel.toml``."""
+        native = self._build()
+        try:
+            _set_from_string(native, key, value)
+        except InvalidArgument as e:
+            raise InvalidArgument(_without_function_name(e)) from None
+        return _restore_settings(_read_native(native))
+
     def _build(
         self,
         database_key: str | None = None,
@@ -449,6 +476,12 @@ def _set_from_string(native: _native.Settings, key: str, value: str) -> None:
         )
 
 
+def _without_function_name(error: Exception) -> str:
+    """The message of an engine error without the name of the function
+    that raised it."""
+    return re.sub(r"^hegel_\w+: ", "", str(error))
+
+
 def _check_test_cases(field: str, value: Any) -> int:
     test_cases = _check_int(field, value)
     if test_cases < 0:
@@ -480,6 +513,19 @@ def _check_database(field: str, value: Any) -> str | None:
     return None
 
 
+def _check_observability(field: str, value: Any) -> str | None:
+    if value is True:
+        return ""
+    if value is False or value is None:
+        return None
+    if isinstance(value, (str, os.PathLike)):
+        return os.fspath(value)
+    raise InvalidArgument(
+        f'observability={value!r} must be a directory path, "" for the default '
+        "directory, or None to write no files"
+    )
+
+
 def _member(cls: type[E]) -> Any:
     return lambda field, value: _coerce_member(cls, field, value)
 
@@ -496,6 +542,8 @@ _VALIDATORS: dict[str, Any] = {
     "database": _check_database,
     "suppress_health_check": _members(HealthCheck),
     "phases": _members(Phase),
+    "observability": _check_observability,
+    "observability_phases": _members(Phase),
     "report_multiple_failures": _check_bool,
     "stop_on_first_failure": _check_bool,
     "show_statistics": _check_bool,
@@ -513,6 +561,8 @@ _SETTERS: dict[str, Any] = {
     "database": lambda n, v: n.set_database(v),
     "suppress_health_check": lambda n, v: n.set_suppress_health_check(_flags(v)),
     "phases": lambda n, v: n.set_phases(_flags(v)),
+    "observability": lambda n, v: n.set_observability(v),
+    "observability_phases": lambda n, v: n.set_observability_phases(_flags(v)),
     "report_multiple_failures": lambda n, v: n.set_report_multiple_failures(v),
     "stop_on_first_failure": lambda n, v: n.set_stop_on_first_failure(v),
     "show_statistics": lambda n, v: n.set_show_statistics(v),
@@ -532,6 +582,8 @@ def _read_native(native: _native.Settings) -> dict[str, Any]:
         "database": native.get_database(),
         "suppress_health_check": _unflags(HealthCheck, native.get_suppress_health_check()),
         "phases": _unflags(Phase, native.get_phases()),
+        "observability": native.get_observability(),
+        "observability_phases": _unflags(Phase, native.get_observability_phases()),
         "report_multiple_failures": native.get_report_multiple_failures(),
         "stop_on_first_failure": native.get_stop_on_first_failure(),
         "show_statistics": native.get_show_statistics(),

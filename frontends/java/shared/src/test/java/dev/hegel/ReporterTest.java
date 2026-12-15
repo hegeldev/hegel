@@ -20,7 +20,7 @@ class ReporterTest {
     void silentReporterIgnoresEveryCallback() {
         Reporter silent = Reporter.silent();
         RunReport report = new RunReport(RunStatus.PASSED, new RunStatistics.Counter().snapshot(), List.of());
-        Failure failure = new Failure("origin", "blob", null, new AssertionError("x"), Map.of(), List.of());
+        Failure failure = new Failure("origin", "blob", null, new AssertionError("x"), Map.of(), List.of(), null);
         silent.runStarted(new Settings());
         silent.engineOutput("line");
         silent.caseStarted(false);
@@ -41,7 +41,8 @@ class ReporterTest {
         printing.caseOutput("var xs_1 = [1, 2];", true);
         printing.caseOutput("a note", true);
         printing.caseFinished(CaseOutcome.INTERESTING, true);
-        printing.failure(new Failure("o", "b64", null, new AssertionError("x"), Map.of(), List.of())); // printBlob off
+        printing.failure(
+                new Failure("o", "b64", null, new AssertionError("x"), Map.of(), List.of(), null)); // printBlob off
         assertEquals("engine line\nvar xs_1 = [1, 2];\na note\n", normalizedOutput(buf));
     }
 
@@ -51,11 +52,25 @@ class ReporterTest {
         Reporter printing = Reporter.printing(new PrintStream(buf, true, StandardCharsets.UTF_8));
         printing.runStarted(new Settings().printBlob(true));
         printing.failure(new Failure(
-                "o", "b64", "nondeterministic failure, confirmed", new AssertionError("x"), Map.of(), List.of()));
+                "o", "b64", "nondeterministic failure, confirmed", new AssertionError("x"), Map.of(), List.of(), null));
         assertEquals(
                 "note: nondeterministic failure, confirmed\n\nTo reproduce this failure, call this on the test's"
                         + " Settings:\n    .reproduceFailure(\"b64\")\n",
                 normalizedOutput(buf));
+    }
+
+    @Test
+    void standaloneReporterPrintsTheEngineDiagnosticOrElseTheStackTrace() {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        Reporter standalone = PrintingReporter.forMain(new PrintStream(buf, true, StandardCharsets.UTF_8));
+        standalone.runStarted(new Settings());
+        AssertionError err = new AssertionError("x");
+        standalone.failure(new Failure("o", null, null, err, Map.of(), List.of(), "the engine's\ndiagnostic"));
+        assertEquals("the engine's\ndiagnostic\n", normalizedOutput(buf));
+
+        buf.reset();
+        standalone.failure(new Failure("o", null, null, err, Map.of(), List.of(), null));
+        assertEquals(Runner.diagnostic(err).replace("\r\n", "\n") + "\n", normalizedOutput(buf));
     }
 
     @Test
@@ -74,27 +89,6 @@ class ReporterTest {
         verbose.caseOutput("var x_1 = 1;", false);
         verbose.caseOutput("shown", false);
         assertEquals("var x_1 = 1;\nshown\n", normalizedOutput(verboseBuf));
-    }
-
-    @Test
-    void printingReporterSaysWhyALiveCaseStoppedShortWhenVerbose() {
-        ByteArrayOutputStream verboseBuf = new ByteArrayOutputStream();
-        Reporter verbose = Reporter.printing(new PrintStream(verboseBuf, true, StandardCharsets.UTF_8));
-        verbose.runStarted(new Settings().verbosity(Verbosity.DEBUG));
-        verbose.caseFinished(CaseOutcome.INVALID, false);
-        verbose.caseFinished(CaseOutcome.OVERRUN, false);
-        verbose.caseFinished(CaseOutcome.VALID, false);
-        verbose.caseFinished(CaseOutcome.INTERESTING, false);
-        verbose.caseFinished(CaseOutcome.INVALID, true);
-        assertEquals(
-                "Test case stopped: failed assumption\nTest case stopped: out of data\n", normalizedOutput(verboseBuf));
-
-        ByteArrayOutputStream normalBuf = new ByteArrayOutputStream();
-        Reporter normal = Reporter.printing(new PrintStream(normalBuf, true, StandardCharsets.UTF_8));
-        normal.runStarted(new Settings());
-        normal.caseFinished(CaseOutcome.INVALID, false);
-        normal.caseFinished(CaseOutcome.OVERRUN, false);
-        assertEquals("", normalizedOutput(normalBuf));
     }
 
     @Test

@@ -101,7 +101,17 @@ export interface DataSource {
   repeatMore(repeatId: number): boolean;
   /** Report that the iteration just run failed, before the failure is rethrown. */
   repeatFailed(repeatId: number): void;
-  markComplete(status: number, origin: string | null): void;
+  /**
+   * Complete the test case. A failure passes its origin, its one-line
+   * summary and its full detail, each `null` when not wanted; any other
+   * status passes `null` for all three.
+   */
+  markComplete(
+    status: number,
+    origin: string | null,
+    summary: string | null,
+    detail: string | null,
+  ): void;
 
   /** Open a variable pool (see `stateful.Pool`). */
   newPool(): number;
@@ -143,6 +153,14 @@ export interface DataSource {
   stateMachineRuleRejected(machineId: number): void;
   /** Whether invariant `invariantIndex` should run at the current join point. */
   stateMachineShouldCheckInvariant(machineId: number, invariantIndex: number): boolean;
+  /**
+   * Pause fault injection until the matching {@link unpauseFaults}: inside
+   * Antithesis, no fault lands while an invariant declared with
+   * `pauseFaults` runs.
+   */
+  pauseFaults(): void;
+  /** Resume fault injection paused by {@link pauseFaults}. */
+  unpauseFaults(): void;
 
   /** Append a note to this data source's region of the output. */
   note(message: string): void;
@@ -251,7 +269,7 @@ export class TestCase {
 
   /**
    * `emit` is whether this test case's draws and notes are printed: the
-   * engine stamped it for capture, or the run is verbose.
+   * engine wants its output, or it is an explicit example.
    *
    * @internal
    */

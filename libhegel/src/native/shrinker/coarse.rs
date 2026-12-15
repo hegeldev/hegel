@@ -19,7 +19,12 @@ impl<'a> Shrinker<'a> {
     /// they can re-randomise (and thus enlarge) the test case.  Called
     /// from `test_runner.rs` once, before the main `shrink()` loop.
     pub(crate) async fn initial_coarse_reduction(&mut self) -> ShrinkResult<()> {
-        self.reduce_each_alternative().await
+        let previous = self
+            .test_fn
+            .enter_pass("reduce_each_alternative", self.sweep);
+        let result = self.reduce_each_alternative().await;
+        self.test_fn.leave_pass(previous);
+        result
     }
 
     /// Walk small non-negative integer nodes and try to lower them as
@@ -53,7 +58,9 @@ impl<'a> Shrinker<'a> {
                 ChoiceData::Integer(ic.clone(), BigInt::from(0)),
                 zeroed[i].was_forced,
             );
-            let (_, zero_actual, _) = self.run_test_fn(ShrinkRun::Full(&zeroed)).await?;
+            let super::ProbeOutcome {
+                nodes: zero_actual, ..
+            } = self.run_test_fn(ShrinkRun::Full(&zeroed)).await?;
             let shape_changed = zero_actual.len() != self.current_nodes.len()
                 || (i + 1..self.current_nodes.len()).any(|j| {
                     j >= zero_actual.len()

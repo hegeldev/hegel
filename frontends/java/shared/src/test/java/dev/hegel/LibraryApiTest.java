@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -30,7 +31,7 @@ class LibraryApiTest {
                 tc -> {
                     int x = tc.draw(integers().min(0).max(1000), "x");
                     tc.note("observed x=" + x);
-                    if (tc.isFinal()) {
+                    if (tc.wantsOutput()) {
                         finals.incrementAndGet();
                     }
                     assertTrue(x <= 10, "x was too big: " + x);
@@ -78,7 +79,7 @@ class LibraryApiTest {
         RunReport report = Hegel.run(
                 tc -> {
                     int x = tc.draw(integers().min(0).max(100));
-                    if (tc.isFinal()) {
+                    if (tc.wantsOutput()) {
                         finals.incrementAndGet();
                     }
                     assertTrue(x >= 0);
@@ -132,6 +133,91 @@ class LibraryApiTest {
         assertEquals(
                 List.of("var p_1 = pair(" + shrunk[0] + ", " + shrunk[1] + ");"),
                 report.failures().get(0).output());
+    }
+
+    private static List<String> streamedEvents(Verbosity verbosity) {
+        List<String> events = new ArrayList<>();
+        Reporter recording = new Reporter() {
+            @Override
+            public void engineOutput(String line) {
+                events.add("engine:" + line);
+            }
+
+            @Override
+            public void caseFinished(CaseOutcome outcome, boolean finalReplay) {
+                if (!finalReplay) {
+                    events.add("finished:" + outcome);
+                }
+            }
+        };
+        RunReport report = Hegel.run(
+                tc -> {
+                    int x = tc.draw(integers().min(0).max(1000), "x");
+                    tc.assume(x % 7 != 3);
+                    assertTrue(x <= 10, "x was too big: " + x);
+                },
+                QUIET.verbosity(verbosity),
+                recording);
+        assertEquals(RunStatus.FAILED, report.status());
+        return events;
+    }
+
+    @Test
+    void verboseRunsStreamTheSummaryAndStopLinesOfEachCase() {
+        List<String> events = streamedEvents(Verbosity.VERBOSE);
+
+        int invalid = events.indexOf("finished:INVALID");
+        assertTrue(invalid > 0, events.toString());
+        assertEquals("engine:Test case stopped: failed assumption", events.get(invalid - 1));
+
+        int interesting = events.indexOf("finished:INTERESTING");
+        assertTrue(interesting > 1, events.toString());
+        String summary = events.get(interesting - 1);
+        assertTrue(
+                summary.matches("engine:\\S+\\.java:\\d+: org\\.opentest4j\\.AssertionFailedError:"
+                        + " x was too big: \\d+ ==> expected: <true> but was: <false>"),
+                summary);
+        assertTrue(events.get(interesting - 2).matches("engine:var x_1 = \\d+;"), events.toString());
+    }
+
+    @Test
+    void debugRunsStreamTheStackTraceOfEachFailingCase() {
+        List<String> events = streamedEvents(Verbosity.DEBUG);
+
+        int interesting = events.indexOf("finished:INTERESTING");
+        assertTrue(interesting > 0, events.toString());
+        int line = interesting - 1;
+        while (events.get(line).startsWith("engine:\tat ")) {
+            line--;
+        }
+        assertTrue(interesting - line > 1, events.toString());
+        assertTrue(
+                events.get(line).startsWith("engine:org.opentest4j.AssertionFailedError: x was too big"),
+                events.toString());
+        assertTrue(events.get(line - 1).matches("engine:var x_1 = \\d+;"), events.toString());
+    }
+
+    @Test
+    void quietRunsReportTheShrunkCounterexampleWithoutAnEngineReport() {
+        AtomicInteger finals = new AtomicInteger();
+        RunReport report = Hegel.run(
+                tc -> {
+                    int x = tc.draw(integers().min(0).max(1000), "x");
+                    if (tc.wantsOutput()) {
+                        finals.incrementAndGet();
+                    }
+                    assertTrue(x <= 10, "x was too big: " + x);
+                },
+                QUIET.verbosity(Verbosity.QUIET),
+                Reporter.silent());
+        assertEquals(RunStatus.FAILED, report.status());
+        Failure f = report.failures().get(0);
+        assertTrue(
+                f.exception().getMessage().contains("x was too big: 11"),
+                f.exception().getMessage());
+        assertEquals(Map.of("x_1", 11), f.draws());
+        assertEquals(null, f.diagnostic());
+        assertTrue(finals.get() >= 1, "stamped cases: " + finals.get());
     }
 
     @Test

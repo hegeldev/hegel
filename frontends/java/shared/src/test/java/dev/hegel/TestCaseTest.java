@@ -22,21 +22,20 @@ class TestCaseTest {
         TestCase tc = newCase(fake, true);
         tc.draw(constant(1), "x");
         tc.draw(constant(2));
-        assertEquals(List.of("var x_1 = 1;", "var draw_1 = 2;"), tc.output());
-        // The case fetched one printer for its draws and freed it; output() read the document
-        // through a second root printer, also freed.
+        assertEquals(List.of("var x_1 = 1;", "var draw_1 = 2;"), fake.output());
+        tc.releaseAll();
         assertEquals(List.copyOf(fake.printerOwners.keySet()), fake.freedPrinters);
-        assertEquals(2, fake.freedPrinters.size());
+        assertEquals(1, fake.freedPrinters.size());
     }
 
     @Test
     void nothingIsPrintedWhenTheCaseIsNeitherCapturedNorVerbose() {
         FakeLibhegel fake = new FakeLibhegel();
         TestCase tc = newCase(fake, false);
-        assertFalse(tc.isFinal());
+        assertFalse(tc.wantsOutput());
         assertEquals(5, tc.draw(constant(5), "x"));
         tc.note("nope");
-        assertEquals(List.of(), tc.output());
+        assertEquals(List.of(), fake.output());
         assertTrue(tc.draws().isEmpty());
         assertTrue(fake.notes.isEmpty());
         assertTrue(fake.printerOwners.isEmpty());
@@ -44,7 +43,8 @@ class TestCaseTest {
 
     @Test
     void nestedDrawsAreNotPrinted() {
-        TestCase tc = newCase(new FakeLibhegel(), true);
+        FakeLibhegel fake = new FakeLibhegel();
+        TestCase tc = newCase(fake, true);
         Generator<Integer> nested = new Generator<>() {
             @Override
             public Integer doDraw(TestCase inner) {
@@ -53,7 +53,7 @@ class TestCaseTest {
             }
         };
         tc.draw(nested.printAsRepr(), "top");
-        assertEquals(List.of("var top_1 = 11;"), tc.output());
+        assertEquals(List.of("var top_1 = 11;"), fake.output());
         assertEquals(Map.of("top_1", 11), tc.draws());
     }
 
@@ -63,24 +63,26 @@ class TestCaseTest {
         TestCase tc = newCase(fake, true);
         tc.note("hello\nworld");
         assertEquals(List.of("hello\nworld"), fake.notes);
-        assertEquals(List.of("hello", "world"), tc.output());
+        assertEquals(List.of("hello", "world"), fake.output());
     }
 
     @Test
     void capturedCaseRecordsDrawsInOrder() {
-        TestCase tc = newCase(new FakeLibhegel(), true);
-        assertTrue(tc.isFinal());
+        FakeLibhegel fake = new FakeLibhegel();
+        TestCase tc = newCase(fake, true);
+        assertTrue(tc.wantsOutput());
         tc.draw(constant(1), "x");
         tc.note("first");
         tc.draw(constant(2));
         assertEquals(List.of("x_1", "draw_1"), List.copyOf(tc.draws().keySet()));
         assertEquals(Map.of("x_1", 1, "draw_1", 2), tc.draws());
-        assertEquals(List.of("var x_1 = 1;", "first", "var draw_1 = 2;"), tc.output());
+        assertEquals(List.of("var x_1 = 1;", "first", "var draw_1 = 2;"), fake.output());
     }
 
     @Test
     void everyUseOfANameIsNumberedInTurn() {
-        TestCase tc = newCase(new FakeLibhegel(), true);
+        FakeLibhegel fake = new FakeLibhegel();
+        TestCase tc = newCase(fake, true);
         for (int i = 1; i <= 3; i++) {
             tc.draw(constant(i), "x");
         }
@@ -91,12 +93,13 @@ class TestCaseTest {
                 List.copyOf(tc.draws().keySet()));
         assertEquals(
                 List.of("var x_1 = 1;", "var x_2 = 2;", "var x_3 = 3;", "var draw_1 = 8;", "var draw_2 = 9;"),
-                tc.output());
+                fake.output());
     }
 
     @Test
     void notesMadeMidDrawFollowTheDrawLine() {
-        TestCase tc = newCase(new FakeLibhegel(), true);
+        FakeLibhegel fake = new FakeLibhegel();
+        TestCase tc = newCase(fake, true);
         Generator<Integer> noisy = new Generator<>() {
             @Override
             public Integer doDraw(TestCase inner) {
@@ -107,12 +110,13 @@ class TestCaseTest {
         tc.note("before");
         tc.draw(noisy.printAsRepr(), "v");
         tc.note("after");
-        assertEquals(List.of("before", "var v_1 = 7;", "inside", "after"), tc.output());
+        assertEquals(List.of("before", "var v_1 = 7;", "inside", "after"), fake.output());
     }
 
     @Test
     void aFailingDrawPrintsNothingButKeepsItsNotes() {
-        TestCase tc = newCase(new FakeLibhegel(), true);
+        FakeLibhegel fake = new FakeLibhegel();
+        TestCase tc = newCase(fake, true);
         Generator<Integer> failing = new Generator<>() {
             @Override
             public Integer doDraw(TestCase inner) {
@@ -121,31 +125,27 @@ class TestCaseTest {
             }
         };
         assertThrows(IllegalStateException.class, () -> tc.draw(failing.printAsRepr(), "v"));
-        assertEquals(List.of("about to fail"), tc.output());
+        assertEquals(List.of("about to fail"), fake.output());
         assertTrue(tc.draws().isEmpty());
     }
 
     @Test
     void verboseCasesPrintWithoutRecording() {
-        TestCase tc = new TestCase(new LiveDataSource(new FakeLibhegel(), FakeLibhegel.TC), false, true);
-        assertFalse(tc.isFinal());
+        FakeLibhegel fake = new FakeLibhegel();
+        TestCase tc = new TestCase(new LiveDataSource(fake, FakeLibhegel.TC), false, true);
+        assertFalse(tc.wantsOutput());
         tc.draw(constant(1), "x");
         tc.note("n");
-        assertEquals(List.of("var x_1 = 1;", "n"), tc.output());
+        assertEquals(List.of("var x_1 = 1;", "n"), fake.output());
         assertTrue(tc.draws().isEmpty());
-    }
-
-    @Test
-    void anEmptyDocumentHasNoLines() {
-        assertEquals(List.of(), newCase(new FakeLibhegel(), true).output());
     }
 
     @Test
     void anUnreadableDocumentIsABindingError() {
         FakeLibhegel fake = new FakeLibhegel();
         fake.printerValueRc = Abi.E_INVALID_ARG;
-        TestCase tc = newCase(fake, true);
-        HegelException e = assertThrows(HegelException.class, tc::output);
+        PrettyPrinter printer = new LiveDataSource(fake, FakeLibhegel.TC).printer(new PrettyPrinter.Regions());
+        HegelException e = assertThrows(HegelException.class, printer::read);
         assertTrue(e.getMessage().contains("hegel_printer_value failed"), e.getMessage());
     }
 
@@ -171,7 +171,7 @@ class TestCaseTest {
                         "  inner",
                         "}",
                         "var x_2 = 4;"),
-                tc.output());
+                fake.output());
         assertEquals(Map.of("x_1", 1, "x_1_2", 2, "x_2", 3, "x_2_2", 4), tc.draws());
         assertEquals(List.of(FakeLibhegel.BLOCK_BASE), fake.freedBlocks);
         tc.releaseAll();

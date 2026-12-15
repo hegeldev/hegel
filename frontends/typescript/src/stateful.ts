@@ -65,13 +65,18 @@
  * overlap in time, and the Rust, Python, C++, Java and OCaml frontends are
  * where concurrency bugs are hunted.
  *
- * Every invariant is checked on the initial state and on the final state. In
- * between, invariants are *sampled*: each is checked after any given step
- * with probability `1 / stepCount`, so its expected cost per test case stays
- * constant as the step count grows. Mark an invariant
- * `{ check, alwaysCheck: true }` to check it after every step instead — for
- * invariants that must observe every intermediate state, or that mutate the
+ * Every invariant is checked on the initial and final state. Hegel samples
+ * invariants at intermediate steps. Mark an invariant
+ * `{ check, alwaysCheck: true }` to check it after every step. Use this for
+ * invariants that must observe every intermediate state or that mutate the
  * state when checked.
+ *
+ * An invariant marked `{ check, pauseFaults: true }` asks the engine to pause
+ * fault injection while it runs: inside [Antithesis](https://antithesis.com/),
+ * no fault lands in the middle of the check, so the invariant observes the
+ * system under test as it is rather than as a fault left it. Faults resume
+ * as soon as the check returns or throws. The option is accepted on every
+ * host; outside Antithesis it has no effect.
  *
  * # Assumptions in rules
  *
@@ -144,6 +149,12 @@ export interface InvariantOptions<S> {
    * module documentation for when to use this.
    */
   alwaysCheck?: boolean;
+  /**
+   * Pause fault injection for the duration of each check (default `false`):
+   * inside Antithesis, no fault lands while this invariant runs. See the
+   * module documentation.
+   */
+  pauseFaults?: boolean;
 }
 
 /**
@@ -171,8 +182,7 @@ export interface RunOptions {
    * The target number of steps per test case (default
    * {@link DEFAULT_STEP_COUNT}): every test case runs at least one step and
    * at most this many; most run exactly this many, and the shrinker is free
-   * to shorten a failing one. Each sampled invariant is checked after any
-   * given step with probability `1 / stepCount`. Must be at least 1.
+   * to shorten a failing one. Must be at least 1.
    */
   stepCount?: number;
 }
@@ -383,6 +393,7 @@ interface NamedInvariant<S> {
   name: string;
   check: InvariantCheck<S>;
   alwaysCheck: boolean;
+  pauseFaults: boolean;
 }
 
 function namedRules<S>(rules: Record<string, Rule<S>>): NamedRule<S>[] {
@@ -402,8 +413,13 @@ function namedInvariants<S>(
 ): NamedInvariant<S>[] {
   return Object.entries(invariants ?? {}).map(([name, invariant]) =>
     typeof invariant === "function"
-      ? { name, check: invariant, alwaysCheck: false }
-      : { name, check: invariant.check, alwaysCheck: invariant.alwaysCheck ?? false },
+      ? { name, check: invariant, alwaysCheck: false, pauseFaults: false }
+      : {
+          name,
+          check: invariant.check,
+          alwaysCheck: invariant.alwaysCheck ?? false,
+          pauseFaults: invariant.pauseFaults ?? false,
+        },
   );
 }
 
@@ -446,9 +462,15 @@ function* machineSteps<S>(
       if (sample && !dataSource.stateMachineShouldCheckInvariant(machineId, i)) {
         continue;
       }
-      const { name, check } = invariants[i];
+      const { name, check, pauseFaults } = invariants[i];
       const invariantTc = tc.child(2);
-      const outcome = yield () => check(invariantTc, state);
+      let outcome: Outcome;
+      if (pauseFaults) dataSource.pauseFaults();
+      try {
+        outcome = yield () => check(invariantTc, state);
+      } finally {
+        if (pauseFaults) dataSource.unpauseFaults();
+      }
       if (!outcome.ok) {
         noteFailure(outcome.error, `Invariant ${name} failed:`);
         throw outcome.error;

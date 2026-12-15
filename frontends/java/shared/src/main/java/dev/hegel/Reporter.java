@@ -16,8 +16,8 @@ import java.io.PrintStream;
  * <p>Every method has a no-op default, so an implementation overrides only what it needs. Callbacks
  * are invoked on the thread that drives the run, in this order: {@link #runStarted}, then for each
  * case the engine runs {@link #caseStarted} / {@link #caseFinished} (with {@link #engineOutput}
- * lines interleaved as the engine emits them, and the case's rendered {@link #caseOutput} lines
- * just before {@link #caseFinished} when the run is {@linkplain Verbosity#VERBOSE verbose}); on a
+ * lines interleaved as the engine emits them: when the run is {@linkplain Verbosity#VERBOSE
+ * verbose}, the case's rendered output just before {@link #caseFinished}); on a
  * failed run {@link #failuresFound}, then for each distinct counterexample the replay of its
  * captured report ({@link #caseStarted} with {@code finalReplay = true}, the {@link #caseOutput}
  * lines rendered on the failing execution the engine stamped for capture, {@link #caseFinished})
@@ -34,7 +34,11 @@ public interface Reporter {
 
     /**
      * One line of engine output: progress at higher {@link Verbosity} levels, health-check notices,
-     * shrinker traces. Lines arrive without a trailing newline.
+     * shrinker traces, and on a {@linkplain Verbosity#VERBOSE verbose} run a one-line summary of
+     * each failing case (its exception and the line of the test it was thrown from, after its draws
+     * and notes, before {@link #caseFinished}; at {@link Verbosity#DEBUG} its full stack trace
+     * instead) and a {@code Test case stopped: ...} line for each case rejected by an assumption or
+     * out of data. Lines arrive without a trailing newline.
      *
      * @param line the line
      */
@@ -57,7 +61,8 @@ public interface Reporter {
      * TestCase#note(String) notes}, and a stateful machine's steps, laid out by the engine — long
      * values broken over several lines, a concurrent worker's lines stamped {@code [worker N
      * +X.XXXms]}. Called for the replay of a reported counterexample's capture, and, when the run's
-     * {@link Verbosity} is {@code VERBOSE} or higher, for every case once its body has finished.
+     * {@link Verbosity} is {@code VERBOSE} or higher, for every explicit example once its body has
+     * finished; the engine prints a generated case's output itself, through {@link #engineOutput}.
      * Lines arrive without a trailing newline.
      *
      * @param line the line
@@ -116,11 +121,12 @@ public interface Reporter {
 
     /**
      * A reporter that ignores everything. Pair it with {@link Hegel#run} to consume the {@link
-     * RunReport} programmatically.
+     * RunReport} programmatically. The run gets no output destination, so the engine renders
+     * nothing for it whatever the run's {@link Verbosity}.
      *
      * @return a no-op reporter
      */
     static Reporter silent() {
-        return new Reporter() {};
+        return SilentReporter.INSTANCE;
     }
 }

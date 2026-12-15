@@ -10,6 +10,10 @@ import dev.hegel.TestCase;
 public final class BooleanGenerator extends ValueGenerator<Boolean> {
     private final double p;
 
+    public BooleanGenerator() {
+        this(0.5);
+    }
+
     /**
      * @param p the probability of {@code true}, in {@code [0, 1]}
      */

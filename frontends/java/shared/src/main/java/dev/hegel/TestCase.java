@@ -1,7 +1,10 @@
 package dev.hegel;
 
+import dev.hegel.lowlevel.Libhegel;
 import dev.hegel.lowlevel.LibhegelException;
 import java.math.BigInteger;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -22,8 +25,8 @@ import java.util.function.Supplier;
  * {@link #draw(Generator)}, reject uninteresting inputs with {@link #assume(boolean)}, attach debug
  * context with {@link #note(String)}, and guide the search with {@link #target(double)}.
  *
- * <p>On an execution the engine stamped for capture ({@link #isFinal()}) — the final replay of a
- * minimal failing example among them — and on every execution of a {@linkplain Verbosity#VERBOSE
+ * <p>On an execution whose output the engine will use — the final replay of a minimal failing
+ * example among them, and every execution of a {@linkplain Verbosity#VERBOSE
  * verbose} run, each top-level {@code draw} is printed as {@code var x_1 = 42;} and each note as its
  * text into the engine's document for the case, which lays out long values over several lines and
  * attributes concurrent workers' lines. The generator prints the value as it draws it (see {@link
@@ -220,37 +223,8 @@ public final class TestCase {
         }
     }
 
-    /**
-     * The case's rendered output, one entry per line: every draw and note printed through any of
-     * its handles, laid out by the engine. Reading seals the document, so this is called once, on
-     * the root handle, after the body has finished. Empty when nothing was printed (the execution
-     * was neither stamped for capture nor verbose).
-     */
-    List<String> output() {
-        closePrinter();
-        if (!shared.emits) {
-            return List.of();
-        }
-        PrettyPrinter root = source.printer(shared.regions);
-        try {
-            return root.read().lines().toList();
-        } finally {
-            root.free();
-        }
-    }
-
-    /**
-     * Whether the engine stamped this execution as one a failure report can be built from — the
-     * final replay of a minimal counterexample (or of a {@link Settings#reproduceFailure(String...)}
-     * blob), the replays that confirm a discovered failure — as opposed to one of the many cases it
-     * runs while generating and shrinking. Draws and notes are recorded only on a stamped
-     * execution (or on every execution of a verbose run), and reported only if it fails and the
-     * engine reports that failure; a test body can use this to do its own expensive diagnostics
-     * only where they may be seen.
-     *
-     * @return {@code true} on an execution stamped for capture
-     */
-    public boolean isFinal() {
+    /** Whether the engine will use this execution's output. */
+    boolean wantsOutput() {
         return shared.captured;
     }
 
@@ -647,18 +621,125 @@ public final class TestCase {
     }
 
     /** @hidden */
-    public LocalDate generateDate(LocalDate min, LocalDate max) {
-        return source.generateDate(min, max);
+    public LocalDate generateDate(LocalDate min, LocalDate max, SpecHandle options) {
+        return source.generateDate(min, max, options);
     }
 
     /** @hidden */
-    public LocalTime generateTime(LocalTime min, LocalTime max) {
-        return source.generateTime(min, max);
+    public LocalTime generateTime(LocalTime min, LocalTime max, int precision) {
+        return source.generateTime(min, max, precision);
     }
 
     /** @hidden */
-    public LocalDateTime generateDatetime(LocalDateTime min, LocalDateTime max) {
-        return source.generateDatetime(min, max);
+    public LocalDateTime generateDatetime(LocalDateTime min, LocalDateTime max, int precision) {
+        return source.generateDatetime(min, max, precision);
+    }
+
+    /** @hidden */
+    public Instant generateTimestamp(Instant min, Instant max, int precision) {
+        return source.generateTimestamp(min, max, precision);
+    }
+
+    /** @hidden */
+    public int generateOffset(int minSeconds, int maxSeconds, int granularity) {
+        return source.generateOffset(minSeconds, maxSeconds, granularity);
+    }
+
+    /** @hidden */
+    public Duration generateDuration(Duration min, Duration max, int precision) {
+        return source.generateDuration(min, max, precision);
+    }
+
+    /** @hidden */
+    public void validateDate(LocalDate min, LocalDate max, SpecHandle options) {
+        source.validateDate(min, max, options);
+    }
+
+    /** @hidden */
+    public void validateTime(LocalTime min, LocalTime max, int precision) {
+        source.validateTime(min, max, precision);
+    }
+
+    /** @hidden */
+    public void validateDatetime(LocalDateTime min, LocalDateTime max, int precision) {
+        source.validateDatetime(min, max, precision);
+    }
+
+    /** @hidden */
+    public void validateTimestamp(Instant min, Instant max, int precision) {
+        source.validateTimestamp(min, max, precision);
+    }
+
+    /** @hidden */
+    public void validateOffset(int minSeconds, int maxSeconds, int granularity) {
+        source.validateOffset(minSeconds, maxSeconds, granularity);
+    }
+
+    /** @hidden */
+    public void validateDuration(Duration min, Duration max, int precision) {
+        source.validateDuration(min, max, precision);
+    }
+
+    /** @hidden */
+    public String generateTimezone(SpecHandle spec) {
+        return source.generateTimezone(spec);
+    }
+
+    /** @hidden */
+    public Libhegel.ZonedDatetime generateZonedDatetime(SpecHandle tzSpec, SpecHandle zonedSpec) {
+        return source.generateZonedDatetime(tzSpec, zonedSpec);
+    }
+
+    /** @hidden */
+    public Libhegel.ZonedDatetime generateZonedDatetimeForZone(long zoneSource, String name, SpecHandle zonedSpec) {
+        return source.generateZonedDatetimeForZone(zoneSource, name, zonedSpec);
+    }
+
+    /** @hidden */
+    public long[] generateSpan(SpecHandle spec) {
+        return source.generateSpan(spec);
+    }
+
+    /** @hidden */
+    public SpecHandle dateOptions(int weekdayMask, int monthMask) {
+        return source.dateOptions(weekdayMask, monthMask);
+    }
+
+    /** @hidden */
+    public SpecHandle timezoneSpec(List<String> names, boolean links, boolean legacy, long zoneSource) {
+        return source.timezoneSpec(names, links, legacy, zoneSource);
+    }
+
+    /** @hidden */
+    public SpecHandle zonedSpec(
+            LocalDateTime civilMin,
+            LocalDateTime civilMax,
+            Instant instantMin,
+            Instant instantMax,
+            int precision,
+            int imaginary,
+            int ambiguous) {
+        return source.zonedSpec(civilMin, civilMax, instantMin, instantMax, precision, imaginary, ambiguous);
+    }
+
+    /** @hidden */
+    public SpecHandle spanSpec(int[] units, long[] mins, long[] maxs, int sign) {
+        return source.spanSpec(units, mins, maxs, sign);
+    }
+
+    /** @hidden */
+    public boolean ownsSpec(SpecHandle spec) {
+        return source.ownsSpec(spec);
+    }
+
+    /** @hidden */
+    public Libhegel.TimezoneInfo timezoneInfo(long zoneSource, String name) {
+        return source.timezoneInfo(zoneSource, name);
+    }
+
+    /** @hidden */
+    public Libhegel binding() {
+        return source.binding();
     }
 
     /** @hidden */
@@ -877,8 +958,8 @@ public final class TestCase {
         return source.stateMachineStart(stateMachineId);
     }
 
-    long stateMachineNextGroup(long stateMachineId) {
-        return source.stateMachineNextGroup(stateMachineId);
+    long stateMachineNextGroup(long stateMachineId, long[] outConcurrency) {
+        return source.stateMachineNextGroup(stateMachineId, outConcurrency);
     }
 
     long stateMachineNextRule(long stateMachineId, long workerIndex) {
@@ -902,12 +983,20 @@ public final class TestCase {
         source.releaseThreadContext();
     }
 
+    void pauseFaults() {
+        source.pauseFaults();
+    }
+
+    void unpauseFaults() {
+        source.unpauseFaults();
+    }
+
     /** Whether the engine has concluded this case (overrun or invalid), so its body must unwind. */
     boolean isAborted() {
         return source.isAborted();
     }
 
-    /** The top-level draws recorded on a captured execution, in draw order. */
+    /** The top-level draws recorded on an execution whose output was wanted, in draw order. */
     Map<String, Object> draws() {
         return shared.draws();
     }

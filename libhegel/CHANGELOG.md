@@ -1,5 +1,180 @@
 # Changelog
 
+## 0.53.6 - 2026-12-14
+
+This patch adds per-test-case JSON observations and end-of-run statistics.
+Turn on the new `observability` setting (`hegel_settings_set_observability`,
+`observability = "default"` in `hegel.toml`, or `HEGEL_OBSERVABILITY=1`) to write
+dated JSON Lines files under `.hegel/observed/`, or give it a directory
+instead (`observability = "records"`, or `HEGEL_OBSERVABILITY=records`) to
+write them there. Register a callback with
+`hegel_run_set_observability_callback` to receive records in memory.
+Use `hegel_add_observability_callback` to listen across runs on the current
+thread or all threads. Listeners receive the same records as files and
+per-run callbacks, including the shrinker’s verdict when the run advances.
+
+By default the engine records the generate and target phases.
+The `observability_phases` setting (`hegel_settings_set_observability_phases`,
+or `HEGEL_OBSERVABILITY_PHASES`) takes the same phase names as `phases` to
+choose others. Each reproduced final failure gets a separate record with
+`how_generated` set to `minimal failing test case` and a null phase, regardless
+of the selected phases. It does not count toward the statistics. Other
+replays and blob reproductions are excluded.
+
+A shrink-phase record names the shrink pass invocation that ran it in
+`metadata.shrink`: the pass, its sweep, an invocation number counting pass
+invocations in order, and a candidate number within that invocation. It also
+says whether the candidate was a full choice sequence or a prefix the test
+extended (`kind`), whether the test's choices drifted from the candidate
+(`misaligned`), and whether the shrinker adopted the result (`accepted`).
+`hegel_test_case_wants_observation` tells a frontend whether to send a test
+case's arguments and optional `generate:<name>` timings.
+Cases excluded by the phase filter require no observation data.
+
+Set `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES=1` to include choice nodes
+and spans in observed cases. Any other value leaves them disabled.
+
+The printed `show_statistics` report and the final observability summary now
+share phase runtimes, case counts, events, nondeterminism replay counts,
+shrink results, target scores and the reason the run stopped. A phase reports
+time spent drawing data only when every case supplied a draw timing.
+
+## 0.53.5 - 2026-12-08
+
+This patch fixes `show_statistics` so the nondeterministic handling line only appears when the run used nondeterministic handling.
+
+Unsatisfiable run errors now include the test function's name when the frontend supplies a test location.
+
+## 0.53.4 - 2026-12-07
+
+This patch stops the values of span labels from changing what a seed generates ([#127](https://github.com/hegeldev/hegel/issues/127)). When generation mutates a test case by copying one span's choices over another span with the same label, it chose which label to work on in an order that followed the labels' hashes. A frontend derives labels from names, so renaming a type or a composite generator, or in Rust reformatting the body of a `compose!`, gave a seeded run different test cases. The labels are now taken in the order they first appear in the test case.
+
+The test cases a given seed generates change once with this release.
+
+## 0.53.3 - 2026-12-01
+
+This patch fixes a wrong bounds check in `hegel_generate_float` which failed with an internal error on the range `[0.0,-0.0]`. It is now rejected with `HEGEL_E_INVALID_ARG`.
+
+## 0.53.2 - 2026-11-24
+
+This patch makes shrinking run the test function much less often. The mutation shrink pass now gives up on a candidate after five of its random continuations in a row run out of data.
+
+## 0.53.1 - 2026-11-20
+
+This patch sets a lower bound of 1% for the probability of checking a sampled invariant. Previously, the probability was always
+1 / step_count, so using a very large step count, such as in Antithesis, meant sampled invariants almost never ran.
+
+## 0.53.0 - 2026-11-19
+
+This release changes the signatures of `hegel_generate_time`, `hegel_generate_datetime` and `hegel_generate_date`. The first two take a `precision` argument, a `hegel_precision_t` from `HEGEL_PRECISION_NANOSECONDS` to `HEGEL_PRECISION_HOURS`, and draw a time of day that is a whole number of those units, so a frontend whose type holds microseconds or milliseconds draws exactly the values it can hold instead of truncating afterwards. `hegel_generate_date` takes a `hegel_date_options_t` handle, which may be NULL, from `hegel_date_options_new`, with `hegel_date_options_set_weekdays` and `hegel_date_options_set_months` restricting the draw to a bit set of weekdays or months (a drawn day is moved to the nearest allowed day inside the bounds rather than rejected, and bounds holding no allowed day are an argument error); release it with `hegel_date_options_free`.
+
+```c
+// before
+hegel_generate_time(ctx, tc, min, max, &out);
+hegel_generate_datetime(ctx, tc, min, max, &out);
+hegel_generate_date(ctx, tc, min, max, &out);
+
+// after
+hegel_generate_time(ctx, tc, min, max, HEGEL_PRECISION_NANOSECONDS, &out);
+hegel_generate_datetime(ctx, tc, min, max, HEGEL_PRECISION_NANOSECONDS, &out);
+hegel_generate_date(ctx, tc, min, max, NULL, &out);
+```
+
+Passing `HEGEL_PRECISION_NANOSECONDS` and `NULL` draws from the same set of values as before. Which of them a short run reaches has changed: the date and time draws now target the calendar's own interesting values in one draw of twenty on average, so the leap days nearest the bounds, the year boundaries, the 2038 and 2106 overflow days, ISO week 53 and the last nanosecond of a day are reached by a short run.
+
+It also bundles the IANA time zone database and adds draws of every date and time value the frontends had been building for themselves:
+
+`hegel_tzdb_version(ctx, out_version)` reports the IANA release bundled in libhegel, such as `"2026e"`, as a static string. The bundled database is what every zone draw and query reads until a zone source (described at the end of these notes) is set, and it stays the source of the zones' shrink order and feature tags after that.
+
+`hegel_timezone_resolve(ctx, name, civil, out)`, `hegel_timezone_offset_at(ctx, name, timestamp, out)` and `hegel_timezone_info(ctx, name, out)` query the process's default zone source, which is the bundled database unless `hegel_set_default_zone_source` changed it: the first classifies a wall-clock time in a zone as unique, in a gap or in a fold (`hegel_timezone_kind_t`), with the offsets on either side and the instant it resolves to under the usual rule (a gap time read with the pre-transition offset, the earlier instant of a fold); the second reports the offset, DST flag and abbreviation in force at an instant; the third says whether a name is known, which primary zone it resolves to, its shrink rank and its feature tags as `HEGEL_TIMEZONE_TAG_*` bits. Names are matched exactly as the zone source spells them (the bundled database as IANA does), with `Etc/Unknown` as the zone whose offset is unknown. These are queries rather than draws, so a frontend can check a generated value without a capable native date library.
+
+`hegel_generate_timezone(ctx, tc, spec, out_result)` draws a time zone name from a `hegel_timezone_spec_t`, a handle made by `hegel_timezone_spec_new` and released with `hegel_timezone_spec_free`: by default every name of the zone source with links such as `Asia/Calcutta` included and legacy names such as `EST5EDT` excluded, or an explicit list set with `hegel_timezone_spec_set_names`, with `hegel_timezone_spec_set_links`, `hegel_timezone_spec_set_legacy` and `hegel_timezone_spec_set_unknown` switching the link and legacy names and `Etc/Unknown`, and `hegel_timezone_spec_set_opaque` admitting a listed name the zone source lacks as a zone the frontend evaluates itself. The setters can be called in any order: each reports only a bad argument of its own, and `hegel_timezone_spec_validate` reports what a draw from the spec as it stands would reject, such as a listed name the zone source lacks, so a frontend can report a bad generator where it is built rather than at its first draw. Half the draws are uniform over the allowed names and half weighted by the zones' feature tags, so a zone with a rare feature is drawn at a rate a short run reaches. The name is stored in the choice sequence and the database as written, so a saved failure means the same zone on every machine. A name shrinks down the rank ladder `hegel_timezone_info` reports, to `UTC` when it is allowed: real zones with a whole-hour offset and at most a simple daylight-saving rule come first, then the other real zones, then the `Etc/GMT` family and last the legacy names, so a failure shrinks to a zone a reader recognises; a stored name the spec no longer allows replays as the lowest-ranked allowed one.
+
+`hegel_generate_zoned_datetime(ctx, tc, tz_spec, zoned_spec, out_value, out_zone)` draws a zone from a time zone spec and a wall-clock time in it within the bounds of a `hegel_zoned_spec_t`, a handle made by `hegel_zoned_spec_new` and released with `hegel_zoned_spec_free`, reporting in a `hegel_zoned_datetime_t` the civil fields, the offset, whether the wall time is unique, skipped or repeated with the offsets on either side, the fold and the instant. `hegel_zoned_spec_set_civil_bounds` and `hegel_zoned_spec_set_instant_bounds` bound the draw on the wall clock or the instant (a spec given both is an argument error, which `hegel_zoned_spec_validate` and every draw report), `hegel_zoned_spec_set_precision` sets the unit the time of day is counted in, `hegel_zoned_spec_set_imaginary` chooses whether a skipped wall time is reported or moved to the first wall time after the gap, and `hegel_zoned_spec_set_ambiguous` chooses whether a repeated wall time means either instant, decided by a drawn fold, or always the earlier or the later. One draw in twenty on average targets a transition of the zone, so gap times, both folds and the exact boundary instants are reached; a value shrinks down the zone ladder and then toward 2000-01-01T00:00 within the bounds. A drawn zone with no value in the bounds rejects the test case with `HEGEL_E_ASSUME`, and bounds in which no allowed zone has a value are an argument error. Bounds that hold no value at the precision whatever the zone (civil bounds with no wall time at it, or instant bounds with no instant at a precision of a second or finer, such as 1 ns to 999 ns at microseconds) are an argument error that `hegel_zoned_spec_validate` reports too.
+
+`hegel_generate_zoned_datetime_for_zone(ctx, tc, source, name, zoned_spec, out_value)` makes the same draw in a zone the caller names, resolved against `source` or, when that is NULL, the default zone source. It records what `hegel_generate_zoned_datetime` records after its zone, so a frontend that cannot be called back while the engine draws can draw the name with `hegel_generate_timezone`, supply that zone's data, and then draw the value, and a frontend whose user fixed the zone need not build a one-name spec.
+
+`hegel_generate_timestamp(ctx, tc, min, max, precision, out)` draws an instant as a `hegel_timestamp_t` of seconds since the Unix epoch and nanoseconds, within the civil range of years ±999,999, shrinking toward 2000-01-01T00:00:00Z and targeting the Unix epoch, the 32-bit and 64-bit boundaries, the leap-second boundaries and the transitions of every bundled zone.
+
+`hegel_generate_offset(ctx, tc, min_seconds, max_seconds, granularity, allow_unknown, out)` draws a UTC offset as a `hegel_offset_t` within ±25:59:59 that is a whole number of hours, quarter-hours, minutes or seconds (`hegel_offset_granularity_t`), shrinking toward zero and targeting the offsets any bundled zone has ever used, so `+05:45`, `+12:45` and `-00:44:30` appear. With `allow_unknown` the draw can yield the unknown offset (RFC 3339's `-00:00`), reported with `known` false, which shrinks to a known one.
+
+`hegel_generate_duration(ctx, tc, min, max, precision, out)` draws a signed duration as a `hegel_duration_t` of `i64` seconds and nanoseconds of the same sign, shrinking toward zero.
+
+`hegel_generate_span(ctx, tc, spec, out)` draws a calendar span, a `hegel_span_t` with a value for each of years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds and nanoseconds, from a `hegel_span_spec_t` built with `hegel_span_spec_new`, `hegel_span_spec_set_unit_bounds` for each unit to enable and `hegel_span_spec_set_sign` (in either order, with `hegel_span_spec_validate` reporting a spec no draw could satisfy), which picks one sign for every unit (`HEGEL_SPAN_SIGN_UNIFORM`, as a jiff `Span` or Temporal `Duration`), a sign per unit (`HEGEL_SPAN_SIGN_MIXED`, as a java `Period`) or magnitudes only (`HEGEL_SPAN_SIGN_NONNEGATIVE`); release the spec with `hegel_span_spec_free`. A span shrinks to all zeros.
+
+`hegel_validate_date`, `hegel_validate_time`, `hegel_validate_datetime`, `hegel_validate_timestamp`, `hegel_validate_offset` and `hegel_validate_duration` take the arguments of the draw each is named after, without the test case and the out pointer, and return `HEGEL_E_INVALID_ARG` with the message that draw would report for them, or `HEGEL_OK`. They make no draw, so a frontend can report an invalid bound or precision where a generator is built rather than at its first draw, as the `_validate` functions of the specs do.
+
+`hegel_format_date`, `hegel_format_time`, `hegel_format_datetime`, `hegel_format_timestamp`, `hegel_format_offset`, `hegel_format_duration`, `hegel_format_span` and `hegel_format_zoned_datetime` return the text of a value as a `hegel_owned_string_t`, so a counterexample reads the same from every frontend and no frontend writes the rules again. Dates and times are ISO 8601 (`2024-03-10`, `02:30:00.5`, a year outside 0 to 9999 as `+010000` or `-000001`), a timestamp is its UTC datetime and `Z`, an offset is `+05:30` or `-00:44:30` with `-00:00` for the unknown one, a duration is `PT1H30M5.5S`, a span is `1y 2mo 3d` (`-3d 4h` when every unit is negative, `-3d +4h` when the signs differ), and a zoned datetime is an RFC 9557 string such as `2024-03-10T02:30:00-04:00[America/New_York][gap]`, with `[gap]` or `[fold=N]` appended to a skipped or repeated wall time and `Z[Etc/Unknown]` for the unknown zone. The engine's own diagnostics print the new draws the same way.
+
+It also adds zone sources, so that zone draws and queries can target and classify against the time zone data the code under test uses rather than the bundled copy. `hegel_zone_source_new(ctx, out_source)` makes an empty `hegel_zone_source_t` (and `hegel_zone_source_bundled` a handle on the bundled database), released with `hegel_zone_source_free`. A source takes a zone's data as a TZif file (`hegel_zone_source_add_tzif`), as fields in a `hegel_zone_data_t` (`hegel_zone_source_add_zone`), or from an offset oracle the engine probes over a range of years (`hegel_zone_source_add_oracle`, with a `hegel_zone_oracle_t` of `hegel_zone_offset_fn_t` and `hegel_zone_next_transition_fn_t` callbacks), holding the last offset or inferring a yearly rule beyond them as the caller chooses with `hegel_zone_after_t`. `hegel_zone_source_add_link` adds a link, and `hegel_zone_source_declare` with `hegel_zone_source_set_loader` declares names whose data a `hegel_zone_loader_t` callback supplies the first time a draw or query needs it, so only the zones drawn are loaded. `hegel_zone_source_set_loader` also takes a `hegel_zone_loader_release_t`, which the engine calls exactly once with the loader's `user_data` when it drops the loader (on its replacement or removal, when the last reference to the source goes, or when the call fails), so a frontend can free the loader's state there. `hegel_set_default_zone_source` sets the process-wide default, the bundled database until it is set: a time zone spec reads it when `hegel_timezone_spec_new` creates the spec and keeps that source whatever the default becomes later, and the queries read it at each call. `hegel_timezone_spec_set_source` attaches a source to one spec, overriding the default. `hegel_timezone_resolve_in`, `hegel_timezone_offset_at_in` and `hegel_timezone_info_in` query a given source. A name the bundled catalogue has keeps its flags, tags and rank whatever source supplies its data; a name it lacks is a real zone with the last rank and tags computed from its data. A callback returns an `int32_t`, 0 for success and anything else for failure, with its message set by `hegel_context_set_error`, and the draw, query or upload that called it fails with that message as an argument error. `hegel_zone_source_name_count` and `hegel_zone_source_name` list the names a source knows, the bundled one's included, in ascending byte order. `hegel_zone_source_set_version` and `hegel_zone_source_version` record and read a source's release, which failure output does not report; `hegel_tzdb_version` stays the bundled release. With no source set, every draw and query behaves as it did against the bundled database.
+
+## 0.52.0 - 2026-11-18
+
+This release makes the engine responsible for printing a test case's output, which keeps the memory of a long-running test case flat at every verbosity and lets a verbose run print a state machine round by round.
+
+A test case's document is now printed by the engine, through the output callback of its run (or of `hegel_test_case_from_blob`), as soon as nothing can change it: a verbose run streams it, and a test case stamped for capture keeps it, with its diagnostic, as the report of its failure. Frontends migrate as follows:
+
+- `hegel_test_case_should_capture` is replaced by `hegel_test_case_wants_output`, which says whether the engine will use what the test case prints, and the new `hegel_test_case_wants_detail`, which says whether it will use a failure's full diagnostic. Print draws and notes only when the first is true, and render a stack trace or backtrace only when the second is. A quiet run prints and keeps nothing, but its stamped test cases still want output, so a frontend raising a failure's exception keeps the one from the latest failing test case that wanted output.
+- `hegel_mark_complete` takes a failing test case's `summary` and `detail` after its `origin`: `summary` is one line (the error's type and message, the location in the test when known), printed after the test case in a verbose run; `detail` is the complete diagnostic, printed at debug verbosity and kept for the failure report. All three are NULL for any other status. `hegel_mark_complete` now rejects a call that leaves out what the engine needs — a failure without an origin, a summary when output is wanted, a detail when detail is wanted, a summary with a newline, or any of them for a test case that did not fail — and a rejected call completes nothing. It also rejects a call on a clone: only the test case's root handle completes it, so that everything the engine prints for a test case happens on one thread, in order. A clone's completion used to be accepted, the first call from any handle winning.
+- Read what each failure's test case printed from the new `hegel_failure_output`, and its detail from the new `hegel_failure_diagnostic`, instead of keeping captures per origin, and show them with the failure.
+- A NULL output callback now means no destination: the engine prints nothing and renders as it does at normal verbosity, so verbose and debug cost nothing when nobody would see them, while the failure report keeps its data. Pass the new `hegel_output_stderr` to write to stderr; a host that cannot take a function's address (WebAssembly) gets it from `hegel_output_stderr_callback`.
+- `hegel_printer_resolve` and `hegel_printer_value` now refuse a test case's printer; documents from `hegel_printer_new` are unchanged. Completing a test case seals its document.
+- A verbose run's "Test case stopped" lines are printed by the engine.
+- The output callback of `hegel_run_start` and `hegel_run_start_blob` must stay valid until `hegel_run_free` returns (freeing a run completes a test case still in flight, which may print), and that of `hegel_test_case_from_blob` until the test case completes.
+- The WebAssembly module imports a third host function, `hegel_host.stderr_write(ptr, len)` (`hegel_host_stderr_write` in the static archive), which `hegel_output_stderr` writes through: it receives the bytes of each line, the text and its newline possibly in separate calls.
+- `hegel_test_case_printer` now refuses a `max_width` different from the document's once the engine has printed part of the test case's output, since the rest would be laid out at a different width.
+
+It also fixes the layout of a line that follows a block ending in a hard break: when that line started with a breakable (or another token whose layout waits for what follows), it could break as if it were still indented by the block.
+
+## 0.51.6 - 2026-11-16
+
+This patch fixes the memory a long-running test case keeps for the output regions of its test-case handles. Every `hegel_test_case_clone` and `hegel_test_case_block` handle opens a region in the test case's document, and these regions were kept until the test case ended, so a concurrent state machine that never stops, such as a `#[hegel::main]` workload in Antithesis, grew without bound. A region that holds no output is now freed when the last handle writing into it is freed.
+
+## 0.51.5 - 2026-11-13
+
+This patch adds `hegel_pause_faults` and `hegel_unpause_faults` to the C ABI. A frontend brackets each stateful invariant declared with `pause_faults` with this pair, so that inside [Antithesis](https://antithesis.com/) no fault lands in the middle of the check. Antithesis names its fault-control program in the `ANTITHESIS_FAULT_CONTROL` environment variable: `hegel_pause_faults` runs that program with `--pause`, `hegel_unpause_faults` runs it with `--unpause`, and each waits for it to exit. When the variable is unset, or names nothing that exists, both calls do nothing, so a test declaring `pause_faults` runs the same outside Antithesis. A program that exists but cannot be run, or exits with a non-zero status, fails the call with `HEGEL_E_INVALID_ARG`, and `hegel_context_last_error` names the program and what went wrong.
+
+## 0.51.4 - 2026-11-13
+
+This patch fixes two cases where a failing test reported a recursive value that was not fully shrunk.
+
+A recursive value whose branches may hold a single child, such as a tree of lists of one or two subtrees, could shrink to a branch of two children when a branch of one was also a failure. And a value found after the engine had abandoned earlier attempts at drawing it, most often one with large collections at every level, could be reported with much of its original data intact, because shrinking spent its whole budget on the abandoned attempts.
+
+## 0.51.3 - 2026-11-13
+
+Internal refactoring of two error paths, with no change in behavior.
+
+## 0.51.2 - 2026-11-13
+
+Internal refactoring.
+
+## 0.51.1 - 2026-11-10
+
+This patch stops a run of a single test case inside Antithesis (detected from `ANTITHESIS_OUTPUT_DIR`), with no database to save a failure to, from recording the choices its test case makes. This is the configuration of a long-running workload, where the record of an hours-long test case grew without bound.
+
+A failure of such a run is now reported from its one execution: it is not shrunk or replayed, the test case is not stamped for capture, and the failure has no reproduce blob.
+
+## 0.51.0 - 2026-11-09
+
+This release lets a long state-machine run explore more than one configuration. Until now a test case drew its value distribution, each worker's set of enabled rules, and its concurrency level once, at the start. A `#[hegel::main]` binary, which runs a single test case, kept that configuration for its whole life. At the start of each round, a state machine now redraws all three with probability 1/50.
+
+To let the concurrency level change between rounds without starting or stopping threads, the meaning of the concurrency values in the C ABI changes:
+
+* `hegel_state_machine_start` now writes `max_concurrency` into `*out_concurrency`. The caller runs that many workers for the whole test case.
+* `hegel_state_machine_next_group` takes a new `out_concurrency` parameter, which receives the round's concurrency level. That many workers, chosen by the engine, are handed rules. The others get `HEGEL_STATE_MACHINE_DONE` from `hegel_state_machine_next_rule`.
+
+Before:
+
+```c
+hegel_state_machine_next_group(ctx, tc, machine, &group);
+```
+
+After:
+
+```c
+hegel_state_machine_next_group(ctx, tc, machine, &group, &concurrency);
+```
+
 ## 0.50.0 - 2026-11-03
 
 This release changes how a state machine is declared through the C ABI to allow rules to belong to multiple concurrency groups.

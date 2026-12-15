@@ -161,6 +161,39 @@ def test_deferred_values_drawn_silently_record_nothing():
     run_test(body, test_cases=3)
 
 
+def test_generator_formatting_only_affects_observation_representation():
+    class Value:
+        def __repr__(self):
+            return "value_repr"
+
+    records = []
+    printed = []
+
+    def custom(value, printer):
+        printed.append(value)
+        printer.text("custom")
+
+    value = Value()
+    generator = gs.just(value).print_with(custom)
+
+    @hegel.test(test_cases=1)
+    def check(tc):
+        visible = tc.draw(generator)
+        tc.draw_silent(generator)
+        mapped = tc.draw(gs.just(42).map(lambda _: value).print_as_call("make"))
+        assert visible is mapped is value
+
+    with hegel.observe(records.append):
+        check()
+    assert printed == [value]
+    assert records[0].arguments == {
+        "visible": "value_repr",
+        "draw_silent": "value_repr",
+        "mapped": "value_repr",
+    }
+    assert records[0].representation == "visible = custom\nmapped = make(42)"
+
+
 def test_map_prints_the_finished_value():
     assert report_of(gs.integers(0, 0).map(lambda n: [n, n])) == ["draw_1 = [0, 0]"]
     source = gs.integers(0, 0).print_with(lambda value, printer: printer.text("SRC"))
@@ -219,11 +252,16 @@ BUILT_INS = [
     gs.ip_addresses(),
     gs.uuids(),
     gs.from_lark('start: "x"'),
-    gs.dates(),
-    gs.times(),
-    gs.datetimes(),
-    gs.timedeltas(),
-    gs.timezones(),
+    gs.temporal.dates(),
+    gs.temporal.times(),
+    gs.temporal.datetimes(),
+    gs.temporal.zoned_datetimes(),
+    gs.temporal.instants(),
+    gs.temporal.durations(),
+    gs.temporal.spans(),
+    gs.temporal.zones(),
+    gs.temporal.zone_names(),
+    gs.temporal.offsets(),
     gs.just(object),
     gs.none(),
     gs.sampled_from([1, 2]),

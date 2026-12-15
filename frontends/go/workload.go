@@ -46,6 +46,7 @@ func workload(callerSkip int, args []string, stdout io.Writer, stderr io.Writer,
 	fs.Var(&derandomizeFlag{}, "derandomize", "use a fixed seed for reproducible runs")
 	fs.Var(&databaseFlag{}, "database", "example database `path`; empty string disables persistence")
 	fs.Var(&suppressHealthCheckFlag{}, "suppress-health-check", "`name` of health check to suppress (repeatable)")
+	fs.Var(&replayFlag{}, "replay", "reproduction `blob` to replay instead of generating (repeatable)")
 
 	if err := fs.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -167,6 +168,31 @@ func (f *suppressHealthCheckFlag) Set(s string) error {
 // Option returns the option corresponding to this flag.
 func (f *suppressHealthCheckFlag) Option() Option {
 	return SuppressHealthCheck(f.checks...)
+}
+
+// replayFlag wires --replay to [WithReplay]. The flag is repeatable, and
+// replaces any [WithReplay] options passed to [Workload].
+type replayFlag struct {
+	blobs []string
+}
+
+func (f *replayFlag) String() string {
+	return strings.Join(f.blobs, ",")
+}
+
+func (f *replayFlag) Set(s string) error {
+	f.blobs = append(f.blobs, s)
+	return nil
+}
+
+// Option returns the option corresponding to this flag.
+func (f *replayFlag) Option() Option {
+	return func(o *runOptions) {
+		o.replays = nil
+		for _, blob := range f.blobs {
+			WithReplay(blob)(o)
+		}
+	}
 }
 
 // parseHealthCheck is the inverse of [HealthCheck.String]. Unknown names

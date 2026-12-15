@@ -169,23 +169,26 @@
  * (64-bit), {@code booleans}, {@code text} (with an {@code alphabet} or a {@code codec}), and
  * {@code binary}; collections include {@code lists} (optionally {@code unique}), {@code sets},
  * {@code maps}, fixed-length {@code arrays} and {@code permutations}; and there are {@code tuples},
- * {@code oneOf}, {@code optional}, {@code nulls}, {@code sampledFrom}, {@code just}, {@code durations} ({@code java.time.Duration}), and the temporal
- * generators {@code dates}, {@code times}, and {@code datetimes} (which produce
- * {@code java.time.LocalDate}/{@code LocalTime}/{@code LocalDateTime}), plus format generators
- * ({@code emails}, {@code urls}, {@code ipAddresses}, {@code uuids}, {@code fromRegex}, …) and
+ * {@code oneOf}, {@code optional}, {@code nulls}, {@code sampledFrom} and {@code just}, plus format
+ * generators ({@code emails}, {@code urls}, {@code ipAddresses}, {@code uuids}, {@code fromRegex}, …) and
  * {@code fromLark}, which generates strings of a grammar written in Lark's syntax.
  *
- * <p>For zone-aware datetimes, attach a timezone to a {@code datetimes()} generator:
+ * <p>The date and time generators live in {@link dev.hegel.Generators.Temporals}, with their
+ * classes in {@link dev.hegel.generators.temporal}: {@code Temporals.dates()}, {@code times()},
+ * {@code datetimes()}, {@code zonedDatetimes()}, {@code instants()}, {@code offsets()}
+ * ({@code java.time.ZoneOffset}), {@code zones()} ({@code java.time.ZoneId}), {@code durations()}
+ * ({@code java.time.Duration}) and {@code spans()} ({@code java.time.Period}). For zone-aware
+ * datetimes, attach a zone to a {@code datetimes()} generator:
  *
  * <ul>
- *   <li>{@link dev.hegel.generators.DateTimeGenerator#timezones timezones}:
- *       {@code datetimes().timezones(zoneIds())} produces DST-aware {@code java.time.ZonedDateTime}
- *       values over the full range of zones the JVM supports (see
- *       {@link dev.hegel.Generators#zoneIds()}); pin one with
- *       {@code datetimes().timezones(just(ZoneId.of("Europe/London")))}.
- *   <li>{@link dev.hegel.generators.DateTimeGenerator#offsets offsets}:
- *       {@code datetimes().offsets(zoneOffsets())} produces fixed-offset
- *       {@code java.time.OffsetDateTime} values (see {@link dev.hegel.Generators#zoneOffsets()}).
+ *   <li>{@link dev.hegel.generators.temporal.DateTimeGenerator#zones zones}:
+ *       {@code Temporals.datetimes().zones(Temporals.zones())} produces DST-aware
+ *       {@code java.time.ZonedDateTime} values over every zone the JVM knows, as {@link
+ *       dev.hegel.Generators.Temporals#zonedDatetimes()} does; pin one with
+ *       {@code Temporals.datetimes().zones(just(ZoneId.of("Europe/London")))}.
+ *   <li>{@link dev.hegel.generators.temporal.DateTimeGenerator#offsets offsets}:
+ *       {@code Temporals.datetimes().offsets(Temporals.offsets())} produces fixed-offset
+ *       {@code java.time.OffsetDateTime} values (see {@link dev.hegel.Generators.Temporals#offsets()}).
  * </ul>
  *
  * <p>The bound- and size-bearing generators are fluent builders that <em>are</em> the generator:
@@ -279,8 +282,6 @@
  *   <li>{@link dev.hegel.TestCase#clone() clone} gives another thread its own handle on the test
  *       case to draw from, and {@link dev.hegel.TestCase#setWorker(int) setWorker} says which
  *       thread printed what.
- *   <li>{@link dev.hegel.TestCase#isFinal() isFinal} tells whether this run of the body is the
- *       final replay of a minimal counterexample, where expensive diagnostics are worth doing.
  * </ul>
  *
  * <pre>{@code

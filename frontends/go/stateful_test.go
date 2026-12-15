@@ -111,6 +111,14 @@ func (*groupedMachine) RuleDelta(TestCase)   {}
 func (*groupedMachine) RuleGamma(TestCase)   {}
 func (*groupedMachine) InvariantOK(TestCase) {}
 
+type sharedRuleMachine struct {
+	shared atomic.Int64
+	only   atomic.Int64
+}
+
+func (m *sharedRuleMachine) RuleShared(TestCase) { m.shared.Add(1) }
+func (m *sharedRuleMachine) RuleOnly(TestCase)   { m.only.Add(1) }
+
 type invariantSelectionMachine struct {
 	alwaysCalls  int
 	sampledCalls int
@@ -174,15 +182,20 @@ type concurrentTestCaseShared struct {
 	selectedGroup           libhegel.StateMachineGroup
 	requestedMaxConcurrency int
 	requestedStepCount      int
-	ruleGroups              []int64
+	ruleGroups              [][]int64
 	invariantAlwaysCheck    []bool
 	invariantChecks         []int64
 	shouldCheckInvariant    func(int64) (bool, error)
+	faultEvents             []string
+	pauseFaults             func() error
+	unpauseFaults           func() error
+	failuresAsErrors        bool
 	cloneCount              int64
 	freedClones             int64
 	cloneErr                error
 	workerErr               error
 	selectedRounds          int
+	roundLevels             []int64
 	ranGroups               int
 	spanStarts              atomic.Int64
 	spanStops               atomic.Int64
@@ -242,6 +255,10 @@ func (tc *concurrentTestCase) invoke(fn testBody) (err error) {
 				err = libhegel.E_ASSUME
 				return
 			}
+			if failure, ok := recovered.(error); ok && tc.shared.failuresAsErrors {
+				err = failure
+				return
+			}
 			panic(recovered)
 		}
 	}()
@@ -285,7 +302,7 @@ func (tc *concurrentTestCase) free() {
 	}
 }
 
-func (tc *concurrentTestCase) stateMachineNew(_ []string, ruleGroups []int64, _ []string, invariantAlwaysCheck []bool, maxConcurrency, stepCount int) (*libhegel.StateMachine, int64, error) {
+func (tc *concurrentTestCase) stateMachineNew(_ []string, ruleGroups [][]int64, _ []string, invariantAlwaysCheck []bool, maxConcurrency, stepCount int) (*libhegel.StateMachine, int64, error) {
 	tc.shared.requestedMaxConcurrency = maxConcurrency
 	tc.shared.requestedStepCount = stepCount
 	tc.shared.ruleGroups = slices.Clone(ruleGroups)
@@ -293,7 +310,7 @@ func (tc *concurrentTestCase) stateMachineNew(_ []string, ruleGroups []int64, _ 
 	return new(libhegel.StateMachine), tc.shared.selectedConcurrency, nil
 }
 
-func (tc *concurrentTestCase) stateMachineNextGroup(*libhegel.StateMachine) (libhegel.StateMachineGroup, error) {
+func (tc *concurrentTestCase) stateMachineNextGroup(*libhegel.StateMachine) (libhegel.StateMachineGroup, int64, error) {
 	rounds := tc.shared.selectedRounds
 	if rounds == 0 {
 		rounds = 1
@@ -303,9 +320,13 @@ func (tc *concurrentTestCase) stateMachineNextGroup(*libhegel.StateMachine) (lib
 		if tc.shared.reverseWorkerOrder {
 			tc.shared.workerOrderGate = make(chan struct{})
 		}
-		return tc.shared.selectedGroup, nil
+		level := tc.shared.selectedConcurrency
+		if tc.shared.roundLevels != nil {
+			level = tc.shared.roundLevels[tc.shared.ranGroups-1]
+		}
+		return tc.shared.selectedGroup, level, nil
 	}
-	return libhegel.StateMachineDone, nil
+	return libhegel.StateMachineDone, 0, nil
 }
 
 func (tc *concurrentTestCase) stateMachineNextRule(_ *libhegel.StateMachine, worker int64) (int64, error) {
@@ -337,6 +358,57 @@ func (tc *concurrentTestCase) stateMachineShouldCheckInvariant(_ *libhegel.State
 		return true, nil
 	}
 	return tc.shared.shouldCheckInvariant(invariant)
+}
+
+func (tc *concurrentTestCase) pauseFaults() error {
+	tc.shared.faultEvents = append(tc.shared.faultEvents, "pause")
+	if tc.shared.pauseFaults == nil {
+		return nil
+	}
+	return tc.shared.pauseFaults()
+}
+
+func (tc *concurrentTestCase) unpauseFaults() error {
+	tc.shared.faultEvents = append(tc.shared.faultEvents, "unpause")
+	if tc.shared.unpauseFaults == nil {
+		return nil
+	}
+	return tc.shared.unpauseFaults()
+}
+
+// pauseFaultsMachine reports each invariant run into the same event trace
+// the test double records pause and unpause calls in, so a test can check
+// their relative order.
+// fail, when set, is raised by InvariantPaused: on every run when failOnRun
+// is zero, otherwise only on its failOnRun'th run.
+type pauseFaultsMachine struct {
+	observe   func(string)
+	fail      error
+	failOnRun int
+	runs      int
+}
+
+func (*pauseFaultsMachine) RulePause(TestCase) {}
+func (m *pauseFaultsMachine) InvariantPaused(TestCase) {
+	m.observe("InvariantPaused")
+	m.runs++
+	if m.fail != nil && (m.failOnRun == 0 || m.failOnRun == m.runs) {
+		panic(m.fail)
+	}
+}
+func (m *pauseFaultsMachine) InvariantPlain(TestCase) { m.observe("InvariantPlain") }
+
+func newPauseFaultsRun(t *testing.T, concurrency int64, opts ...StateMachineOption) (*stateMachine, *concurrentTestCaseShared, *pauseFaultsMachine) {
+	t.Helper()
+	shared := &concurrentTestCaseShared{selectedConcurrency: concurrency, selectedRounds: 2}
+	machine := &pauseFaultsMachine{observe: func(event string) {
+		shared.faultEvents = append(shared.faultEvents, event)
+	}}
+	sm, err := newStateMachine(machine, opts...)
+	if err != nil {
+		t.Fatalf("newStateMachine: %v", err)
+	}
+	return sm, shared, machine
 }
 
 func TestNewStateMachineNilPointer(t *testing.T) {
@@ -465,16 +537,36 @@ func TestNewStateMachineRuleGroups(t *testing.T) {
 		&groupedMachine{},
 		WithRuleGroup("alpha", "RuleAlpha"),
 		WithRuleGroup("alpha", "RuleGamma"),
-		WithRuleGroup("beta", "RuleBeta"),
+		WithRuleGroup("beta", "RuleBeta", "RuleGamma"),
+		WithRuleGroup("alpha", "RuleGamma"),
 	)
 	if err != nil {
 		t.Fatalf("newStateMachine: %v", err)
 	}
 
 	// Reflection discovers methods alphabetically. Explicit groups are numbered
-	// in option order; the unmentioned RuleDelta remains in default group zero.
-	if want := []int64{1, 2, 0, 1}; !slices.Equal(sm.ruleGroups, want) {
+	// in option order; the unmentioned RuleDelta remains in default group zero,
+	// and RuleGamma, named by both groups (and by alpha twice), is in each once.
+	if want := [][]int64{{1}, {2}, {0}, {1, 2}}; !slices.EqualFunc(sm.ruleGroups, want, slices.Equal) {
 		t.Errorf("rule groups = %v, want %v", sm.ruleGroups, want)
+	}
+}
+
+func TestRunStatefulRuleInSeveralGroups(t *testing.T) {
+	t.Parallel()
+	machine := &sharedRuleMachine{}
+	err := Run(func(tc TestCase) {
+		RunStateful(tc, machine,
+			WithBoundedConcurrency(2),
+			WithRuleGroup("left", "RuleShared"),
+			WithRuleGroup("right", "RuleShared", "RuleOnly"),
+		)
+	}, WithTestCases(20), WithDatabase(""))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if machine.shared.Load() == 0 || machine.only.Load() == 0 {
+		t.Errorf("rule calls: shared=%d only=%d, want both to run", machine.shared.Load(), machine.only.Load())
 	}
 }
 
@@ -489,7 +581,6 @@ func TestNewStateMachineRuleGroupValidation(t *testing.T) {
 		{name: "Empty", opts: []StateMachineOption{WithRuleGroup("empty")}, want: "group 1 is empty"},
 		{name: "Unknown", opts: []StateMachineOption{WithRuleGroup("missing", "RuleMissing")}, want: `unknown rule "RuleMissing"`},
 		{name: "Invariant", opts: []StateMachineOption{WithRuleGroup("invariant", "InvariantOK")}, want: `names invariant "InvariantOK"`},
-		{name: "Duplicate", opts: []StateMachineOption{WithRuleGroup("alpha", "RuleAlpha"), WithRuleGroup("beta", "RuleAlpha")}, want: `belongs to both group 1 and group 2`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -527,6 +618,212 @@ func TestNewStateMachineAlwaysCheckInvariantValidation(t *testing.T) {
 			)
 			assertErrorContains(t, fmt.Sprintf("unknown invariant %q", name), err)
 		})
+	}
+}
+
+func TestNewStateMachinePauseFaultsInvariants(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name string
+		opts []StateMachineOption
+		want []bool
+	}{
+		{"default", nil, []bool{false, false}},
+		{"one", []StateMachineOption{WithPauseFaultsInvariants("InvariantPlain")}, []bool{false, true}},
+		{"additive", []StateMachineOption{WithPauseFaultsInvariants("InvariantPaused"), WithPauseFaultsInvariants("InvariantPlain")}, []bool{true, true}},
+		{"with always-check", []StateMachineOption{WithPauseFaultsInvariants("InvariantPaused"), WithAlwaysCheckInvariants("InvariantPlain")}, []bool{true, false}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			sm, err := newStateMachine(&pauseFaultsMachine{}, test.opts...)
+			if err != nil {
+				t.Fatalf("newStateMachine: %v", err)
+			}
+			got := make([]bool, len(sm.invariants))
+			for i, inv := range sm.invariants {
+				got[i] = inv.pauseFaults
+			}
+			if !slices.Equal(got, test.want) {
+				t.Errorf("pause-faults flags = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestNewStateMachinePauseFaultsInvariantValidation(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"RulePause", "InvariantMissing"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := newStateMachine(
+				&pauseFaultsMachine{},
+				WithPauseFaultsInvariants(name),
+			)
+			assertErrorContains(t, fmt.Sprintf("pause-faults configuration references unknown invariant %q", name), err)
+			assertErrorContains(t, "available invariants: InvariantPaused, InvariantPlain", err)
+		})
+	}
+}
+
+func TestStateMachinePausesFaultsAroundInvariants(t *testing.T) {
+	t.Parallel()
+
+	for _, concurrency := range []int64{1, 2} {
+		t.Run(fmt.Sprintf("concurrency %d", concurrency), func(t *testing.T) {
+			t.Parallel()
+			sm, shared, _ := newPauseFaultsRun(t, concurrency, WithPauseFaultsInvariants("InvariantPaused"))
+			sm.Run(&concurrentTestCase{shared: shared})
+
+			check := []string{"pause", "InvariantPaused", "unpause", "InvariantPlain"}
+			var want []string
+			for range 4 {
+				want = append(want, check...)
+			}
+			if !slices.Equal(shared.faultEvents, want) {
+				t.Errorf("events = %v, want %v (initial, two join points, final)", shared.faultEvents, want)
+			}
+		})
+	}
+}
+
+func TestStateMachineSampledPauseFaultsInvariantSkipsPause(t *testing.T) {
+	t.Parallel()
+
+	sm, shared, _ := newPauseFaultsRun(t, 1, WithPauseFaultsInvariants("InvariantPaused"))
+	shared.shouldCheckInvariant = func(invariant int64) (bool, error) { return invariant == 1, nil }
+	sm.Run(&concurrentTestCase{shared: shared})
+
+	want := []string{
+		"pause", "InvariantPaused", "unpause", "InvariantPlain",
+		"InvariantPlain",
+		"InvariantPlain",
+		"pause", "InvariantPaused", "unpause", "InvariantPlain",
+	}
+	if !slices.Equal(shared.faultEvents, want) {
+		t.Errorf("events = %v, want %v", shared.faultEvents, want)
+	}
+}
+
+func TestStateMachineWithoutPauseFaultsNeverPauses(t *testing.T) {
+	t.Parallel()
+
+	sm, shared, _ := newPauseFaultsRun(t, 1)
+	sm.Run(&concurrentTestCase{shared: shared})
+
+	if slices.Contains(shared.faultEvents, "pause") || slices.Contains(shared.faultEvents, "unpause") {
+		t.Errorf("events = %v, want no pause or unpause", shared.faultEvents)
+	}
+	if got := len(shared.faultEvents); got != 8 {
+		t.Errorf("invariant runs = %d, want 8", got)
+	}
+}
+
+func TestStateMachinePanickingInvariantStillUnpausesFaults(t *testing.T) {
+	t.Parallel()
+
+	want := errors.New("invariant panicked")
+	sm, shared, machine := newPauseFaultsRun(t, 1, WithPauseFaultsInvariants("InvariantPaused"))
+	machine.fail = want
+	defer func() {
+		recovered, ok := recover().(error)
+		if !ok || !errors.Is(recovered, want) {
+			t.Fatalf("panic = %v, want %v", recovered, want)
+		}
+		if got := []string{"pause", "InvariantPaused", "unpause"}; !slices.Equal(shared.faultEvents, got) {
+			t.Errorf("events = %v, want %v", shared.faultEvents, got)
+		}
+	}()
+	sm.Run(&concurrentTestCase{shared: shared})
+}
+
+func TestStateMachineFailingInvariantStillUnpausesFaults(t *testing.T) {
+	t.Parallel()
+
+	want := errors.New("invariant failed")
+	sm, shared, machine := newPauseFaultsRun(t, 1, WithPauseFaultsInvariants("InvariantPaused"))
+	shared.failuresAsErrors = true
+	shared.unpauseFaults = func() error { return errors.New("unpause failed") }
+	machine.fail = want
+	defer func() {
+		if got := []string{"pause", "InvariantPaused", "unpause"}; !slices.Equal(shared.faultEvents, got) {
+			t.Errorf("events = %v, want %v", shared.faultEvents, got)
+		}
+	}()
+	defer expectErrorPanic(t, want)
+	sm.Run(&concurrentTestCase{shared: shared})
+}
+
+func TestStateMachineJoinPointInvariantFailureAborts(t *testing.T) {
+	t.Parallel()
+
+	want := errors.New("invariant failed at a join point")
+	sm, shared, machine := newPauseFaultsRun(t, 1, WithPauseFaultsInvariants("InvariantPaused"))
+	shared.failuresAsErrors = true
+	machine.fail = want
+	machine.failOnRun = 2
+	defer func() {
+		want := []string{
+			"pause", "InvariantPaused", "unpause", "InvariantPlain",
+			"pause", "InvariantPaused", "unpause",
+		}
+		if !slices.Equal(shared.faultEvents, want) {
+			t.Errorf("events = %v, want the initial check and the aborted join point %v", shared.faultEvents, want)
+		}
+	}()
+	defer expectErrorPanic(t, want)
+	sm.Run(&concurrentTestCase{shared: shared})
+}
+
+func TestStateMachinePauseFaultsErrorAborts(t *testing.T) {
+	t.Parallel()
+
+	want := errors.New("pause failed")
+	sm, shared, _ := newPauseFaultsRun(t, 1, WithPauseFaultsInvariants("InvariantPaused"))
+	shared.pauseFaults = func() error { return want }
+	defer func() {
+		if got := []string{"pause"}; !slices.Equal(shared.faultEvents, got) {
+			t.Errorf("events = %v, want %v", shared.faultEvents, got)
+		}
+	}()
+	defer expectErrorPanic(t, want)
+	sm.Run(&concurrentTestCase{shared: shared})
+}
+
+func TestStateMachineUnpauseFaultsErrorAborts(t *testing.T) {
+	t.Parallel()
+
+	want := errors.New("unpause failed")
+	sm, shared, _ := newPauseFaultsRun(t, 1, WithPauseFaultsInvariants("InvariantPaused"))
+	shared.unpauseFaults = func() error { return want }
+	defer func() {
+		if got := []string{"pause", "InvariantPaused", "unpause"}; !slices.Equal(shared.faultEvents, got) {
+			t.Errorf("events = %v, want %v", shared.faultEvents, got)
+		}
+	}()
+	defer expectErrorPanic(t, want)
+	sm.Run(&concurrentTestCase{shared: shared})
+}
+
+func TestRunStatefulPauseFaultsInvariantsWithEngine(t *testing.T) {
+	t.Parallel()
+	Test(t, func(ht *T) {
+		machine := &invariantSelectionMachine{}
+		RunStateful(ht, machine, WithPauseFaultsInvariants("InvariantAlways", "InvariantSampled"), WithBoundedConcurrency(2))
+		if machine.alwaysCalls < 2 || machine.sampledCalls < 2 {
+			ht.Fatalf("invariant runs = %d, %d; want at least the initial and final checks", machine.alwaysCalls, machine.sampledCalls)
+		}
+	}, WithDatabase(""), WithTestCases(5))
+}
+
+func TestRunStatefulPauseFaultsInvariantViolationFails(t *testing.T) {
+	t.Parallel()
+	err := run(1, func(tc TestCase) {
+		RunStateful(tc, &invariantViolator{}, WithPauseFaultsInvariants("InvariantSmall"))
+	}, WithTestCases(10))
+	if err == nil {
+		t.Fatal("Expected error")
 	}
 }
 
@@ -669,7 +966,7 @@ func TestStateMachineRunsEngineSelectedWorkersConcurrently(t *testing.T) {
 	if shared.requestedMaxConcurrency != 4 {
 		t.Errorf("requested maximum concurrency = %d, want 4", shared.requestedMaxConcurrency)
 	}
-	if want := []int64{1}; !slices.Equal(shared.ruleGroups, want) {
+	if want := [][]int64{{1}}; !slices.EqualFunc(shared.ruleGroups, want, slices.Equal) {
 		t.Errorf("rule groups passed to engine = %v, want %v", shared.ruleGroups, want)
 	}
 	if shared.cloneCount != selectedConcurrency {
@@ -774,6 +1071,44 @@ func TestStateMachineOmitsWorkerMetadataAtConcurrencyOne(t *testing.T) {
 	sm.Run(&concurrentTestCase{shared: shared, out: &out})
 	if got := out.String(); strings.Contains(got, "Concurrency level:") || strings.Contains(got, "[worker") {
 		t.Fatalf("sequential output contains concurrency metadata:\n%s", got)
+	}
+}
+
+func TestStateMachineNotesConcurrencyLevelWhenItChanges(t *testing.T) {
+	t.Parallel()
+
+	sm, err := newStateMachine(&outputRuleMachine{}, WithBoundedConcurrency(2))
+	if err != nil {
+		t.Fatalf("newStateMachine: %v", err)
+	}
+	var out strings.Builder
+	shared := &concurrentTestCaseShared{selectedConcurrency: 2, selectedRounds: 3, roundLevels: []int64{2, 2, 1}}
+	sm.Run(&concurrentTestCase{shared: shared, out: &out})
+	output := out.String()
+	positions := []int{
+		strings.Index(output, "Concurrency level: 2"),
+		strings.Index(output, "Round 1:"),
+		strings.Index(output, "Round 2:"),
+		strings.Index(output, "Concurrency level: 1"),
+		strings.Index(output, "Round 3:"),
+	}
+	if slices.Contains(positions, -1) || !slices.IsSorted(positions) || strings.Count(output, "Concurrency level:") != 2 {
+		t.Fatalf("want one level note before round 1 and one before round 3:\n%s", output)
+	}
+}
+
+func TestConcurrentFailureNotesShrunkConcurrencyLevel(t *testing.T) {
+	t.Parallel()
+
+	var out strings.Builder
+	err := run(1, func(tc TestCase) {
+		RunStateful(tc, &ruleFailer{}, WithBoundedConcurrency(3))
+	}, WithDatabase(""), withOutput(&out))
+	if err == nil {
+		t.Fatal("expected failure")
+	}
+	if output := out.String(); !strings.Contains(output, "Concurrency level: 1") || strings.Contains(output, "Concurrency level: 3") {
+		t.Fatalf("the shrunk failure runs a single worker of three:\n%s", output)
 	}
 }
 
@@ -932,7 +1267,7 @@ func TestRunStatefulNextRuleErrorAborts(t *testing.T) {
 		uintptr(2), libhegel.OK, // new_state_machine
 		libhegel.OK,           // state_machine_add_rule
 		int64(1), libhegel.OK, // state_machine_start
-		libhegel.StateMachineGroup(0), libhegel.OK, // state_machine_next_group
+		libhegel.StateMachineGroup(0), int64(1), libhegel.OK, // state_machine_next_group
 		uintptr(3), libhegel.OK, // test_case_clone
 		uintptr(4),                                // context_new for the cloned test case
 		int64(0), libhegel.E_STOP_TEST, "overrun", // state_machine_next_rule + last-error message

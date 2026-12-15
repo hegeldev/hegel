@@ -35,6 +35,7 @@ def test_assignment_forms(tmp_path):
             unrelated = other(g)
             tc.draw(g)
             [w] = tc.draw(g)
+            x = tc.draw_silent(g)
         """,
     )
     assert name_for_call(path, 3) == DrawName("x", False)
@@ -50,6 +51,7 @@ def test_assignment_forms(tmp_path):
     assert name_for_call(path, 14) is None
     assert name_for_call(path, 15) is None
     assert name_for_call(path, 16) is None
+    assert name_for_call(path, 17) == DrawName("x", False)
     # cached on second lookup
     assert name_for_call(path, 3) == DrawName("x", False)
 

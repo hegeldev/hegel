@@ -41,8 +41,8 @@ class ConcurrentStatefulDriverTest {
     }
 
     /** The case's output with the draw names numbered across racing workers ({@code x_2}) made plain. */
-    private static List<String> plainNames(TestCase tc) {
-        return tc.output().stream()
+    private static List<String> plainNames(FakeLibhegel fake) {
+        return fake.output().stream()
                 .map(line -> line.replaceAll("x_[0-9]+ =", "x ="))
                 .toList();
     }
@@ -131,8 +131,8 @@ class ConcurrentStatefulDriverTest {
         // body indented under its heading.
         assertEquals(
                 List.of(
-                        "Concurrency level: 2",
                         "Checking invariants on the initial state.",
+                        "Concurrency level: 2",
                         "---------------- Round 1: group \"<anonymous>\" ----------------",
                         "[worker 0] Rule: alpha {",
                         "[worker 0] }",
@@ -146,7 +146,7 @@ class ConcurrentStatefulDriverTest {
                         "[worker 1] Rule: alpha {",
                         "[worker 1] }",
                         "Checking invariants on the final state."),
-                plainNames(tc));
+                plainNames(fake));
         // Draw names are unique across workers and recorded plain.
         assertEquals(Set.of("x_1", "x_1_2"), tc.draws().keySet());
         tc.releaseAll();
@@ -159,7 +159,7 @@ class ConcurrentStatefulDriverTest {
         FakeLibhegel fake = concurrentFake(2, new long[][] {{0}, {2}});
         TestCase tc = new TestCase(new LiveDataSource(fake, FakeLibhegel.TC), false, true);
         Stateful.run(new Recording(), tc, twoWorkers());
-        List<String> printed = tc.output();
+        List<String> printed = fake.output();
         assertTrue(printed.contains("[worker 0] Rule: alpha {"), printed.toString());
         assertTrue(printed.contains("[worker 1] Rule: gamma {"), printed.toString());
         assertTrue(printed.contains("  [worker 1] var x_1 = 0;"), printed.toString());
@@ -172,7 +172,7 @@ class ConcurrentStatefulDriverTest {
         fake.stateMachineGroupId = 1; // the "ops" group
         TestCase tc = capturedCase(fake);
         Stateful.run(new Recording(), tc, twoWorkers());
-        List<String> notes = tc.output();
+        List<String> notes = fake.output();
         assertTrue(notes.contains("---------------- Round 1: group \"ops\" ----------------"), notes.toString());
         int rule = notes.indexOf("[worker 0] Rule: beta {");
         assertTrue(rule >= 0, notes.toString());
@@ -398,6 +398,33 @@ class ConcurrentStatefulDriverTest {
     }
 
     @Test
+    void theConcurrencyLevelIsNotedWheneverARoundChangesIt() {
+        FakeLibhegel fake = concurrentFake(2, new long[][] {{0}}, new long[][] {{0}}, new long[][] {{0}, {0}});
+        fake.roundConcurrency = new long[] {1, 1, 2};
+        Recording machine = new Recording();
+        TestCase tc = capturedCase(fake);
+        Stateful.run(machine, tc, Stateful.options().maxConcurrency(2));
+        assertEquals(
+                List.of(
+                        "Checking invariants on the initial state.",
+                        "Concurrency level: 1",
+                        "---------------- Round 1: group \"<anonymous>\" ----------------",
+                        "[worker 0] Rule: alpha {",
+                        "[worker 0] }",
+                        "---------------- Round 2: group \"<anonymous>\" ----------------",
+                        "[worker 0] Rule: alpha {",
+                        "[worker 0] }",
+                        "Concurrency level: 2",
+                        "---------------- Round 3: group \"<anonymous>\" ----------------",
+                        "[worker 0] Rule: alpha {",
+                        "[worker 0] }",
+                        "[worker 1] Rule: alpha {",
+                        "[worker 1] }",
+                        "Checking invariants on the final state."),
+                fake.output());
+    }
+
+    @Test
     void maxConcurrencyOneRunsSequentiallyOnTheCallingThread() {
         FakeLibhegel fake = new FakeLibhegel();
         fake.ruleSequence = new long[] {0};
@@ -412,7 +439,7 @@ class ConcurrentStatefulDriverTest {
                         "Step 1: alpha {",
                         "}",
                         "Checking invariants on the final state."),
-                tc.output());
+                fake.output());
         // One block for the rule and one per invariant check (two invariants at three join points).
         assertEquals(7, fake.blockParents.size());
         assertEquals(Set.of(FakeLibhegel.TC), Set.copyOf(fake.blockParents.values()));
@@ -440,6 +467,60 @@ class ConcurrentStatefulDriverTest {
         Stateful.run(new Tiered(), capturedCase(fake), Stateful.options().maxConcurrency(1));
         assertEquals(List.of("flush", "read", "write"), fake.stateMachineRules);
         assertArrayEquals(new long[][] {{0}, {1, 0}, {1}}, fake.stateMachineRuleGroups);
+    }
+
+    /** A machine whose fault-pausing invariant marks the fake's event log, and can be made to fail. */
+    static final class Pausing {
+        private final FakeLibhegel fake;
+        boolean explode;
+
+        Pausing(FakeLibhegel fake) {
+            this.fake = fake;
+        }
+
+        @Rule
+        void step(TestCase t) {}
+
+        @Invariant(pauseFaults = true)
+        void protectedCheck(TestCase t) {
+            fake.faultEvents.add("protected");
+            if (explode) {
+                throw new AssertionError("protected invariant failed");
+            }
+        }
+    }
+
+    @Test
+    void concurrentDriverBracketsPauseFaultsInvariants() {
+        // Initial state, the join point of the one round, final state: each on the driving thread,
+        // paused immediately before and unpaused immediately after.
+        FakeLibhegel fake = concurrentFake(2, new long[][] {{0}, {0}});
+        Stateful.run(new Pausing(fake), exploringCase(fake), twoWorkers());
+        assertEquals(
+                List.of(
+                        "pause",
+                        "protected",
+                        "unpause",
+                        "pause",
+                        "protected",
+                        "unpause",
+                        "pause",
+                        "protected",
+                        "unpause"),
+                fake.faultEvents);
+        assertEquals(List.of(0L), fake.invariantChecksAsked);
+    }
+
+    @Test
+    void concurrentDriverUnpausesAroundAThrowingInvariant() {
+        FakeLibhegel fake = concurrentFake(2, new long[][] {{0}, {0}});
+        Pausing machine = new Pausing(fake);
+        machine.explode = true;
+        AssertionError e =
+                assertThrows(AssertionError.class, () -> Stateful.run(machine, exploringCase(fake), twoWorkers()));
+        assertEquals("protected invariant failed", e.getMessage());
+        assertEquals(List.of("pause", "protected", "unpause"), fake.faultEvents);
+        assertEquals(1, fake.freedStateMachines);
     }
 
     @Test

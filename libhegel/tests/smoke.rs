@@ -1,3 +1,4 @@
+mod common;
 mod string_helpers;
 
 use string_helpers::test_string;
@@ -141,8 +142,14 @@ type FnRunResultFree = unsafe extern "C" fn(*mut u8, *mut u8) -> c_int;
 type FnFailureFree = unsafe extern "C" fn(*mut u8, *mut u8) -> c_int;
 type FnRunFree = unsafe extern "C" fn(*mut u8, *mut u8) -> c_int;
 type FnGenerateInteger = unsafe extern "C" fn(*mut u8, *mut u8, i64, i64, *mut i64) -> c_int;
-type FnMarkComplete =
-    unsafe extern "C" fn(*mut u8, *mut u8, CStatus, *const hegel_string_t) -> c_int;
+type FnMarkComplete = unsafe extern "C" fn(
+    *mut u8,
+    *mut u8,
+    CStatus,
+    *const hegel_string_t,
+    *const hegel_string_t,
+    *const hegel_string_t,
+) -> c_int;
 type FnNewPool = unsafe extern "C" fn(*mut u8, *mut u8, *mut *mut u8) -> c_int;
 type FnPoolAdd = unsafe extern "C" fn(*mut u8, *mut u8, *mut u8, *mut i64) -> c_int;
 type FnPoolGenerate = unsafe extern "C" fn(*mut u8, *mut u8, *mut u8, bool, *mut i64) -> c_int;
@@ -162,11 +169,13 @@ type FnStateMachineAddRule = unsafe extern "C" fn(
 type FnStateMachineAddInvariant =
     unsafe extern "C" fn(*mut u8, *mut u8, *mut u8, hegel_string_t, bool) -> c_int;
 type FnStateMachineStart = unsafe extern "C" fn(*mut u8, *mut u8, *mut u8, *mut i64) -> c_int;
-type FnStateMachineNextGroup = unsafe extern "C" fn(*mut u8, *mut u8, *mut u8, *mut i64) -> c_int;
+type FnStateMachineNextGroup =
+    unsafe extern "C" fn(*mut u8, *mut u8, *mut u8, *mut i64, *mut i64) -> c_int;
 type FnStateMachineNextRule =
     unsafe extern "C" fn(*mut u8, *mut u8, *mut u8, i64, *mut i64) -> c_int;
 type FnStateMachineRuleRejected = unsafe extern "C" fn(*mut u8, *mut u8, *mut u8, i64) -> c_int;
 type FnStateMachineFree = unsafe extern "C" fn(*mut u8, *mut u8) -> c_int;
+type FnPauseFaults = unsafe extern "C" fn(*mut u8, *mut u8) -> c_int;
 type FnPrimitiveBoolean =
     unsafe extern "C" fn(*mut u8, *mut u8, f64, bool, bool, *mut bool) -> c_int;
 type FnStringGeneratorText = unsafe extern "C" fn(
@@ -243,6 +252,8 @@ struct Api<'a> {
     state_machine_next_rule: Symbol<'a, FnStateMachineNextRule>,
     state_machine_rule_rejected: Symbol<'a, FnStateMachineRuleRejected>,
     state_machine_free: Symbol<'a, FnStateMachineFree>,
+    pause_faults: Symbol<'a, FnPauseFaults>,
+    unpause_faults: Symbol<'a, FnPauseFaults>,
     primitive_boolean: Symbol<'a, FnPrimitiveBoolean>,
     string_generator_text: Symbol<'a, FnStringGeneratorText>,
     target: Symbol<'a, FnTarget>,
@@ -299,6 +310,8 @@ unsafe fn bind(lib: &Library) -> Api<'_> {
             state_machine_next_rule: lib.get(b"hegel_state_machine_next_rule\0").unwrap(),
             state_machine_rule_rejected: lib.get(b"hegel_state_machine_rule_rejected\0").unwrap(),
             state_machine_free: lib.get(b"hegel_state_machine_free\0").unwrap(),
+            pause_faults: lib.get(b"hegel_pause_faults\0").unwrap(),
+            unpause_faults: lib.get(b"hegel_unpause_faults\0").unwrap(),
             primitive_boolean: lib.get(b"hegel_generate_boolean\0").unwrap(),
             string_generator_text: lib.get(b"hegel_string_generator_text\0").unwrap(),
             target: lib.get(b"hegel_target\0").unwrap(),
@@ -402,9 +415,18 @@ impl Api<'_> {
         status: CStatus,
         origin: *const c_char,
     ) {
-        let rc = unsafe {
-            (self.mark_complete)(ctx, tc, status, test_optional(&c_string_from_ptr(origin)))
+        let origin = unsafe { c_string_from_ptr(origin) };
+        let origin = test_optional(&origin);
+        let failed = hegel_string_t {
+            data: c"failed".as_ptr(),
+            len: 6,
         };
+        let failed: *const hegel_string_t = if origin.is_null() {
+            ptr::null()
+        } else {
+            &failed
+        };
+        let rc = unsafe { (self.mark_complete)(ctx, tc, status, origin, failed, failed) };
         unsafe { self.expect_ok(ctx, rc, "hegel_mark_complete") };
     }
     unsafe fn test_case_free(&self, ctx: *mut u8, tc: *mut u8) {
@@ -493,6 +515,44 @@ impl Api<'_> {
         };
         tc
     }
+}
+
+#[test]
+fn observations_share_a_default_import_timestamp() {
+    let lib = unsafe { load() };
+    let a = unsafe { bind(&lib) };
+    type SetCallback = unsafe extern "C" fn(
+        *mut u8,
+        *mut u8,
+        hegel_c::hegel_output_callback_t,
+        *mut std::ffi::c_void,
+    ) -> c_int;
+    let observe: Symbol<SetCallback> =
+        unsafe { lib.get(b"hegel_run_set_observability_callback\0") }.unwrap();
+    let mut timestamps = Vec::new();
+    unsafe {
+        let ctx = (a.context_new)();
+        let settings = a.settings_new(ctx);
+        for _ in 0..2 {
+            let run = a.run_start(ctx, settings);
+            let printed = common::Printed::default();
+            let (callback, data) = printed.sink();
+            assert_eq!(observe(ctx, run, callback, data), HEGEL_OK);
+            let tc = a.next_test_case(ctx, run);
+            a.complete_and_free(ctx, tc, CStatus::Valid, ptr::null());
+            a.run_free(ctx, run);
+            let row: serde_json::Value = serde_json::from_str(&printed.take()).unwrap();
+            timestamps.push(row["metadata"]["imported_at"].as_f64().unwrap());
+        }
+        a.settings_free(ctx, settings);
+        (a.context_free)(ctx);
+    }
+    assert_eq!(timestamps[0], timestamps[1]);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    assert!(timestamps[0] > 0.0 && timestamps[0] <= now);
 }
 
 #[test]
@@ -721,7 +781,7 @@ fn caller_usage_errors_return_error_not_abort() {
         );
         let mut group: i64 = 0;
         assert_eq!(
-            (a.state_machine_next_group)(ctx, tc, ptr::null_mut(), &mut group),
+            (a.state_machine_next_group)(ctx, tc, ptr::null_mut(), &mut group, &mut 0i64),
             HEGEL_E_INVALID_HANDLE
         );
         assert_eq!(
@@ -1167,7 +1227,8 @@ fn libhegel_state_machine_selects_registered_rules_with_swarm() {
             let mut previous: Option<i64> = None;
             'case: for _ in 0..60 {
                 let mut group: i64 = i64::MAX;
-                let rc = (a.state_machine_next_group)(ctx, tc, machine, &mut group);
+                let mut level: i64 = 0;
+                let rc = (a.state_machine_next_group)(ctx, tc, machine, &mut group, &mut level);
                 if rc == HEGEL_E_STOP_TEST {
                     overran = true;
                     break;
@@ -1177,6 +1238,7 @@ fn libhegel_state_machine_selects_registered_rules_with_swarm() {
                     break;
                 }
                 assert_eq!(group, 0, "a single-group machine is always in group 0");
+                assert_eq!(level, 1);
                 loop {
                     let mut index: i64 = i64::MAX;
                     let rc = (a.state_machine_next_rule)(ctx, tc, machine, 0, &mut index);
@@ -1200,6 +1262,8 @@ fn libhegel_state_machine_selects_registered_rules_with_swarm() {
                 }
             }
 
+            assert_eq!((a.pause_faults)(ctx, tc), HEGEL_OK);
+            assert_eq!((a.unpause_faults)(ctx, tc), HEGEL_OK);
             assert_eq!((a.state_machine_free)(ctx, machine), HEGEL_OK);
             if overran {
                 a.complete_and_free(ctx, tc, CStatus::Overrun, ptr::null());
@@ -1639,6 +1703,191 @@ fn health_check_surfaces_as_run_error() {
 
         a.run_free(ctx, run);
         a.settings_free(ctx, s);
+        (a.context_free)(ctx);
+    }
+}
+
+/// The temporal functions and handle types are exported by the built
+/// library and callable through it: a zone source, a time zone spec over
+/// it, the spec validators, a zoned draw in a named zone and the
+/// formatters, with their structs passed by value and by pointer.
+#[test]
+fn libhegel_exports_the_temporal_functions() {
+    use hegel_c::{
+        hegel_date_t, hegel_datetime_t, hegel_owned_string_t, hegel_time_t, hegel_timestamp_t,
+        hegel_timezone_kind_t, hegel_zoned_datetime_t,
+    };
+    type FnNew = unsafe extern "C" fn(*mut u8, *mut *mut u8) -> c_int;
+    type FnHandle = unsafe extern "C" fn(*mut u8, *mut u8) -> c_int;
+    type FnAddTzif =
+        unsafe extern "C" fn(*mut u8, *mut u8, hegel_string_t, *const u8, usize) -> c_int;
+    type FnForZone = unsafe extern "C" fn(
+        *mut u8,
+        *mut u8,
+        *const u8,
+        hegel_string_t,
+        *const u8,
+        *mut hegel_zoned_datetime_t,
+    ) -> c_int;
+    type FnFormatTimestamp =
+        unsafe extern "C" fn(*mut u8, hegel_timestamp_t, *mut hegel_owned_string_t) -> c_int;
+    type FnFormatZoned = unsafe extern "C" fn(
+        *mut u8,
+        *const hegel_zoned_datetime_t,
+        hegel_string_t,
+        *mut hegel_owned_string_t,
+    ) -> c_int;
+    type FnOwnedStringFree = unsafe extern "C" fn(*mut u8, *mut hegel_owned_string_t) -> c_int;
+    type FnValidateTimestamp =
+        unsafe extern "C" fn(*mut u8, hegel_timestamp_t, hegel_timestamp_t, u32) -> c_int;
+
+    let lib = unsafe { load() };
+    let a = unsafe { bind(&lib) };
+    unsafe {
+        let validate_timestamp: Symbol<FnValidateTimestamp> =
+            lib.get(b"hegel_validate_timestamp\0").unwrap();
+        let source_new: Symbol<FnNew> = lib.get(b"hegel_zone_source_new\0").unwrap();
+        let source_free: Symbol<FnHandle> = lib.get(b"hegel_zone_source_free\0").unwrap();
+        let add_tzif: Symbol<FnAddTzif> = lib.get(b"hegel_zone_source_add_tzif\0").unwrap();
+        let tz_new: Symbol<FnNew> = lib.get(b"hegel_timezone_spec_new\0").unwrap();
+        let tz_set_source: Symbol<unsafe extern "C" fn(*mut u8, *mut u8, *const u8) -> c_int> =
+            lib.get(b"hegel_timezone_spec_set_source\0").unwrap();
+        let tz_validate: Symbol<FnHandle> = lib.get(b"hegel_timezone_spec_validate\0").unwrap();
+        let tz_free: Symbol<FnHandle> = lib.get(b"hegel_timezone_spec_free\0").unwrap();
+        let zoned_new: Symbol<FnNew> = lib.get(b"hegel_zoned_spec_new\0").unwrap();
+        let zoned_validate: Symbol<FnHandle> = lib.get(b"hegel_zoned_spec_validate\0").unwrap();
+        let zoned_free: Symbol<FnHandle> = lib.get(b"hegel_zoned_spec_free\0").unwrap();
+        let span_new: Symbol<FnNew> = lib.get(b"hegel_span_spec_new\0").unwrap();
+        let span_validate: Symbol<FnHandle> = lib.get(b"hegel_span_spec_validate\0").unwrap();
+        let span_free: Symbol<FnHandle> = lib.get(b"hegel_span_spec_free\0").unwrap();
+        let for_zone: Symbol<FnForZone> = lib
+            .get(b"hegel_generate_zoned_datetime_for_zone\0")
+            .unwrap();
+        let format_timestamp: Symbol<FnFormatTimestamp> =
+            lib.get(b"hegel_format_timestamp\0").unwrap();
+        let format_zoned: Symbol<FnFormatZoned> =
+            lib.get(b"hegel_format_zoned_datetime\0").unwrap();
+        let owned_string_free: Symbol<FnOwnedStringFree> =
+            lib.get(b"hegel_owned_string_free\0").unwrap();
+        for name in [
+            &b"hegel_format_date\0"[..],
+            b"hegel_format_time\0",
+            b"hegel_format_datetime\0",
+            b"hegel_format_offset\0",
+            b"hegel_format_duration\0",
+            b"hegel_format_span\0",
+            b"hegel_zone_source_set_loader\0",
+            b"hegel_validate_date\0",
+            b"hegel_validate_time\0",
+            b"hegel_validate_datetime\0",
+            b"hegel_validate_offset\0",
+            b"hegel_validate_duration\0",
+        ] {
+            lib.get::<unsafe extern "C" fn()>(name).unwrap();
+        }
+
+        let ctx = (a.context_new)();
+        let read = |text: &mut hegel_owned_string_t| {
+            let s = String::from_utf8(
+                std::slice::from_raw_parts(text.data.cast::<u8>(), text.len).to_vec(),
+            )
+            .unwrap();
+            assert_eq!(owned_string_free(ctx, text), HEGEL_OK);
+            s
+        };
+        let mut text = hegel_owned_string_t {
+            data: ptr::null(),
+            len: 0,
+        };
+        let before_the_epoch = hegel_timestamp_t {
+            second: -2,
+            nanosecond: 500_000_000,
+        };
+        assert_eq!(format_timestamp(ctx, before_the_epoch, &mut text), HEGEL_OK);
+        assert_eq!(read(&mut text), "1969-12-31T23:59:58.5Z");
+        let epoch = hegel_timestamp_t {
+            second: 0,
+            nanosecond: 0,
+        };
+        let seconds = hegel_c::hegel_precision_t::HEGEL_PRECISION_SECONDS as u32;
+        assert_eq!(
+            validate_timestamp(ctx, before_the_epoch, epoch, seconds),
+            HEGEL_OK
+        );
+        assert_eq!(
+            validate_timestamp(ctx, epoch, before_the_epoch, seconds),
+            HEGEL_E_INVALID_ARG
+        );
+        let err = read_string(a.context_last_error(ctx)).to_string_lossy();
+        assert!(err.contains("min_value <= max_value"), "{err}");
+
+        let mut source: *mut u8 = ptr::null_mut();
+        assert_eq!(source_new(ctx, &mut source), HEGEL_OK);
+        let name = hegel_string_t {
+            data: c"Europe/Atlantis".as_ptr(),
+            len: 15,
+        };
+        let bytes = jiff_tzdb::get("Europe/London").unwrap().1;
+        assert_eq!(
+            add_tzif(ctx, source, name, bytes.as_ptr(), bytes.len()),
+            HEGEL_OK
+        );
+        let mut tz: *mut u8 = ptr::null_mut();
+        assert_eq!(tz_new(ctx, &mut tz), HEGEL_OK);
+        assert_eq!(tz_set_source(ctx, tz, source), HEGEL_OK);
+        assert_eq!(tz_validate(ctx, tz), HEGEL_OK);
+        let mut zoned: *mut u8 = ptr::null_mut();
+        assert_eq!(zoned_new(ctx, &mut zoned), HEGEL_OK);
+        assert_eq!(zoned_validate(ctx, zoned), HEGEL_OK);
+        let mut span: *mut u8 = ptr::null_mut();
+        assert_eq!(span_new(ctx, &mut span), HEGEL_OK);
+        assert_eq!(span_validate(ctx, span), HEGEL_E_INVALID_ARG);
+        let err = read_string(a.context_last_error(ctx)).to_string_lossy();
+        assert!(err.starts_with("hegel_span_spec_validate: "), "{err}");
+
+        let s = a.settings_new(ctx);
+        a.settings_test_cases(ctx, s, 1);
+        let empty = CString::new("").unwrap();
+        (a.settings_database)(ctx, s, &test_string(&empty));
+        a.settings_derandomize(ctx, s, true);
+        let run = a.run_start(ctx, s);
+        let tc = a.next_test_case(ctx, run);
+        let mut value = hegel_zoned_datetime_t {
+            civil: hegel_datetime_t {
+                date: hegel_date_t {
+                    year: 0,
+                    month: 0,
+                    day: 0,
+                },
+                time: hegel_time_t {
+                    hour: 0,
+                    minute: 0,
+                    second: 0,
+                    nanosecond: 0,
+                },
+            },
+            offset_seconds: 0,
+            offset_known: false,
+            fold: false,
+            kind: hegel_timezone_kind_t::HEGEL_TIMEZONE_KIND_UNIQUE,
+            offset_before: 0,
+            offset_after: 0,
+            timestamp: before_the_epoch,
+        };
+        assert_eq!(for_zone(ctx, tc, source, name, zoned, &mut value), HEGEL_OK);
+        assert!(value.offset_known);
+        assert!((1..=12).contains(&value.civil.date.month));
+        assert_eq!(format_zoned(ctx, &value, name, &mut text), HEGEL_OK);
+        let shown = read(&mut text);
+        assert!(shown.contains("[Europe/Atlantis]"), "{shown}");
+        a.complete_and_free(ctx, tc, CStatus::Valid, ptr::null());
+
+        a.run_free(ctx, run);
+        a.settings_free(ctx, s);
+        assert_eq!(span_free(ctx, span), HEGEL_OK);
+        assert_eq!(zoned_free(ctx, zoned), HEGEL_OK);
+        assert_eq!(source_free(ctx, source), HEGEL_OK);
+        assert_eq!(tz_free(ctx, tz), HEGEL_OK);
         (a.context_free)(ctx);
     }
 }

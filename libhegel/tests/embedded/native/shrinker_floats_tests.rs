@@ -113,6 +113,45 @@ fn shrink_floats_canonicalizes_nan_to_finite_when_predicate_admits() {
 }
 
 #[test]
+fn canonical_nan_counts_as_a_shrink_when_the_replay_uses_fewer_choices() {
+    let initial_nan = ChoiceNode::float(
+        FloatChoice {
+            min_value: -1.0,
+            max_value: 1.0,
+            allow_nan: true,
+            allow_infinity: false,
+            smallest_nonzero_magnitude: f64::from_bits(1),
+        },
+        f64::from_bits(0x7ff8_0000_0000_1234),
+        false,
+    );
+    for shorten in [false, true] {
+        let mut shrinker = Shrinker::with_probe(
+            Box::new(move |run: ShrinkRun<'_>| {
+                let ShrinkRun::Full(nodes) = run else {
+                    unreachable!()
+                };
+                let canonical = matches!(nodes[0].value(), ChoiceValue::Float(v) if v.to_bits() == f64::NAN.to_bits());
+                let used = if canonical && shorten {
+                    &nodes[..1]
+                } else {
+                    nodes
+                };
+                (canonical, used.to_vec(), Spans::new())
+            }),
+            vec![initial_nan.clone(), int_node(0, 0, 1)],
+            Spans::new(),
+        );
+        drive_no_yield(shrinker.shrink_floats()).unwrap();
+        assert_eq!(shrinker.improvements, usize::from(shorten));
+        assert!(
+            matches!(shrinker.current_nodes[0].value(), ChoiceValue::Float(v) if v.to_bits() == f64::NAN.to_bits())
+        );
+        assert_eq!(shrinker.current_nodes.len(), if shorten { 1 } else { 2 });
+    }
+}
+
+#[test]
 fn as_integer_ratio_recovers_simple_terminating_decimal() {
     assert_eq!(as_integer_ratio(0.5).unwrap(), Some((1, 2)));
     assert_eq!(as_integer_ratio(1.5).unwrap(), Some((3, 2)));

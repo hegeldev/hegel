@@ -1,0 +1,324 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Adapted from Hypothesis 6.168.5, hypothesis/docs/reference/ (integrations.rst and schema_*.json). Copyright (c) 2013, David R. MacIver and the Hypothesis Authors. Mozilla Public License, v. 2.0, https://mozilla.org/MPL/2.0/.",
+  "title": "Hegel observations",
+  "oneOf": [
+    {
+      "description": "Describes the inputs to and result of running some test function on a particular input. The test might have passed, failed, or been abandoned part way through (e.g. because we failed a `.filter()` condition).",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "test_case",
+          "description": "A tag which labels this observation as data about a specific test case."
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "gave_up"
+          ],
+          "description": "Whether the test passed, failed, or was aborted before completion (e.g. due to use of `.filter()`). Note that if we gave up partway, values such as arguments and features may be incomplete."
+        },
+        "status_reason": {
+          "type": "string",
+          "description": "If non-empty, the reason for which the test failed or was abandoned. For Hegel, this is usually the exception type and location."
+        },
+        "representation": {
+          "type": "string",
+          "description": "The string representation of the input. In Hegel, this includes the draws, notes and state-machine steps as printed in the terminal."
+        },
+        "arguments": {
+          "type": "object",
+          "description": "A structured JSON-encoded representation of the input. Hegel provides a dictionary of argument names to JSON-compatible values, including silent draws. If `status` is `gave_up`, this may be incomplete."
+        },
+        "how_generated": {
+          "type": "string",
+          "description": "How the input was generated, e.g. `during generate phase`."
+        },
+        "features": {
+          "type": "object",
+          "description": "Runtime observations which might help explain what this test case did. Hegel includes `tc.target()` scores, tags from `tc.event()` and `tc.event_value()`, and so on."
+        },
+        "coverage": {
+          "type": "null",
+          "description": "Hegel does not collect code coverage."
+        },
+        "timing": {
+          "type": "object",
+          "description": "The time in seconds taken by parts of this test case. Hegel reports `execute:test` and `generate:{argname}` for each argument. During shrinking Hegel reports a single `shrink` duration.",
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "metadata": {
+          "type": "object",
+          "properties": {
+            "traceback": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The traceback for failing tests, if available."
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The values recorded by calls to `tc.note()`, in order."
+            },
+            "predicates": {
+              "type": "object",
+              "description": "Counts of satisfied and unsatisfied `tc.assume()` calls by function and line.",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "satisfied": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The number of times this predicate was satisfied (`True`)."
+                  },
+                  "unsatisfied": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The number of times this predicate was not satisfied (`False`)."
+                  }
+                },
+                "required": [
+                  "satisfied",
+                  "unsatisfied"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "backend": {
+              "type": "object",
+              "description": "Backend-specific observations, if available."
+            },
+            "sys.argv": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The result of `sys.argv`."
+            },
+            "os.getpid()": {
+              "type": "integer",
+              "description": "The result of `os.getpid()`."
+            },
+            "imported_at": {
+              "type": "number",
+              "description": "The Unix timestamp when the Python observability module was imported."
+            },
+            "phase": {
+              "type": ["string", "null"],
+              "description": "The search phase, or null for a final failure."
+            },
+            "data_status": {
+              "type": "number",
+              "enum": [
+                0,
+                1,
+                2,
+                3
+              ],
+              "description": "The internal status of this test case. Early stop = 0, invalid = 1, valid = 2, interesting = 3."
+            },
+            "interesting_origin": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The failure identifier for failing tests, if known."
+            },
+            "status_reason_location": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "A `filename:lineno` location for the `status_reason` of this test case, if known - for example the location of a failing `tc.assume()` call, the `.filter()` call whose predicate rejected the last drawn value, or the exception for failing tests."
+            },
+            "reproduction_blob": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The reproduction blob for failing tests, if available."
+            },
+            "choice_nodes": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "description": "The sequence of choices made during this test case. This includes the choice value, as well as its constraints and whether it was forced or not.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "integer",
+                      "float",
+                      "string",
+                      "bytes",
+                      "boolean",
+                      "clone"
+                    ],
+                    "description": "The type of choice made."
+                  },
+                  "value": {
+                    "description": "The value of the choice. Non-finite floats, large integers, bytes and strings containing lone surrogates use tagged pairs. A clone holds a nested choice sequence."
+                  },
+                  "constraints": {
+                    "type": "object",
+                    "description": "The constraints for this choice."
+                  },
+                  "was_forced": {
+                    "type": "boolean",
+                    "description": "Whether this choice was forced. As an implementation detail, Hegel occasionally requires that some choices take on a specific value, for instance to end generation of collection elements early for performance. These values are called \"forced\", and have `was_forced = True`."
+                  }
+                },
+                "required": [
+                  "type",
+                  "value",
+                  "constraints",
+                  "was_forced"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "choice_spans": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "array"
+              },
+              "description": "The semantically-meaningful spans of the choice sequence of this test case."
+            },
+            "shrink": {
+              "type": "object",
+              "description": "The shrink pass and its verdict, for shrink-phase observations.",
+              "properties": {
+                "pass": {
+                  "type": "string",
+                  "description": "The name of the shrink pass."
+                },
+                "sweep": {
+                  "type": "string",
+                  "description": "The sweep in which the pass ran."
+                },
+                "invocation": {
+                  "type": "integer",
+                  "description": "The invocation number of the pass."
+                },
+                "candidate": {
+                  "type": "integer",
+                  "description": "The candidate number within this invocation."
+                },
+                "kind": {
+                  "enum": [
+                    "full",
+                    "probe"
+                  ],
+                  "description": "A full choice sequence or a prefix extended by the test."
+                },
+                "accepted": {
+                  "type": "boolean",
+                  "description": "Whether the shrinker adopted the result."
+                },
+                "misaligned": {
+                  "type": "boolean",
+                  "description": "Whether the choices diverged from the candidate."
+                }
+              },
+              "required": [
+                "pass",
+                "sweep",
+                "invocation",
+                "candidate",
+                "kind"
+              ]
+            }
+          },
+          "required": [
+            "traceback",
+            "notes",
+            "predicates",
+            "backend",
+            "sys.argv",
+            "os.getpid()",
+            "imported_at",
+            "phase",
+            "data_status",
+            "interesting_origin",
+            "status_reason_location",
+            "reproduction_blob",
+            "choice_nodes",
+            "choice_spans"
+          ],
+          "additionalProperties": false,
+          "description": "Arbitrary metadata which might be of interest, but does not semantically fit in 'features'. For example, Hegel includes the traceback for failing tests here."
+        },
+        "property": {
+          "type": "string",
+          "description": "The name or representation of the test function we're running."
+        },
+        "run_start": {
+          "type": "number",
+          "description": "The Unix timestamp at which we started running this test function, so that later analysis can group test cases by run."
+        }
+      },
+      "required": [
+        "type",
+        "status",
+        "status_reason",
+        "representation",
+        "arguments",
+        "how_generated",
+        "features",
+        "coverage",
+        "timing",
+        "metadata",
+        "property",
+        "run_start"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "info",
+          "description": "A tag which labels this observation as general information to show the user. Hegel uses info messages to report statistics."
+        },
+        "title": {
+          "const": "Hegel Statistics",
+          "description": "The title of this message."
+        },
+        "content": {
+          "type": "string",
+          "description": "The body of the message, containing the run statistics."
+        },
+        "property": {
+          "type": "string",
+          "description": "The name or representation of the test function we're running."
+        },
+        "run_start": {
+          "type": "number",
+          "description": "The Unix timestamp at which we started running this test function, so that later analysis can group test cases by run."
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "content",
+        "property",
+        "run_start"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

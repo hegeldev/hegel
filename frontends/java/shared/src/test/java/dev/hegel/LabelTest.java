@@ -84,6 +84,7 @@ class LabelTest {
             Label.POOL_VALUES_REUSABLE,
             Label.POOL_VALUES_CONSUMED,
             Label.GENERATOR,
+            Label.ZONED_DATETIME,
         };
         for (int i = 0; i < all.length; i++) {
             for (int j = i + 1; j < all.length; j++) {

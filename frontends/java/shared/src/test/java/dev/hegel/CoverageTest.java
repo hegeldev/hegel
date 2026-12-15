@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hegel.lowlevel.Abi;
+import dev.hegel.lowlevel.Libhegel;
 import java.lang.reflect.Method;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -21,12 +22,20 @@ class CoverageTest {
         assertTrue(Label.COMPOSITE == Label.of("hegel.composite"));
     }
 
-    // --- StringGeneratorHandle cleanup ---
+    // --- StringGeneratorHandle and SpecHandle cleanup ---
     @Test
     void handleFreeReleasesThroughItsBinding() {
         FakeLibhegel fake = new FakeLibhegel();
         new StringGeneratorHandle.Free(fake, FakeLibhegel.STRING_GEN).run();
         assertEquals(1, fake.freedStringGenerators);
+        new SpecHandle.Free(fake, FakeLibhegel.DATE_OPTIONS, Libhegel::dateOptionsFree).run();
+        assertEquals(1, fake.freedDateOptions);
+        new SpecHandle.Free(fake, FakeLibhegel.TIMEZONE_SPEC, Libhegel::timezoneSpecFree).run();
+        assertEquals(1, fake.freedTimezoneSpecs);
+        new SpecHandle.Free(fake, FakeLibhegel.ZONED_SPEC, Libhegel::zonedSpecFree).run();
+        assertEquals(1, fake.freedZonedSpecs);
+        new SpecHandle.Free(fake, FakeLibhegel.SPAN_SPEC, Libhegel::spanSpecFree).run();
+        assertEquals(1, fake.freedSpanSpecs);
     }
 
     // --- checked exceptions from rules fail the property, wrapped with the cause preserved ---
@@ -136,7 +145,7 @@ class CoverageTest {
         assertTrue(noSeed.annotated);
         assertEquals("dev.hegel.CoverageTest$Holder.unseeded", noSeed.name);
         assertEquals(
-                new TestLocation("dev/hegel/CoverageTest.java", 56, "dev.hegel.CoverageTest$Holder", "unseeded"),
+                new TestLocation("dev/hegel/CoverageTest.java", 65, "dev.hegel.CoverageTest$Holder", "unseeded"),
                 noSeed.testLocation);
 
         // Fully-configured: derandomize forced on, a single explicit phase, a suppressed check,
@@ -194,7 +203,7 @@ class CoverageTest {
                 HegelTestExtension.settingsFrom(unseeded.getAnnotation(HegelTest.class), unseeded, SubHolder.class);
         assertEquals("dev.hegel.CoverageTest$SubHolder.unseeded", inherited.name);
         assertEquals(
-                new TestLocation("dev/hegel/CoverageTest.java", 56, "dev.hegel.CoverageTest$SubHolder", "unseeded"),
+                new TestLocation("dev/hegel/CoverageTest.java", 65, "dev.hegel.CoverageTest$SubHolder", "unseeded"),
                 inherited.testLocation);
     }
 
@@ -338,6 +347,72 @@ class CoverageTest {
         assertEquals(5, machine.sampledChecks);
         assertEquals(5, machine.alwaysChecks);
         assertEquals(List.of(0L, 1L, 0L, 1L, 0L, 1L), fake.invariantChecksAsked);
+        // Neither invariant asks to pause faults, so the engine is never asked to.
+        assertEquals(List.of(), fake.faultEvents);
+    }
+
+    /** One plain invariant and one that pauses faults; each marks the fake's event log when it runs. */
+    static final class PausingMachine {
+        private final FakeLibhegel fake;
+        boolean explode;
+
+        PausingMachine(FakeLibhegel fake) {
+            this.fake = fake;
+        }
+
+        @Rule
+        void step(TestCase tc) {}
+
+        @Invariant
+        void plain(TestCase tc) {
+            fake.faultEvents.add("plain");
+        }
+
+        @Invariant(pauseFaults = true)
+        void protectedCheck(TestCase tc) {
+            fake.faultEvents.add("protected");
+            if (explode) {
+                throw new AssertionError("protected invariant failed");
+            }
+        }
+    }
+
+    @Test
+    void pauseFaultsInvariantsAreBracketedByPauseAndUnpause() {
+        // Initial state, one sampled join point (the fake samples everything in) and the final
+        // state: every run of the flagged invariant is paused immediately before and unpaused
+        // immediately after; the plain invariant runs unbracketed.
+        FakeLibhegel fake = new FakeLibhegel();
+        fake.ruleSequence = new long[] {0};
+        Stateful.run(new PausingMachine(fake), fakeTestCase(fake));
+        List<String> joinPoint = List.of("plain", "pause", "protected", "unpause");
+        List<String> expected = new java.util.ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            expected.addAll(joinPoint);
+        }
+        assertEquals(expected, fake.faultEvents);
+    }
+
+    @Test
+    void aThrowingPauseFaultsInvariantStillUnpauses() {
+        FakeLibhegel fake = new FakeLibhegel();
+        PausingMachine machine = new PausingMachine(fake);
+        machine.explode = true;
+        AssertionError e = assertThrows(AssertionError.class, () -> Stateful.run(machine, fakeTestCase(fake)));
+        assertEquals("protected invariant failed", e.getMessage());
+        assertEquals(List.of("plain", "pause", "protected", "unpause"), fake.faultEvents);
+        assertEquals(1, fake.freedStateMachines);
+    }
+
+    @Test
+    void aPauseFaultsEngineErrorSurfacesFromTheDriver() {
+        FakeLibhegel fake = new FakeLibhegel();
+        fake.pauseFaultsRc = Abi.E_INVALID_HANDLE;
+        PausingMachine machine = new PausingMachine(fake);
+        assertThrows(HegelException.class, () -> Stateful.run(machine, fakeTestCase(fake)));
+        // The failed pause never ran the invariant, and nothing was unpaused for it.
+        assertEquals(List.of("plain"), fake.faultEvents);
+        assertEquals(1, fake.freedStateMachines);
     }
 
     static final class WeightedRules {
@@ -458,7 +533,7 @@ class CoverageTest {
                         "Step 1: crash {",
                         "}",
                         "Rule crash failed:"),
-                tc.output());
+                fake.output());
 
         FakeLibhegel invariantFake = new FakeLibhegel();
         invariantFake.ruleSequence = new long[] {1};
@@ -472,7 +547,7 @@ class CoverageTest {
                         "}",
                         "  checking",
                         "Invariant intact failed:"),
-                invariantTc.output());
+                invariantFake.output());
     }
 
     static final class Picky {
@@ -491,7 +566,7 @@ class CoverageTest {
         fake.ruleSequence = new long[] {0};
         TestCase tc = capturedTestCase(fake);
         assertThrows(AssumeRejected.class, () -> Stateful.run(new Picky(), tc));
-        assertEquals(List.of("Checking invariants on the initial state."), tc.output());
+        assertEquals(List.of("Checking invariants on the initial state."), fake.output());
     }
 
     @Test
