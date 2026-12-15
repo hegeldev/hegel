@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.28.3 - 2026-12-15
+
+This release updates the bundled libhegel engine to 0.53.6.
+
+This patch expands the output of `show_statistics` with phase runtimes,
+case counts, shrink results, target scores and the reason the run stopped.
+
 ## 0.28.2 - 2026-12-07
 
 This release updates the bundled libhegel engine to 0.53.4.
