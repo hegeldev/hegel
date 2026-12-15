@@ -57,6 +57,10 @@ public final class TestCase {
     private boolean pinned;
 
     private int drawDepth;
+    /** The timing a stateful rule's draws on this handle are added to, in place of each draw's own. */
+    private String timingKey;
+    /** Seconds this handle's observed draws have taken. */
+    private double drawSeconds;
 
     /**
      * A scope draw names are numbered in: each use of a label is numbered in turn ({@code x_1},
@@ -80,15 +84,19 @@ public final class TestCase {
         /** Whether draws and notes are printed to the case's document at all. */
         final boolean emits;
 
+        /** What this case adds to its observation; {@code null} when the engine does not observe it. */
+        final CaseObservation observation;
+
         private final Map<String, Object> draws = new LinkedHashMap<>();
         /** Every clone and pinned block handle opened in the case, kept alive until the case is over. */
         private final List<TestCase> blocks = new ArrayList<>();
         /** The deferred printer regions opened in the case, kept alive until the case is over. */
         final PrettyPrinter.Regions regions = new PrettyPrinter.Regions();
 
-        Shared(boolean captured, boolean emits) {
+        Shared(boolean captured, boolean emits, CaseObservation observation) {
             this.captured = captured;
             this.emits = emits;
+            this.observation = observation;
         }
 
         /**
@@ -125,7 +133,11 @@ public final class TestCase {
     }
 
     TestCase(DataSource source, boolean captured, boolean emits) {
-        this(source, new Shared(captured, emits), null, new Names(), false);
+        this(source, new Shared(captured, emits, null), null, new Names(), false);
+    }
+
+    TestCase(DataSource source, boolean captured, CaseObservation observation) {
+        this(source, new Shared(captured, captured, observation), null, new Names(), false);
     }
 
     private TestCase(DataSource source, Shared shared, ExplicitDraws explicit, Names names, boolean scoped) {
@@ -138,7 +150,7 @@ public final class TestCase {
 
     /** A test case whose draws take the values of an explicit example instead of drawing them. */
     static TestCase explicit(ExplicitDraws draws) {
-        return new TestCase(ExplicitDraws.noEngine(), new Shared(true, false), draws, new Names(), false);
+        return new TestCase(ExplicitDraws.noEngine(), new Shared(true, false, null), draws, new Names(), false);
     }
 
     /**
@@ -265,27 +277,94 @@ public final class TestCase {
             return drawAndPrint(generator, PrettyPrinter.noop());
         }
         String name = names.next(label);
-        T value;
-        if (!shared.emits) {
-            value = drawAndPrint(generator, PrettyPrinter.noop());
-        } else {
-            PrettyPrinter p = printer();
-            try (PrettyPrinter.Speculation speculation = p.speculate()) {
-                p.text("var " + name + " = ");
-                value = drawAndPrint(generator, p);
-                p.text(";");
-                p.hardBreak();
-                speculation.commit();
-            }
-        }
+        T value = observed(name, () -> drawNamed(generator, name));
         shared.record(name, value);
         return value;
+    }
+
+    private <T> T drawNamed(Generator<T> generator, String name) {
+        if (!shared.emits) {
+            return drawAndPrint(generator, PrettyPrinter.noop());
+        }
+        PrettyPrinter p = printer();
+        try (PrettyPrinter.Speculation speculation = p.speculate()) {
+            p.text("var " + name + " = ");
+            T value = drawAndPrint(generator, p);
+            p.text(";");
+            p.hardBreak();
+            speculation.commit();
+            return value;
+        }
+    }
+
+    /**
+     * Make a top-level draw, and if the case is observed record its value as the argument {@code
+     * name} and the time it took.
+     */
+    private <T> T observed(String name, Supplier<T> draw) {
+        CaseObservation observation = shared.observation;
+        if (observation == null) {
+            return draw.get();
+        }
+        String key = observation.argumentKey(name);
+        double started = GcTime.clock();
+        T value;
+        try {
+            value = draw.get();
+        } finally {
+            double elapsed = GcTime.since(started);
+            observation.addTime(timingKey != null ? timingKey : key, elapsed);
+            drawSeconds += elapsed;
+        }
+        observation.record(key, value);
+        return value;
+    }
+
+    /**
+     * Run a stateful rule or invariant on this handle, its block. In an observed case the time it
+     * takes outside its draws is the timing {@code execute:<kind>:<name>}, and a rule's draws are
+     * timed together as {@code generate:rule:<name>}.
+     */
+    void step(boolean rule, String name, Runnable body) {
+        CaseObservation observation = shared.observation;
+        if (observation == null) {
+            body.run();
+            return;
+        }
+        if (rule) {
+            timingKey = "generate:rule:" + name;
+        }
+        double started = GcTime.clock();
+        try {
+            body.run();
+        } finally {
+            double elapsed = GcTime.since(started) - drawSeconds;
+            observation.addTime("execute:" + (rule ? "rule:" : "invariant:") + name, Math.max(0.0, elapsed));
+        }
+    }
+
+    /** The reading of the observation clock a stateful rule's selection starts at. */
+    double observationClock() {
+        return shared.observation == null ? 0.0 : GcTime.clock();
+    }
+
+    /** Add the time since {@code started} to the selection of the stateful rule {@code name}. */
+    void ruleSelected(String name, double started) {
+        if (shared.observation != null) {
+            shared.observation.addTime("generate:rule:" + name, GcTime.since(started));
+        }
+    }
+
+    /** What this case adds to its observation, or {@code null} when the engine does not observe it. */
+    CaseObservation observation() {
+        return shared.observation;
     }
 
     /**
      * Draw a value from {@code generator} without printing it: it is neither shown in the
      * counterexample output nor recorded in {@link Failure#draws()}. Any generator can be drawn
-     * silently. An explicit {@link Example} has no value for a silent draw, so there it is a usage
+     * silently. A top-level silent draw is still an argument of the test case's {@link
+     * Observability observation}, named {@code draw_silent}. An explicit {@link Example} has no value for a silent draw, so there it is a usage
      * error.
      *
      * <p>Like every draw, this runs the generator inside a span labelled with its {@link
@@ -302,6 +381,13 @@ public final class TestCase {
         if (explicit != null) {
             throw new InvalidExample("drawSilent is not supported in explicit test cases");
         }
+        if (drawDepth > 0) {
+            return drawUnseen(generator);
+        }
+        return observed("draw_silent", () -> drawUnseen(generator));
+    }
+
+    private <T> T drawUnseen(Generator<T> generator) {
         startSpan(generator.label());
         try {
             return generator.doDraw(this);
@@ -374,8 +460,10 @@ public final class TestCase {
      * @param condition the precondition that must hold
      */
     public void assume(boolean condition) {
+        CaseObservation observation = shared.observation;
+        String location = observation == null ? null : observation.predicate("assume", condition);
         if (!condition) {
-            throw new AssumeRejected();
+            throw new AssumeRejected(location);
         }
     }
 
@@ -384,7 +472,8 @@ public final class TestCase {
      * returns.
      */
     public void reject() {
-        throw new AssumeRejected();
+        CaseObservation observation = shared.observation;
+        throw new AssumeRejected(observation == null ? null : observation.predicate("reject", false));
     }
 
     /**

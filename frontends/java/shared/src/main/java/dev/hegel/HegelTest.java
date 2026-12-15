@@ -107,6 +107,28 @@ public @interface HegelTest {
     Phase[] phases() default {Phase.EXPLICIT, Phase.REUSE, Phase.GENERATE, Phase.TARGET, Phase.SHRINK};
 
     /**
+     * Where to write a JSON Lines record of each observed test case and of the run's statistics,
+     * in the vocabulary of the {@code observability} key of {@code hegel.toml}: {@code "default"}
+     * for the engine's default directory, {@code .hegel/observed}, {@code "disabled"} for no
+     * files, or a directory. Empty (the default) leaves what the engine's settings profile and the
+     * {@code HEGEL_OBSERVABILITY} environment variable resolve. See {@link
+     * Settings#observability(boolean)}.
+     *
+     * @return the observability setting
+     */
+    String observability() default "";
+
+    /**
+     * Observe only the test cases of the listed phases. The default ({@link Phase#GENERATE} and
+     * {@link Phase#TARGET}) leaves what the engine's settings profile and the {@code
+     * HEGEL_OBSERVABILITY_PHASES} environment variable resolve. An explicitly empty list observes
+     * only the final replay of each reported failure. See {@link Settings#observabilityPhases}.
+     *
+     * @return the phases to observe
+     */
+    Phase[] observabilityPhases() default {Phase.GENERATE, Phase.TARGET};
+
+    /**
      * Health checks to suppress (because the flagged behaviour is intentional). Empty (the
      * default) leaves the suppressions the engine's settings profile and the {@code
      * HEGEL_SUPPRESS_HEALTH_CHECK} environment variable resolve. To run every check where the

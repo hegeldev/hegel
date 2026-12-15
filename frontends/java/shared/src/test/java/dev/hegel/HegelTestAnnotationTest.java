@@ -149,4 +149,50 @@ class HegelTestAnnotationTest {
                 .toList();
         assertEquals(List.of("byMethodName(TestCase)", "custom display name"), names);
     }
+
+    static class ObservedProperties {
+        @HegelTest(
+                observability = "records",
+                observabilityPhases = {Phase.SHRINK})
+        void observed(TestCase tc) {}
+
+        @HegelTest(
+                observability = "default",
+                observabilityPhases = {})
+        void defaultDirectoryNoPhases(TestCase tc) {}
+
+        @HegelTest(
+                observability = "disabled",
+                observabilityPhases = {Phase.TARGET, Phase.GENERATE, Phase.TARGET})
+        void off(TestCase tc) {}
+
+        @HegelTest
+        void unset(TestCase tc) {}
+    }
+
+    private static Settings observedSettings(String name) throws NoSuchMethodException {
+        Method method = ObservedProperties.class.getDeclaredMethod(name, TestCase.class);
+        return HegelTestExtension.settingsFrom(method.getAnnotation(HegelTest.class), method, ObservedProperties.class);
+    }
+
+    @Test
+    void theObservabilityAttributesSetTheSettings() throws NoSuchMethodException {
+        int defaults = Phase.GENERATE.bit | Phase.TARGET.bit;
+        Settings observed = observedSettings("observed");
+        assertEquals("records", observed.observability);
+        assertEquals(Phase.SHRINK.bit, observed.observabilityPhasesMask);
+
+        Settings defaultDirectory = observedSettings("defaultDirectoryNoPhases");
+        assertEquals("", defaultDirectory.observability);
+        assertEquals(0, defaultDirectory.observabilityPhasesMask);
+
+        Settings off = observedSettings("off");
+        assertEquals(null, off.observability);
+        assertEquals(defaults, off.observabilityPhasesMask);
+
+        Settings unset = observedSettings("unset");
+        Settings resolved = new Settings();
+        assertEquals(resolved.observability, unset.observability);
+        assertEquals(resolved.observabilityPhasesMask, unset.observabilityPhasesMask);
+    }
 }

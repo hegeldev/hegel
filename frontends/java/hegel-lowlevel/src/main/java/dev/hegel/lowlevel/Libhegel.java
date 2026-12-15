@@ -194,6 +194,19 @@ public interface Libhegel {
      */
     String settingsGetDatabase(long s);
 
+    /**
+     * {@code hegel_settings_get_observability}: where the run writes its observation records:
+     * {@code null} for nowhere, {@code ""} for the engine's default directory ({@code
+     * .hegel/observed}), else the directory.
+     */
+    String settingsGetObservability(long s);
+
+    /**
+     * {@code hegel_settings_get_observability_phases}: the phases whose test cases are observed, as
+     * a mask of {@code Abi.PHASE_*} bits.
+     */
+    int settingsGetObservabilityPhases(long s);
+
     /** {@code hegel_settings_get_stop_on_first_failure}: whether the run stops at its first failure. */
     boolean settingsGetStopOnFirstFailure(long s);
 
@@ -242,6 +255,21 @@ public interface Libhegel {
 
     void settingsPhases(long s, int mask);
 
+    /**
+     * {@code hegel_settings_set_observability}: where the run writes a JSON Lines record of each
+     * observed test case and of its statistics. {@code null} writes no files; {@code ""}, {@code
+     * "default"}, {@code "true"} or {@code "1"} selects the engine's default directory; {@code
+     * "disabled"}, {@code "false"} or {@code "0"} writes no files; anything else is the directory.
+     * Observability callbacks receive records either way.
+     */
+    void settingsObservability(long s, String observability);
+
+    /**
+     * {@code hegel_settings_set_observability_phases}: the phases whose test cases are observed, as
+     * a mask of {@code Abi.PHASE_*} bits. Each reproduced final failure is recorded regardless.
+     */
+    void settingsObservabilityPhases(long s, int mask);
+
     void settingsSuppressHealthCheck(long s, int mask);
 
     /** {@code hegel_settings_set_print_blob}: whether to print a reproduce blob per failure. */
@@ -285,6 +313,38 @@ public interface Libhegel {
      */
     long runStartBlob(long settings, String blob, Consumer<String> output);
 
+    /**
+     * {@code hegel_run_set_observability_callback}: deliver the run's observation records, one
+     * JSON object each, to {@code callback}, on the thread that calls {@link #nextTestCase} or
+     * {@link #runFree}. Call it before the first {@link #nextTestCase}; {@code null} clears it. The
+     * callback stays registered until it is replaced or {@link #runFree}, and must not re-enter
+     * the run.
+     */
+    void runSetObservabilityCallback(long run, Consumer<String> callback);
+
+    /** Receives each observation record as a JSON object and the engine's id of the delivering thread. */
+    interface ObservationListener {
+        void observe(String record, long threadId);
+    }
+
+    /**
+     * {@code hegel_add_observability_callback}: deliver the observation records of every run on
+     * the calling thread, or on every thread when {@code allThreads} is set, to {@code listener},
+     * on the thread that produces them. A listener for every thread may be called concurrently.
+     * Returns the registration that {@link #removeObservabilityCallback} takes. {@code release},
+     * when not {@code null}, runs once the engine has dropped the registration and its last
+     * delivery has finished.
+     */
+    long addObservabilityCallback(ObservationListener listener, boolean allThreads, Runnable release);
+
+    /**
+     * {@code hegel_remove_observability_callback}: remove a registration made by {@link
+     * #addObservabilityCallback}. One made for the calling thread alone must be removed on that
+     * thread. Removing one that is no longer registered does nothing, and a delivery already in
+     * progress may finish afterwards.
+     */
+    void removeObservabilityCallback(long registration);
+
     /** The next test-case handle, or {@code 0} once the run is finished. */
     long nextTestCase(long run);
 
@@ -327,6 +387,32 @@ public interface Libhegel {
      * True implies {@link #testCaseWantsOutput}. Read once at case start.
      */
     boolean testCaseWantsDetail(long tc);
+
+    /**
+     * {@code hegel_test_case_wants_observation}: whether the engine will record this case for
+     * observability, so the frontend should collect its arguments for {@link
+     * #testCaseSetObservationData} and its timings for {@link #testCaseSetObservationMetadata}.
+     * True implies {@link #testCaseWantsOutput}. Read once at case start.
+     */
+    boolean testCaseWantsObservation(long tc);
+
+    /**
+     * {@code hegel_test_case_set_observation_data}: the arguments of this case's observation, a
+     * JSON object mapping draw names to values. Call before {@link #markComplete}; each call
+     * replaces the last. Does nothing for a case the engine does not observe.
+     */
+    void testCaseSetObservationData(long tc, String arguments);
+
+    /**
+     * {@code hegel_test_case_set_observation_metadata}: the frontend's fields of this case's
+     * observation, a JSON object whose keys may be {@code timing} (labels to non-negative seconds:
+     * {@code generate:<name>} for a draw), {@code predicates} (labels to {@code satisfied} and
+     * {@code unsatisfied} counts), {@code status_reason}, {@code status_reason_location}, {@code
+     * representation}, {@code sys.argv}, {@code imported_at} and {@code backend}. Call before
+     * {@link #markComplete}; each call replaces the last. Does nothing for a case the engine does
+     * not observe.
+     */
+    void testCaseSetObservationMetadata(long tc, String metadata);
 
     /**
      * {@code hegel_test_case_clone}: a caller-owned handle onto an independent choice stream of

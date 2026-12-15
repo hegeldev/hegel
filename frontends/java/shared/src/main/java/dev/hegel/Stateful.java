@@ -340,17 +340,19 @@ public final class Stateful {
             // not protocol: pull rules until the join point.
             boolean roundRejected = false;
             while (true) {
+                double selecting = tc.observationClock();
                 long index = tc.stateMachineNextRule(machineId, 0);
                 if (index == Abi.STATE_MACHINE_DONE) {
                     break;
                 }
                 Method rule = rules.get(ruleIndex(index, rules));
+                tc.ruleSelected(rule.getName(), selecting);
                 step++;
                 tc.note("Step " + step + ": " + rule.getName() + " {");
                 TestCase ruleTc = tc.block(2);
                 Throwable failure = null;
                 try {
-                    invokeMachineMethod(machine, rule, ruleTc);
+                    ruleTc.step(true, rule.getName(), () -> invokeMachineMethod(machine, rule, ruleTc));
                 } catch (AssumeRejected e) {
                     if (tc.isAborted()) {
                         // The engine itself concluded the case invalid (e.g. a draw inside the
@@ -604,16 +606,18 @@ public final class Stateful {
         private WorkerEvent runRound(TestCase wtc) {
             try {
                 while (true) {
+                    double selecting = wtc.observationClock();
                     long index = wtc.stateMachineNextRule(machineId, this.index);
                     if (index == Abi.STATE_MACHINE_DONE) {
                         return WorkerEvent.DONE;
                     }
                     Method rule = rules.get(ruleIndex(index, rules));
+                    wtc.ruleSelected(rule.getName(), selecting);
                     wtc.note("Rule: " + rule.getName() + " {");
                     TestCase ruleTc = wtc.block(2);
                     Throwable failure = null;
                     try {
-                        invokeMachineMethod(machine, rule, ruleTc);
+                        ruleTc.step(true, rule.getName(), () -> invokeMachineMethod(machine, rule, ruleTc));
                     } catch (AssumeRejected e) {
                         if (wtc.isAborted()) {
                             // The engine concluded the case invalid inside the rule, not the
@@ -702,7 +706,7 @@ public final class Stateful {
         TestCase invariantTc = tc.block(2);
         Throwable failure = null;
         try {
-            invokeMachineMethod(machine, invariant, invariantTc);
+            invariantTc.step(false, invariant.getName(), () -> invokeMachineMethod(machine, invariant, invariantTc));
         } catch (RuntimeException | Error e) {
             failure = e;
             throw e;

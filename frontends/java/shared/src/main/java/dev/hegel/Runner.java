@@ -443,7 +443,8 @@ final class Runner {
         try {
             boolean wantsOutput = lib.testCaseWantsOutput(tc);
             boolean wantsDetail = lib.testCaseWantsDetail(tc);
-            TestCase testCase = new TestCase(source, wantsOutput);
+            CaseObservation observation = lib.testCaseWantsObservation(tc) ? new CaseObservation() : null;
+            TestCase testCase = new TestCase(source, wantsOutput, observation);
             try {
                 return runBody(lib, tc, testCase, wantsDetail, body, settings, reporter, counts);
             } finally {
@@ -469,6 +470,7 @@ final class Runner {
             Reporter reporter,
             RunStatistics.Counter counts) {
         reporter.caseStarted(false);
+        CaseObservation observation = testCase.observation();
         CaseOutcome outcome;
         String origin = null;
         String summary = null;
@@ -481,6 +483,9 @@ final class Runner {
             outcome = CaseOutcome.VALID;
         } catch (AssumeRejected e) {
             outcome = CaseOutcome.INVALID;
+            if (observation != null) {
+                observation.rejected(e.location);
+            }
         } catch (StopTest e) {
             outcome = CaseOutcome.OVERRUN;
         } catch (LibhegelException | InvalidArgument e) {
@@ -495,6 +500,9 @@ final class Runner {
             if (wantsDetail) {
                 detail = diagnostic(e);
             }
+        }
+        if (observation != null) {
+            observation.submit(lib, tc);
         }
         int rc = lib.markComplete(tc, outcome.status, origin, summary, detail);
         if (rc != Abi.OK) {
@@ -527,6 +535,8 @@ final class Runner {
         lib.settingsBackend(s, st.backend.code);
         lib.settingsSuppressHealthCheck(s, st.suppressMask);
         lib.settingsPhases(s, st.phasesMask);
+        lib.settingsObservability(s, st.observability);
+        lib.settingsObservabilityPhases(s, st.observabilityPhasesMask);
         switch (st.database.kind) {
             case DISABLED:
                 lib.settingsDatabase(s, "");
@@ -600,7 +610,7 @@ final class Runner {
         return frame == null ? text : location(frame) + ": " + text;
     }
 
-    private static String location(StackTraceElement frame) {
+    static String location(StackTraceElement frame) {
         String file = frame.getFileName() == null ? frame.getClassName() : frame.getFileName();
         return frame.getLineNumber() < 0 ? file : file + ":" + frame.getLineNumber();
     }

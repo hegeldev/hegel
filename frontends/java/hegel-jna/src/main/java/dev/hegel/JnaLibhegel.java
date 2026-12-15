@@ -58,6 +58,20 @@ final class JnaLibhegel implements Libhegel {
     private final AtomicLong loaderKeys = new AtomicLong();
     private final LoaderRelease releaseLoader = new LoaderRelease();
 
+    // hegel_run_set_observability_callback keeps the run's record callback until it is replaced or
+    // the run is freed, so a strong reference is held per run.
+    private final Map<Long, OutputCallback> runObservers = new ConcurrentHashMap<>();
+
+    // hegel_add_observability_callback keeps a listener until the engine drops the registration
+    // and calls the release hook with the listener's key as user_data. Every registration shares
+    // the two callbacks below, which are held for the life of the binding.
+    private final Map<Long, ObserverState> observers = new ConcurrentHashMap<>();
+    private final AtomicLong observerKeys = new AtomicLong();
+    private final Observe observe = new Observe();
+    private final ObserverRelease releaseObserver = new ObserverRelease();
+
+    private record ObserverState(ObservationListener listener, Runnable release) {}
+
     private final HegelNative lib;
     private static final Cleaner CONTEXTS = Cleaner.create();
 
@@ -108,6 +122,25 @@ final class JnaLibhegel implements Libhegel {
         int hegel_settings_get_derandomize(Pointer ctx, Pointer s, ByteByReference out);
 
         int hegel_settings_get_database(Pointer ctx, Pointer s, PointerByReference out);
+
+        int hegel_settings_get_observability(Pointer ctx, Pointer s, PointerByReference out);
+
+        int hegel_settings_get_observability_phases(Pointer ctx, Pointer s, IntByReference out);
+
+        int hegel_settings_set_observability(Pointer ctx, Pointer s, HegelString observability);
+
+        int hegel_settings_set_observability_phases(Pointer ctx, Pointer s, int mask);
+
+        int hegel_run_set_observability_callback(Pointer ctx, Pointer run, OutputCallback callback, Pointer userData);
+
+        int hegel_add_observability_callback(
+                Pointer ctx,
+                ObservabilityCallback callback,
+                Pointer userData,
+                byte allThreads,
+                ObservabilityReleaseCallback release);
+
+        int hegel_remove_observability_callback(Pointer ctx, ObservabilityCallback callback, Pointer userData);
 
         int hegel_settings_get_suppress_health_check(Pointer ctx, Pointer s, IntByReference out);
 
@@ -196,6 +229,12 @@ final class JnaLibhegel implements Libhegel {
         int hegel_test_case_wants_output(Pointer ctx, Pointer tc, ByteByReference out);
 
         int hegel_test_case_wants_detail(Pointer ctx, Pointer tc, ByteByReference out);
+
+        int hegel_test_case_wants_observation(Pointer ctx, Pointer tc, ByteByReference out);
+
+        int hegel_test_case_set_observation_data(Pointer ctx, Pointer tc, HegelString.ByValue arguments);
+
+        int hegel_test_case_set_observation_metadata(Pointer ctx, Pointer tc, HegelString.ByValue metadata);
 
         OutputCallback hegel_output_stderr_callback();
 
@@ -943,6 +982,54 @@ final class JnaLibhegel implements Libhegel {
         }
     }
 
+    /** {@code hegel_observability_callback_t}. */
+    interface ObservabilityCallback extends Callback {
+        void invoke(Pointer userData, HegelString.ByValue record, long threadId);
+    }
+
+    /** {@code hegel_observability_release_t}. */
+    interface ObservabilityReleaseCallback extends Callback {
+        void invoke(Pointer userData);
+    }
+
+    /**
+     * Hands one record to the listener keyed by {@code userData}. An exception escaping a native
+     * callback must never unwind into the engine, so every throwable is swallowed here.
+     */
+    final class Observe implements ObservabilityCallback {
+        @Override
+        public void invoke(Pointer userData, HegelString.ByValue record, long threadId) {
+            try {
+                observers.get(address(userData)).listener().observe(readString(record), threadId);
+            } catch (Throwable t) {
+                // Deliberately dropped: a listener must never unwind into the engine.
+            }
+        }
+    }
+
+    /**
+     * {@code hegel_observability_release_t}: the engine dropped the registration keyed by {@code
+     * userData} and its last delivery has finished. Nothing may unwind into the engine.
+     */
+    final class ObserverRelease implements ObservabilityReleaseCallback {
+        @Override
+        public void invoke(Pointer userData) {
+            try {
+                ObserverState state = observers.remove(address(userData));
+                if (state.release() != null) {
+                    state.release().run();
+                }
+            } catch (Throwable t) {
+                // Deliberately dropped: a release hook must never unwind into the engine.
+            }
+        }
+    }
+
+    /** How many observation listeners the engine still holds. */
+    int liveObservers() {
+        return observers.size();
+    }
+
     /** How many loaders the engine still holds, each with a live callback. */
     int liveLoaders() {
         return loaders.size();
@@ -1226,6 +1313,20 @@ final class JnaLibhegel implements Libhegel {
     }
 
     @Override
+    public void settingsObservability(long s, String observability) {
+        check(
+                "hegel_settings_set_observability",
+                lib.hegel_settings_set_observability(ctx(), pointer(s), strPtr(observability)));
+    }
+
+    @Override
+    public void settingsObservabilityPhases(long s, int mask) {
+        check(
+                "hegel_settings_set_observability_phases",
+                lib.hegel_settings_set_observability_phases(ctx(), pointer(s), mask));
+    }
+
+    @Override
     public void settingsPhases(long s, int mask) {
         check("hegel_settings_set_phases", lib.hegel_settings_set_phases(ctx(), pointer(s), mask));
     }
@@ -1310,6 +1411,22 @@ final class JnaLibhegel implements Libhegel {
         PointerByReference out = new PointerByReference();
         check("hegel_settings_get_database", lib.hegel_settings_get_database(ctx(), pointer(s), out));
         return readStringAt(out.getValue());
+    }
+
+    @Override
+    public String settingsGetObservability(long s) {
+        PointerByReference out = new PointerByReference();
+        check("hegel_settings_get_observability", lib.hegel_settings_get_observability(ctx(), pointer(s), out));
+        return readStringAt(out.getValue());
+    }
+
+    @Override
+    public int settingsGetObservabilityPhases(long s) {
+        IntByReference out = new IntByReference();
+        check(
+                "hegel_settings_get_observability_phases",
+                lib.hegel_settings_get_observability_phases(ctx(), pointer(s), out));
+        return out.getValue();
     }
 
     @Override
@@ -1467,6 +1584,39 @@ final class JnaLibhegel implements Libhegel {
     public void runFree(long run) {
         check("hegel_run_free", lib.hegel_run_free(ctx(), pointer(run)));
         runCallbacks.remove(run);
+        runObservers.remove(run);
+    }
+
+    @Override
+    public void runSetObservabilityCallback(long run, Consumer<String> callback) {
+        OutputCallback records = callback(callback);
+        check(
+                "hegel_run_set_observability_callback",
+                lib.hegel_run_set_observability_callback(ctx(), pointer(run), records, null));
+        // Replaced only once the engine has let the previous callback go.
+        if (records == null) {
+            runObservers.remove(run);
+        } else {
+            runObservers.put(run, records);
+        }
+    }
+
+    @Override
+    public long addObservabilityCallback(ObservationListener listener, boolean allThreads, Runnable release) {
+        long key = observerKeys.incrementAndGet();
+        observers.put(key, new ObserverState(listener, release));
+        check(
+                "hegel_add_observability_callback",
+                lib.hegel_add_observability_callback(
+                        ctx(), observe, new Pointer(key), cbool(allThreads), releaseObserver));
+        return key;
+    }
+
+    @Override
+    public void removeObservabilityCallback(long registration) {
+        check(
+                "hegel_remove_observability_callback",
+                lib.hegel_remove_observability_callback(ctx(), observe, new Pointer(registration)));
     }
 
     @Override
@@ -1501,6 +1651,27 @@ final class JnaLibhegel implements Libhegel {
         ByteByReference out = new ByteByReference();
         check("hegel_test_case_wants_detail", lib.hegel_test_case_wants_detail(ctx(), pointer(tc), out));
         return out.getValue() != 0;
+    }
+
+    @Override
+    public boolean testCaseWantsObservation(long tc) {
+        ByteByReference out = new ByteByReference();
+        check("hegel_test_case_wants_observation", lib.hegel_test_case_wants_observation(ctx(), pointer(tc), out));
+        return out.getValue() != 0;
+    }
+
+    @Override
+    public void testCaseSetObservationData(long tc, String arguments) {
+        check(
+                "hegel_test_case_set_observation_data",
+                lib.hegel_test_case_set_observation_data(ctx(), pointer(tc), str(arguments)));
+    }
+
+    @Override
+    public void testCaseSetObservationMetadata(long tc, String metadata) {
+        check(
+                "hegel_test_case_set_observation_metadata",
+                lib.hegel_test_case_set_observation_metadata(ctx(), pointer(tc), str(metadata)));
     }
 
     @Override

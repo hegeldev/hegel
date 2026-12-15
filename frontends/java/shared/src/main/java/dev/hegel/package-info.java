@@ -338,6 +338,27 @@
  * pass the relevant {@link dev.hegel.HealthCheck} to {@code suppressHealthCheck} if the behaviour is
  * intentional.
  *
+ * <h2>Observability</h2>
+ *
+ * <p>The engine can record what every test case did — its status, the values it drew, its notes
+ * and events, and its timings — in the Hypothesis observability format. {@link
+ * dev.hegel.Settings#observability(boolean)} (or {@code HEGEL_OBSERVABILITY}, or a profile's {@code
+ * observability} key) writes the records to JSON Lines files, {@link
+ * dev.hegel.Settings#observabilityPhases(dev.hegel.Phase...)} chooses the phases whose test cases
+ * are recorded, and {@link dev.hegel.Observability#observe(java.util.function.Consumer)} delivers
+ * each record to a listener in the test process as a {@link dev.hegel.TestCaseObservation} or an
+ * {@link dev.hegel.InfoObservation}:
+ *
+ * <pre>{@code
+ * try (Observability.Registration listening = Observability.observe(observation -> {
+ *   if (observation instanceof TestCaseObservation testCase) {
+ *     System.out.println(testCase.status() + " " + testCase.representation());
+ *   }
+ * })) {
+ *   Hegel.test(tc -> tc.draw(integers()));
+ * }
+ * }</pre>
+ *
  * <h2>Using Hegel as a library</h2>
  *
  * <p>Frontends for other JVM languages, or custom test runners, drive Hegel through
