@@ -115,6 +115,7 @@ jobs:
             cpp:
               - *frontend
               - '.github/workflows/frontend-cpp.yml'
+              - '.github/workflows/cpp-binaries.yml'
               - 'libhegel/**'
               - 'frontends/cpp/**'
             java:
@@ -830,7 +831,7 @@ jobs:
             echo "java_tag=$java_tag"
             echo "csharp_tag=$csharp_tag"
             echo "go_tag=$GO_TAG"
-            echo "source_tags=$(xargs <<< "$rust_tag $python_tag $typescript_tag $cpp_tag $java_tag $csharp_tag")"
+            echo "source_tags=$(xargs <<< "$rust_tag $python_tag $typescript_tag $java_tag $csharp_tag")"
           } >> "$GITHUB_OUTPUT"
 
       - name: Authenticate with crates.io
@@ -891,6 +892,39 @@ jobs:
         run: cargo publish -p hegeltest
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
+
+  release-cpp-binaries:
+    if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'hegeldev/hegel' && needs.release.result == 'success' && needs.release.outputs.cpp_released == 'true' }}
+    needs: release
+    permissions:
+      contents: read
+    uses: $/.github/workflows/cpp-binaries.yml
+    with:
+      tag: ${{ needs.release.outputs.cpp_tag }}
+
+  release-cpp-archives:
+    needs: [release, release-cpp-binaries]
+    if: ${{ !cancelled() && needs.release-cpp-binaries.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.release.outputs.cpp_tag }}
+      - uses: $/.github/actions/setup-rust
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cpp-linux-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/archives
+      - name: Publish the C++ source and binary archives together
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.cpp_tag }}
+        run: python .github/scripts/release.py publish-source-archive "$TAG" "$RUNNER_TEMP/archives"
 
   # A GitHub release on the tag of each frontend released, holding its source
   # archive: `hegel-<frontend>-<version>.tar.gz`, the monorepo at the tag cut
