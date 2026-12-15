@@ -50,7 +50,7 @@ import java.util.function.Consumer;
  * it with {@link #releaseThreadContext()} or, failing that, once the thread has ended and been
  * garbage-collected, so a thread that draws and exits never leaks it.
  */
-final class RealLibhegel implements Libhegel {
+final class FfmLibhegel implements Libhegel {
     private final Arena libArena;
     private final Linker linker;
 
@@ -268,25 +268,24 @@ final class RealLibhegel implements Libhegel {
             "loadZone",
             MethodType.methodType(
                     int.class,
-                    RealLibhegel.class,
+                    FfmLibhegel.class,
                     ZoneLoader.class,
                     MemorySegment.class,
                     MemorySegment.class,
                     MemorySegment.class,
                     MemorySegment.class));
     private static final MethodHandle RELEASE_LOADER =
-            findBridge("releaseLoader", MethodType.methodType(void.class, RealLibhegel.class, MemorySegment.class));
+            findBridge("releaseLoader", MethodType.methodType(void.class, FfmLibhegel.class, MemorySegment.class));
     private static final MethodHandle OBSERVE = findBridge(
             "observe",
-            MethodType.methodType(
-                    void.class, RealLibhegel.class, MemorySegment.class, MemorySegment.class, long.class));
+            MethodType.methodType(void.class, FfmLibhegel.class, MemorySegment.class, MemorySegment.class, long.class));
     private static final MethodHandle RELEASE_OBSERVER =
-            findBridge("releaseObserver", MethodType.methodType(void.class, RealLibhegel.class, MemorySegment.class));
+            findBridge("releaseObserver", MethodType.methodType(void.class, FfmLibhegel.class, MemorySegment.class));
     private static final MethodHandle ZONE_TYPE_AT = findBridge(
             "zoneTypeAt",
             MethodType.methodType(
                     int.class,
-                    RealLibhegel.class,
+                    FfmLibhegel.class,
                     ZoneOffsetOracle.class,
                     Arena.class,
                     MemorySegment.class,
@@ -297,7 +296,7 @@ final class RealLibhegel implements Libhegel {
             "nextZoneTransition",
             MethodType.methodType(
                     int.class,
-                    RealLibhegel.class,
+                    FfmLibhegel.class,
                     ZoneTransitionOracle.class,
                     MemorySegment.class,
                     MemorySegment.class,
@@ -308,7 +307,7 @@ final class RealLibhegel implements Libhegel {
     @Generated // MethodHandles cannot fail to find a static method of this class.
     private static MethodHandle findBridge(String name, MethodType type) {
         try {
-            return MethodHandles.lookup().findStatic(RealLibhegel.class, name, type);
+            return MethodHandles.lookup().findStatic(FfmLibhegel.class, name, type);
         } catch (ReflectiveOperationException e) {
             throw new HegelException("failed to resolve the callback bridge " + name, e);
         }
@@ -537,7 +536,7 @@ final class RealLibhegel implements Libhegel {
     private final MethodHandle failureDiagnostic;
     private final MethodHandle version;
 
-    RealLibhegel(Path libraryPath) {
+    FfmLibhegel(Path libraryPath) {
         this.libArena = Arena.ofShared();
         this.linker = Linker.nativeLinker();
         SymbolLookup lookup;
@@ -1929,7 +1928,7 @@ final class RealLibhegel implements Libhegel {
      * userData}. An exception escaping an upcall would tear down the VM, so every throwable is
      * swallowed here.
      */
-    static void observe(RealLibhegel self, MemorySegment userData, MemorySegment record, long threadId) {
+    static void observe(FfmLibhegel self, MemorySegment userData, MemorySegment record, long threadId) {
         try {
             self.observers.get(userData.address()).listener().observe(readString(record), threadId);
         } catch (Throwable t) {
@@ -1941,7 +1940,7 @@ final class RealLibhegel implements Libhegel {
      * {@code hegel_observability_release_t}: the engine dropped the registration keyed by {@code
      * userData} and its last delivery has finished. Nothing may unwind into the engine.
      */
-    static void releaseObserver(RealLibhegel self, MemorySegment userData) {
+    static void releaseObserver(FfmLibhegel self, MemorySegment userData) {
         try {
             ObserverState state = self.observers.remove(userData.address());
             if (state.release() != null) {
@@ -2892,7 +2891,7 @@ final class RealLibhegel implements Libhegel {
      * {@code hegel_zone_loader_release_t}: the engine dropped the loader keyed by {@code userData},
      * so its upcall stub is freed and its release hook run. Nothing may unwind into the engine.
      */
-    static void releaseLoader(RealLibhegel self, MemorySegment userData) {
+    static void releaseLoader(FfmLibhegel self, MemorySegment userData) {
         try {
             LoaderState state = self.loaders.remove(userData.address());
             state.arena().close();
@@ -2940,7 +2939,7 @@ final class RealLibhegel implements Libhegel {
     }
 
     static int loadZone(
-            RealLibhegel self,
+            FfmLibhegel self,
             ZoneLoader loader,
             MemorySegment userData,
             MemorySegment ctx,
@@ -2950,7 +2949,7 @@ final class RealLibhegel implements Libhegel {
     }
 
     static int zoneTypeAt(
-            RealLibhegel self,
+            FfmLibhegel self,
             ZoneOffsetOracle oracle,
             Arena arena,
             MemorySegment userData,
@@ -2963,7 +2962,7 @@ final class RealLibhegel implements Libhegel {
     }
 
     static int nextZoneTransition(
-            RealLibhegel self,
+            FfmLibhegel self,
             ZoneTransitionOracle oracle,
             MemorySegment userData,
             MemorySegment ctx,

@@ -93,8 +93,8 @@ consumers):
   build-helper-maven-plugin `add-source`/`add-test-source`. Everything except
   the concrete binding lives here, including `FakeLibhegel` and the whole
   behaviour suite, which therefore runs against both backends.
-- `hegel/` — the FFM artifact: `RealLibhegel` + `FfmBackend` (main),
-  `RealLibhegelTest` + `FfmCoverageTest` (test), and the JPMS
+- `hegel/` — the FFM artifact: `FfmLibhegel` + `FfmBackend` (main),
+  `FfmLibhegelTest` + `FfmCoverageTest` (test), and the JPMS
   `module-consumer` invoker IT under `src/it`.
 - `hegel-jna/` — the JNA artifact: `JnaLibhegel` + `JnaBackend` (main),
   `JnaLibhegelTest`.
@@ -143,7 +143,7 @@ aliases. The public
 - **FFI binding** — `dev.hegel.lowlevel.Libhegel` (a public, fakeable,
   backend-neutral interface: opaque handles cross as raw `long` addresses, 0 =
   NULL, so it never mentions any FFI library's types) with one implementation
-  per frontend artifact: `RealLibhegel` (FFM, in `hegel/`) and `JnaLibhegel`
+  per frontend artifact: `FfmLibhegel` (FFM, in `hegel/`) and `JnaLibhegel`
   (JNA, in `hegel-jna/`), each registered as a `LibhegelBackend` service
   provider. `LibraryLoader` (lowlevel) resolves the library (override / OS
   library path / jar-bundled native unpacked to a cache — the natives live in
@@ -697,7 +697,7 @@ aliases. The public
 
 - **Coverage is 100%** instruction and branch coverage, enforced per module by
   JaCoCo in `mvn verify`. Each backend jar carries its own binding-edge tests
-  (`RealLibhegelTest` + `FfmCoverageTest` for FFM, `JnaLibhegelTest` for JNA)
+  (`FfmLibhegelTest` + `FfmCoverageTest` for FFM, `JnaLibhegelTest` for JNA)
   on top of the shared suites. A few genuinely-unreachable defensive blocks
   are excluded via `@Generated` (JaCoCo ignores `*Generated*`-named
   annotations): the `NoSuchAlgorithmException` for SHA-256, the lookup of the
