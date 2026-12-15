@@ -43,8 +43,12 @@ build:
     cmake {{engine}} -B build -DHEGEL_BOOST_DATE_TIME=ON ${CMAKE_FLAGS:-}
     cmake --build build -j{{ jobs }}
 
-check-tests: build
+check-tests: check-tests-default check-tests-throw-site-off
+
+check-tests-default: build
     ctest --test-dir build/tests --output-on-failure -j{{ jobs }}
+
+check-tests-throw-site-off:
     cmake {{engine}} -B build/throw-site-off ${CMAKE_FLAGS:-} -DHEGEL_THROW_SITE=OFF
     cmake --build build/throw-site-off -j{{ jobs }}
     ctest --test-dir build/throw-site-off/tests --output-on-failure -j{{ jobs }}

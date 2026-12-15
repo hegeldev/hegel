@@ -33,7 +33,7 @@ jobs:
   # HEGEL_BOOST_DATE_TIME, so it also fetches Boost's headers and runs the
   # Boost.DateTime adapter's tests; the coverage job does the same.
   test:
-    name: test (${{ matrix.compiler }}${{ matrix.stdlib && format(' with {0}', matrix.stdlib) || '' }})
+    name: test (${{ matrix.toolchain.compiler }}, ${{ matrix.suite }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -41,7 +41,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
+        suite: [default, throw-site-off]
+        toolchain:
           - compiler: g++-13
             cc: gcc-13
             cxx: g++-13
@@ -55,10 +56,9 @@ jobs:
             cc: clang-18
             cxx: clang++-18
 
-          - compiler: clang++-18
+          - compiler: clang++-18 with libc++
             cc: clang-18
             cxx: clang++-18
-            stdlib: libc++
             packages: libc++-18-dev libc++abi-18-dev
             cmake_flags: -DCMAKE_CXX_FLAGS="-stdlib=libc++"
     steps:
@@ -66,9 +66,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Install compiler
-        if: matrix.packages
+        if: matrix.toolchain.packages
         env:
-          PACKAGES: ${{ matrix.packages }}
+          PACKAGES: ${{ matrix.toolchain.packages }}
         run: |
           apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
           read -r -a packages <<< "$PACKAGES"
@@ -80,10 +80,11 @@ jobs:
       - uses: ./.github/actions/download-libhegel
       - name: Run tests
         env:
-          CC: ${{ matrix.cc }}
-          CXX: ${{ matrix.cxx }}
-          CMAKE_FLAGS: ${{ matrix.cmake_flags }}
-        run: just cpp::check-tests
+          CC: ${{ matrix.toolchain.cc }}
+          CXX: ${{ matrix.toolchain.cxx }}
+          CMAKE_FLAGS: ${{ matrix.toolchain.cmake_flags }}
+          SUITE: ${{ matrix.suite }}
+        run: just "cpp::check-tests-$SUITE"
 
   # Apple clang and libc++, only in the merge queue and on main since macOS
   # runners are scarce.
