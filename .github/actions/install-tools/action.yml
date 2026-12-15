@@ -115,6 +115,26 @@ runs:
         tar -xzf "$RUNNER_TEMP/$archive" -C "$bin" cargo-nextest
         cargo nextest --version
       shell: bash
+    - if: steps.parse.outputs.cargo-nextest == 'true' && runner.os == 'Windows' && runner.arch == 'X64'
+      env:
+        NEXTEST_VERSION: 0.9.148
+        NEXTEST_SHA256: 7a931b4a9123fe5e641dd0f2b73d897f64bcf77bb06f080db17cb434b7eac782
+      run: | # zizmor: ignore[github-env]
+        $ErrorActionPreference = 'Stop'
+        $archive = "cargo-nextest-${env:NEXTEST_VERSION}-x86_64-pc-windows-msvc.zip"
+        $dir = Join-Path $env:RUNNER_TEMP "cargo-nextest-${env:NEXTEST_VERSION}"
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $zip = Join-Path $dir $archive
+        curl.exe -sSfL --retry 5 --retry-delay 10 --retry-all-errors -o $zip `
+          "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${env:NEXTEST_VERSION}/$archive"
+        if ($LASTEXITCODE -ne 0) { throw "downloading $archive failed: curl exited $LASTEXITCODE" }
+        $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+        if ($actual -ne ${env:NEXTEST_SHA256}) {
+          throw "SHA256 mismatch for ${archive}: expected ${env:NEXTEST_SHA256}, got $actual"
+        }
+        Expand-Archive -Path $zip -DestinationPath $dir -Force
+        Add-Content -Path $env:GITHUB_PATH -Value $dir
+      shell: pwsh
     - if: steps.parse.outputs.cargo-llvm-cov == 'true' && runner.os == 'Linux' && runner.arch == 'X64'
       env:
         LLVM_COV_VERSION: 0.9.4
