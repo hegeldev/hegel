@@ -1,9 +1,6 @@
 # CI for the Go frontend (the hegel.dev/go/hegel module in frontends/go/,
 # driving libhegel in-process through purego). Called from ci.yml when the
-# frontend, libhegel (which it embeds) or the shared workspace changed. Every
-# test job builds the in-tree engine first: on main the binaries the module
-# embeds are empty, and only the commit a release tags fills them in (see
-# ci.yml's release-go jobs). Its lints run in ci.yml's lint job.
+# frontend, libhegel (which it embeds) or the shared workspace changed.
 name: go
 
 on:
@@ -31,17 +28,20 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/install-tools
+        with:
+          tools: just
+      - uses: ./.github/actions/download-libhegel
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: ${{ matrix.go-version }}
           cache-dependency-path: frontends/go/go.sum
       - name: Run the test suite with coverage
         if: matrix.go-version == 'oldstable'
-        run: just go::check-test
+        run: just --no-deps go::check-test
       - name: Run the test suite
         if: matrix.go-version == 'stable'
-        run: just go::check-test-no-coverage -race ./...
+        run: just --no-deps go::check-test-no-coverage -race ./...
 
   # The suite on the other OSes with runners (macos-latest is arm64,
   # windows-latest amd64), so the FFI loader runs end to end off Linux.

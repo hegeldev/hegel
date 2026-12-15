@@ -17,7 +17,7 @@ fsharp_tests := "tests/Hegel.FSharp.Tests/Hegel.FSharp.Tests.fsproj"
 
 # Build libhegel natively, the engine every recipe below bundles.
 build-libhegel:
-    cargo build --release -p hegeltest-c --manifest-path ../../Cargo.toml
+    test -n "${HEGEL_LIBHEGEL_PATH:-}" || cargo build --release -p hegeltest-c --manifest-path ../../Cargo.toml
 
 # Build the libraries and the tests against the locally built libhegel.
 build: build-libhegel

@@ -89,6 +89,7 @@ jobs:
               - '.github/actions/setup-rust/**'
             frontend: &frontend
               - *native
+              - '.github/actions/download-libhegel/**'
               - '.github/scripts/release.py'
             libhegel:
               - *native
@@ -153,14 +154,39 @@ jobs:
               - 'frontends/python/examples/sqlite_bank/**'
               - 'frontends/rust/examples/sqlite/**'
 
+  build-libhegel:
+    needs: changes
+    if: >-
+      needs.changes.outputs.cpp == 'true' || needs.changes.outputs.typescript == 'true' ||
+      needs.changes.outputs.java == 'true' || needs.changes.outputs.csharp == 'true' ||
+      needs.changes.outputs.go == 'true' || needs.changes.outputs.ocaml == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - run: cargo build --locked --release -p hegeltest-c
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libhegel-linux-amd64
+          path: target/release/libhegel_c.so
+          if-no-files-found: error
+          overwrite: true
+
   # Workspace-wide lints (formatting, clippy, the scripts/check-*.py lints),
   # the lints of each component the change touches (`just <component>::check-lint`,
   # with that component's toolchain set up only then), the workflow lint and
   # a packaging dry run. Runs on every change outside website/.
   lint:
     name: lint
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: [changes, build-libhegel]
+    if: >-
+      !cancelled() && needs.changes.outputs.code == 'true' &&
+      needs.build-libhegel.result != 'failure'
     runs-on: ubuntu-latest
     # A miss of the OxCaml ocamlformat cache builds the OxCaml compiler.
     timeout-minutes: 90
@@ -175,6 +201,8 @@ jobs:
           components: rustfmt clippy
           # The Python frontend's lints (ruff, mypy) run in its virtualenv.
           tools: just uv
+      - uses: ./.github/actions/download-libhegel
+        if: needs.changes.outputs.cpp == 'true' || needs.changes.outputs.csharp == 'true'
       # The TypeScript frontend's lints (prettier, eslint, tsc) run from its
       # node_modules.
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -324,7 +352,7 @@ jobs:
 
   typescript:
     name: typescript
-    needs: changes
+    needs: [changes, build-libhegel]
     if: needs.changes.outputs.typescript == 'true'
     permissions:
       contents: read
@@ -332,35 +360,35 @@ jobs:
 
   cpp:
     name: cpp
-    needs: changes
+    needs: [changes, build-libhegel]
     if: needs.changes.outputs.cpp == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/frontend-cpp.yml
   java:
     name: java
-    needs: changes
+    needs: [changes, build-libhegel]
     if: needs.changes.outputs.java == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/frontend-java.yml
   csharp:
     name: csharp
-    needs: changes
+    needs: [changes, build-libhegel]
     if: needs.changes.outputs.csharp == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/frontend-csharp.yml
   ocaml:
     name: ocaml
-    needs: changes
+    needs: [changes, build-libhegel]
     if: needs.changes.outputs.ocaml == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/frontend-ocaml.yml
   go:
     name: go
-    needs: changes
+    needs: [changes, build-libhegel]
     if: needs.changes.outputs.go == 'true'
     permissions:
       contents: read
@@ -503,7 +531,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, lint, libhegel, rust, python, typescript, cpp, java, csharp, ocaml, go, website, test-minimal-versions, coverage, nix]
+    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, csharp, ocaml, go, website, test-minimal-versions, coverage, nix]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -524,7 +552,7 @@ jobs:
     # job evaluate its condition at all when a dependency was skipped. A push
     # confined to website/ tested nothing it could release.
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event_name == 'push' && github.repository == 'hegeldev/hegel' && needs.changes.outputs.code == 'true' }}
-    needs: [changes, lint, libhegel, rust, python, typescript, cpp, java, csharp, ocaml, go, website, test-minimal-versions, coverage, nix]
+    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, csharp, ocaml, go, website, test-minimal-versions, coverage, nix]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

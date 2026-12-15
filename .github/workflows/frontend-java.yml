@@ -1,9 +1,7 @@
 # CI for the Java frontend (the `dev.hegel:hegel`, `dev.hegel:hegel-jna` and
 # `dev.hegel:hegel-lowlevel` Maven artifacts in frontends/java/, driving
 # libhegel through the FFM API and through JNA). Called from ci.yml when the
-# frontend, libhegel (which it bundles) or the shared workspace changed. Every
-# job builds the in-tree engine first and the Maven build bundles that build:
-# the tests never fetch a released binary.
+# frontend, libhegel (which it bundles) or the shared workspace changed.
 name: java
 
 on:
@@ -27,7 +25,10 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/install-tools
+        with:
+          tools: just
+      - uses: ./.github/actions/download-libhegel
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
         with:
           distribution: temurin
@@ -63,7 +64,10 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/install-tools
+        with:
+          tools: just
+      - uses: ./.github/actions/download-libhegel
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
         with:
           distribution: temurin

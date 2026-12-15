@@ -1,8 +1,6 @@
 # CI for the OCaml frontend (the `hegel` opam packages in frontends/ocaml/,
 # driving libhegel in-process through ctypes). Called from ci.yml when the
-# frontend, libhegel (which it bundles) or the shared workspace changed. Every
-# job builds the in-tree engine first: the tests never fetch a released
-# binary.
+# frontend, libhegel (which it bundles) or the shared workspace changed.
 name: ocaml
 
 on:
@@ -23,7 +21,10 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/install-tools
+        with:
+          tools: just
+      - uses: ./.github/actions/download-libhegel
       - uses: ./.github/actions/setup-opam
         with:
           cache-key: opam-${{ runner.os }}-5.2.1-with-test-${{ hashFiles('frontends/ocaml/*.opam') }}
@@ -43,8 +44,6 @@ jobs:
           OPAMVERBOSE: "2"
         run: |
           set -o pipefail
-          HEGEL_LIBHEGEL_PATH="$(scripts/libhegel-path.sh)"
-          export HEGEL_LIBHEGEL_PATH
           opam install ./*.opam --with-test --confirm-level=unsafe-yes 2>&1 \
             | tee "$RUNNER_TEMP/opam-install.log"
           # Release-profile builds (dune -p) print warnings but never fail on
@@ -73,7 +72,10 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/install-tools
+        with:
+          tools: just
+      - uses: ./.github/actions/download-libhegel
       - uses: ./.github/actions/setup-opam
         with:
           ocaml-version: ${{ matrix.ocaml }}
@@ -93,8 +95,6 @@ jobs:
           OPAMVERBOSE: "2"
         run: |
           set -o pipefail
-          HEGEL_LIBHEGEL_PATH="$(scripts/libhegel-path.sh)"
-          export HEGEL_LIBHEGEL_PATH
           opam install ./*.opam --with-test --confirm-level=unsafe-yes 2>&1 \
             | tee "$RUNNER_TEMP/opam-install.log"
           if grep -E 'Warning [0-9]+ \[' "$RUNNER_TEMP/opam-install.log"; then
@@ -171,7 +171,10 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/install-tools
+        with:
+          tools: just
+      - uses: ./.github/actions/download-libhegel
       - name: Free disk space
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet
       - name: Install opam

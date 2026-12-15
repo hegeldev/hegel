@@ -2,6 +2,8 @@ set ignore-comments := true
 
 jobs := num_cpus()
 
+engine := if env("HEGEL_LIBHEGEL_PATH", "") == "" { "" } else { '-DHEGEL_LIBHEGEL_LIBRARY="$HEGEL_LIBHEGEL_PATH"' }
+
 tsan_toolchain := "nightly-2026-10-01"
 
 # Homebrew's llvm kegs are deliberately off PATH; fall back to them when
@@ -38,12 +40,12 @@ build-libhegel-tsan:
 # The main build and the coverage build include the Boost.DateTime adapter
 # and its tests (HEGEL_BOOST_DATE_TIME, off unless a consumer asks for it).
 build:
-    cmake -B build -DHEGEL_BOOST_DATE_TIME=ON ${CMAKE_FLAGS:-}
+    cmake {{engine}} -B build -DHEGEL_BOOST_DATE_TIME=ON ${CMAKE_FLAGS:-}
     cmake --build build -j{{ jobs }}
 
 check-tests: build
     ctest --test-dir build/tests --output-on-failure -j{{ jobs }}
-    cmake -B build/throw-site-off ${CMAKE_FLAGS:-} -DHEGEL_THROW_SITE=OFF
+    cmake {{engine}} -B build/throw-site-off ${CMAKE_FLAGS:-} -DHEGEL_THROW_SITE=OFF
     cmake --build build/throw-site-off -j{{ jobs }}
     ctest --test-dir build/throw-site-off/tests --output-on-failure -j{{ jobs }}
 
@@ -68,7 +70,7 @@ check-sanitizer SANITIZERS:
     #!/usr/bin/env bash
     set -euo pipefail
     dir="build/san-$(echo '{{ SANITIZERS }}' | tr ',' '-')"
-    engine=()
+    engine=({{engine}})
     if [[ '{{ SANITIZERS }}' == *thread* ]]; then
         engine=(-DHEGEL_LIBHEGEL_LIBRARY="$(just build-libhegel-tsan)")
     fi
@@ -135,7 +137,7 @@ check-consumer MODE="subdirectory":
     BUILD_DIR="$ROOT/build/consumer-{{ MODE }}"
     EXTRA_ARGS=()
     if [ "{{ MODE }}" = "install" ]; then
-        cmake -B build/consumer-hegel-install \
+        cmake {{engine}} -B build/consumer-hegel-install \
             -DHEGEL_BUILD_TESTS=OFF
         cmake --build build/consumer-hegel-install -j{{ jobs }}
         cmake --install build/consumer-hegel-install \
@@ -155,12 +157,14 @@ check-consumer MODE="subdirectory":
             echo "check-consumer {{ MODE }}: skipped, CMake found no installed Boost 1.73+"
             exit 0
         fi
-        cmake -B build/consumer-hegel-boost-install \
+        cmake {{engine}} -B build/consumer-hegel-boost-install \
             -DHEGEL_BUILD_TESTS=OFF -DHEGEL_BOOST_DATE_TIME=ON
         cmake --build build/consumer-hegel-boost-install -j{{ jobs }}
         cmake --install build/consumer-hegel-boost-install \
             --prefix "$ROOT/build/consumer-hegel-boost-prefix"
         EXTRA_ARGS+=(-DCMAKE_PREFIX_PATH="$ROOT/build/consumer-hegel-boost-prefix")
+    elif [ -n "${HEGEL_LIBHEGEL_PATH:-}" ]; then
+        EXTRA_ARGS+=(-DHEGEL_LIBHEGEL_LIBRARY="$HEGEL_LIBHEGEL_PATH")
     elif [ "{{ MODE }}" = "fetchcontent" ]; then
         just build-libhegel
         target_dir="${CARGO_TARGET_DIR:-$ROOT/../../target}"
@@ -213,7 +217,7 @@ check-cxx17:
     #!/usr/bin/env bash
     set -euo pipefail
     ROOT=$(pwd)
-    cmake -B build/cxx17-hegel -DHEGEL_REFLECTION=OFF -DHEGEL_BUILD_TESTS=OFF
+    cmake {{engine}} -B build/cxx17-hegel -DHEGEL_REFLECTION=OFF -DHEGEL_BUILD_TESTS=OFF
     cmake --build build/cxx17-hegel -j{{ jobs }}
     cmake --install build/cxx17-hegel --prefix "$ROOT/build/cxx17-prefix"
     cmake -B build/cxx17-consumer -S tests/consumer/cxx17 \
@@ -236,7 +240,7 @@ check-nix:
 check-coverage:
     #!/usr/bin/env bash
     set -euo pipefail
-    cmake -B build/coverage -DHEGEL_COVERAGE=ON -DHEGEL_BOOST_DATE_TIME=ON ${CMAKE_FLAGS:-}
+    cmake {{engine}} -B build/coverage -DHEGEL_COVERAGE=ON -DHEGEL_BOOST_DATE_TIME=ON ${CMAKE_FLAGS:-}
     cmake --build build/coverage -j{{ jobs }}
 
     # LLVM source-based coverage needs llvm-profdata/llvm-cov matching the
