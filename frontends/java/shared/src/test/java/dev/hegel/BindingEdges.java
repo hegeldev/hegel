@@ -32,6 +32,8 @@ final class BindingEdges {
         byte[][] bytes = new byte[1][];
         assertEquals(Abi.E_INVALID_HANDLE, lib.generateBytes(0, 0, 4, bytes));
         assertNull(bytes[0]);
+        assertEquals(Abi.E_INVALID_HANDLE, lib.generateIntegerBig(0, new byte[] {0}, new byte[] {1}, bytes));
+        assertNull(bytes[0]);
 
         LocalDate d = LocalDate.of(2000, 1, 1);
         LocalDate[] date = new LocalDate[1];
