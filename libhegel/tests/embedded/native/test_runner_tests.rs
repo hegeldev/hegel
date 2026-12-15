@@ -2394,7 +2394,7 @@ fn a_deterministic_shrink_stays_within_the_tree_era_execution_budget() {
 }
 
 #[test]
-fn run_main_reports_too_slow_at_call_site() {
+fn run_main_reports_too_slow_unless_suppressed() {
     let body = |ds: &dyn DataSource| match rbool(ds) {
         Ok(_) => TestCaseResult::Valid,
         Err(()) => TestCaseResult::Overrun,
@@ -2404,21 +2404,23 @@ fn run_main_reports_too_slow_at_call_site() {
         ds.mark_complete(&result);
     };
     let settings = Settings::new().test_cases(100).database(None);
-    let exploration = run_main_sync(
-        &settings,
-        None,
-        &mut run_case,
-        Duration::ZERO,
-        Duration::from_secs(300),
-    );
-    let result = exploration;
-    match result {
+    let mut run = |settings: &Settings| {
+        run_main_sync(
+            settings,
+            None,
+            &mut run_case,
+            Duration::ZERO,
+            Duration::from_secs(300),
+        )
+    };
+    match run(&settings) {
         Err(crate::backend::RunError::HealthCheck(check, msg)) => {
             assert_eq!(check, HealthCheck::TooSlow);
             assert!(msg.contains("TooSlow"), "unexpected message: {msg}");
         }
         other => panic!("expected RunError::HealthCheck, got {other:?}"),
     }
+    run(&settings.suppress_health_check([HealthCheck::TooSlow])).unwrap();
 }
 
 #[test]

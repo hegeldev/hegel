@@ -25,15 +25,12 @@ test *ARGS: build
 check-tests: build
     uv run pytest -q tests -p no:cacheprovider
 
-# The suite apart from slow tests, requiring complete line and branch coverage
+# The suite requires complete line and branch coverage
 # of python/hegel. Lines marked "unreachable on py3.X" are excluded only when
 # measuring on Python 3.X.
 check-coverage: build
-    uv run coverage run -m pytest -q tests -m "not slow" -p no:cacheprovider
+    uv run coverage run -m pytest -q tests -p no:cacheprovider
     HEGEL_COVERAGE_PYTHON=$(uv run python -c 'import sys; print("%d.%d" % sys.version_info[:2])') uv run coverage report
-
-check-slow: build
-    uv run pytest -q tests -m slow -p no:cacheprovider
 
 # The Hypothesis test suite, ported to the Hegel API.
 check-hypothesis-port: build
@@ -60,4 +57,4 @@ check-types:
 # Python-side lints; `cargo fmt` / `cargo clippy` run from the root justfile.
 check-lint: check-format check-ruff check-types
 
-check: check-lint check-coverage check-slow
+check: check-lint check-coverage

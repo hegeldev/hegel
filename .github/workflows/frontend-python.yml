@@ -38,8 +38,6 @@ jobs:
           tools: just uv
       - name: Run Python tests with coverage
         run: just python::check-coverage
-      - name: Run slow Python tests without coverage
-        run: just python::check-slow
 
   # Build the documentation as Read the Docs does, with warnings as errors.
   docs:

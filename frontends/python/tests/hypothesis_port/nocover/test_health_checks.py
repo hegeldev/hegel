@@ -13,7 +13,6 @@
 # (patches ConjectureData internals).
 
 import pytest
-from pytest import raises
 
 import hegel
 from hegel import FailedHealthCheck, Phase
@@ -30,20 +29,15 @@ large_strategy = gs.lists(gs.booleans(), min_size=LARGE, max_size=LARGE)
 too_large_strategy = gs.lists(gs.booleans(), min_size=TOO_LARGE, max_size=TOO_LARGE)
 
 
-@pytest.mark.slow
 def test_large_data_will_fail_a_health_check():
-    # Only one input in a hundred is small, so the run sees twenty oversized
-    # test cases before it sees ten valid ones. Each of those is a million
-    # draws through the binding, a couple of seconds, so the slowness check
-    # (thirty seconds) is off to let the size check be the one that fires.
-    @hegel.test(database="", suppress_health_check=[hegel.HealthCheck.too_slow])
+    @hegel.test(database="", seed=0)
     def test(tc):
-        n = tc.draw(gs.integers(0, 99))
-        tc.draw(gs.none() if n == 0 else too_large_strategy)
+        if tc.draw(gs.integers(0, 99)) != 0:
+            raise hegel.StopTest()
 
-    with raises(FailedHealthCheck) as e:
+    with pytest.raises(FailedHealthCheck, match="TestCasesTooLarge") as exc:
         test()
-    assert "TestCasesTooLarge" in e.value.args[0]
+    assert exc.value.health_check is hegel.HealthCheck.test_cases_too_large
 
 
 def test_large_base_example_fails_health_check():
