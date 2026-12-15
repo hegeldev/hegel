@@ -10,6 +10,7 @@ fn record_tree(root: &mut DataTree, nodes: &[ChoiceNode], status: Status) {
         &[],
         &[],
         Some(Conclusion {
+            discarded_spans: Box::default(),
             status,
             origin: None,
             target_observations: HashMap::default(),
@@ -423,7 +424,7 @@ fn spans_inside_clone_streams_are_preserved() {
             label: 9,
             depth: 0,
             parent: None,
-            discarded: false,
+            discarded: true,
         }],
     );
     child_stream.span_events = vec![SpanBoundary::Open(0), SpanBoundary::Close(0)];
@@ -442,6 +443,7 @@ fn spans_inside_clone_streams_are_preserved() {
         panic!("expected a clone node");
     };
     assert_eq!(stream.spans().len(), 1);
+    assert!(stream.spans()[0].discarded);
     assert_eq!(stream.spans()[0].label, 9);
     assert_eq!(stream.spans()[0].start, 0);
     assert_eq!(stream.spans()[0].end, 1);
@@ -502,6 +504,7 @@ fn overrun_closes_open_spans_and_omits_later_spans() {
             SpanBoundary::Close(0),
         ],
         Some(Conclusion {
+            discarded_spans: Box::new([0]),
             status: Status::Interesting,
             origin: Some("failure".into()),
             target_observations: HashMap::default(),
@@ -566,6 +569,7 @@ fn predicting_an_overrun_does_not_overwrite_recorded_spans() {
         &spans,
         &[SpanBoundary::Open(0), SpanBoundary::Close(0)],
         Some(Conclusion {
+            discarded_spans: Box::default(),
             status: Status::Valid,
             origin: None,
             target_observations: HashMap::default(),
@@ -577,6 +581,73 @@ fn predicting_an_overrun_does_not_overwrite_recorded_spans() {
         .unwrap()
         .unwrap();
     assert_eq!(hit.spans, spans);
+}
+
+#[test]
+fn a_later_choice_can_discard_a_span_closed_in_the_shared_prefix() {
+    let mut tree = DataTree::default();
+    for discarded in [false, true] {
+        let run = RunResult {
+            nodes: vec![bool_node(true), bool_node(false), bool_node(discarded)],
+            spans: vec![Span {
+                start: 0,
+                end: 1,
+                label: 7,
+                depth: 0,
+                parent: None,
+                discarded,
+            }],
+            status: Status::Valid,
+            origin: None,
+            target_observations: HashMap::default(),
+            divergence: None,
+            settled: Vec::new(),
+            ended: false,
+        };
+        tree.record_tree_full(&run, &[SpanBoundary::Open(0), SpanBoundary::Close(0)]);
+    }
+    for discarded in [false, true] {
+        let choices = [true, false, discarded].map(ChoiceValue::Boolean);
+        let hit = tree.simulate_full(&choices, None, 0).unwrap().unwrap();
+        assert_eq!(hit.spans[0].discarded, discarded);
+    }
+    let prefix = [true, false].map(ChoiceValue::Boolean);
+    let short = tree.simulate_full(&prefix, None, 0).unwrap().unwrap();
+    assert_eq!(short.status, Status::EarlyStop);
+    assert!(!short.spans[0].discarded);
+}
+
+#[test]
+fn a_missing_discarded_span_requires_execution() {
+    let mut tree = DataTree::default();
+    let spans = [Span {
+        start: 0,
+        end: 1,
+        label: 7,
+        depth: 0,
+        parent: None,
+        discarded: true,
+    }];
+    tree.record_path(
+        &[bool_node(true), bool_node(false)],
+        &spans,
+        &[SpanBoundary::Open(0), SpanBoundary::Close(0)],
+        Some(Conclusion {
+            status: Status::Valid,
+            discarded_spans: discarded_spans(&spans),
+            origin: None,
+            target_observations: HashMap::default(),
+        }),
+    );
+    record_tree(
+        &mut tree,
+        &[bool_node(true), bool_node(true)],
+        Status::Valid,
+    );
+    assert_eq!(
+        simulate(&tree, &[true, false].map(ChoiceValue::Boolean)),
+        None
+    );
 }
 
 #[test]
@@ -602,6 +673,7 @@ fn splitting_a_path_preserves_spans_and_both_conclusions() {
             &spans,
             &events,
             Some(Conclusion {
+                discarded_spans: discarded_spans(&spans),
                 status,
                 origin: None,
                 target_observations: HashMap::default(),
@@ -745,6 +817,7 @@ fn updating_shared_events_only_changes_the_recorded_position() {
         core::slice::from_ref(&span),
         &[SpanBoundary::Open(0), SpanBoundary::Close(0)],
         Some(Conclusion {
+            discarded_spans: Box::default(),
             status: Status::Valid,
             origin: None,
             target_observations: HashMap::default(),

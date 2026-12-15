@@ -14,13 +14,22 @@ use alloc::vec::Vec;
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum SpanEvent {
     Open { label: u64 },
-    Close { discarded: bool },
+    Close,
 }
 
 struct Conclusion {
     status: Status,
     origin: Option<String>,
     target_observations: HashMap<String, f64>,
+    discarded_spans: Box<[usize]>,
+}
+
+fn discarded_spans(spans: &[Span]) -> Box<[usize]> {
+    spans
+        .iter()
+        .enumerate()
+        .filter_map(|(i, span)| span.discarded.then_some(i))
+        .collect()
 }
 
 #[derive(Default)]
@@ -93,6 +102,7 @@ impl DataTree {
             events,
             (run.status != Status::EarlyStop).then(|| Conclusion {
                 status: run.status,
+                discarded_spans: discarded_spans(&run.spans),
                 origin: run.origin.clone(),
                 target_observations: run.target_observations.clone(),
             }),
@@ -150,12 +160,7 @@ impl TreeNode {
                         label: spans[idx].label,
                     },
                 ),
-                SpanBoundary::Close(idx) => (
-                    spans[idx].end,
-                    SpanEvent::Close {
-                        discarded: spans[idx].discarded,
-                    },
-                ),
+                SpanBoundary::Close(idx) => (spans[idx].end, SpanEvent::Close),
             })
             .peekable();
         let mut offset = 0;
@@ -243,6 +248,7 @@ impl TreeNode {
                         &stream.span_events,
                         Some(Conclusion {
                             status: Status::Valid,
+                            discarded_spans: discarded_spans(stream.spans()),
                             origin: None,
                             target_observations: HashMap::default(),
                         }),
@@ -277,11 +283,19 @@ impl TreeNode {
             let kind = step.map(|s| s.kind.as_ref()).or(current.kind.as_deref());
             if conclusion.is_some() || pos == choices.len() {
                 let (status, origin, target_observations) = match conclusion {
-                    Some(end) => (
-                        end.status,
-                        end.origin.clone(),
-                        end.target_observations.clone(),
-                    ),
+                    Some(end) => {
+                        for &idx in &end.discarded_spans {
+                            let Some(span) = spans.get_mut(idx) else {
+                                return Ok(None);
+                            };
+                            span.discarded = true;
+                        }
+                        (
+                            end.status,
+                            end.origin.clone(),
+                            end.target_observations.clone(),
+                        )
+                    }
                     None if kind.is_some() && extend == 0 => {
                         (Status::EarlyStop, None, HashMap::default())
                     }
@@ -409,10 +423,9 @@ fn replay_span_events(
                 });
                 span_stack.push(idx);
             }
-            SpanEvent::Close { discarded } => {
+            SpanEvent::Close => {
                 if let Some(idx) = span_stack.pop() {
                     spans[idx].end = pos;
-                    spans[idx].discarded = *discarded;
                 }
             }
         }
