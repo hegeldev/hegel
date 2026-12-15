@@ -6,6 +6,7 @@ import dev.hegel.HegelException;
 import dev.hegel.Label;
 import dev.hegel.SpecHandle;
 import dev.hegel.TestCase;
+import dev.hegel.generators.ValueGenerator;
 import dev.hegel.lowlevel.Abi;
 import dev.hegel.lowlevel.Libhegel;
 import java.lang.ref.Reference;
@@ -78,7 +79,7 @@ import java.util.Objects;
  * {@code java.time} resolve a wall-clock time to one instant and read that instant back as another
  * wall-clock time, which no value can honour.
  */
-public final class ZonedDateTimeGenerator implements Generator<ZonedDateTime> {
+public final class ZonedDateTimeGenerator extends ValueGenerator<ZonedDateTime> {
     private static final String WHAT = "zonedDatetimes";
 
     private final Generator<? extends ZoneId> zones;

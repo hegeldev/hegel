@@ -1,8 +1,8 @@
 package dev.hegel.generators.temporal;
 
 import dev.hegel.EngineAccess;
-import dev.hegel.Generator;
 import dev.hegel.TestCase;
+import dev.hegel.generators.ValueGenerator;
 import java.time.ZoneOffset;
 
 /**
@@ -16,7 +16,7 @@ import java.time.ZoneOffset;
  * draw in twenty on average targets an offset some time zone has used, so {@code +05:45} and
  * {@code -00:44:30} appear, or a limit such as {@code +18:00} or {@code -00:00:01}.
  */
-public final class OffsetGenerator implements Generator<ZoneOffset> {
+public final class OffsetGenerator extends ValueGenerator<ZoneOffset> {
     private final int minSeconds;
     private final int maxSeconds;
     private final OffsetGranularity granularity;

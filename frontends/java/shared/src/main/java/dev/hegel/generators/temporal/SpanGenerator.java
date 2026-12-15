@@ -1,9 +1,9 @@
 package dev.hegel.generators.temporal;
 
 import dev.hegel.EngineAccess;
-import dev.hegel.Generator;
 import dev.hegel.SpecHandle;
 import dev.hegel.TestCase;
+import dev.hegel.generators.ValueGenerator;
 import dev.hegel.lowlevel.Abi;
 import java.time.Period;
 
@@ -19,7 +19,7 @@ import java.time.Period;
  * is always 0. {@link #nonNegative(boolean)} draws magnitudes only. Values shrink toward {@link
  * Period#ZERO}, or the nearest value to it in each unit's bounds.
  */
-public final class SpanGenerator implements Generator<Period> {
+public final class SpanGenerator extends ValueGenerator<Period> {
     private static final int YEARS = 0;
     private static final int MONTHS = 1;
     private static final int DAYS = 2;

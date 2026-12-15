@@ -10,6 +10,7 @@ final class PrintingReporter implements Reporter {
     private final PrintStream out;
     private final boolean standalone;
     private boolean printBlob;
+    private boolean annotated;
     private boolean quiet;
     private boolean multiple;
 
@@ -33,7 +34,8 @@ final class PrintingReporter implements Reporter {
 
     @Override
     public void runStarted(Settings settings) {
-        printBlob = Boolean.TRUE.equals(settings.printBlob);
+        printBlob = settings.printBlob;
+        annotated = settings.annotated;
         quiet = settings.verbosity == Verbosity.QUIET;
     }
 
@@ -44,31 +46,30 @@ final class PrintingReporter implements Reporter {
 
     @Override
     public void caseStarted(boolean finalReplay) {
-        // With several failures, a blank line separates one counterexample's report from the next.
-        if (finalReplay && multiple) {
+        if (finalReplay && multiple && !quiet) {
             out.println();
         }
     }
 
     @Override
-    public void draw(String label, Object value, boolean finalReplay) {
+    public void caseOutput(String line, boolean finalReplay) {
         if (!quiet) {
-            out.println(label + " = " + TestCase.repr(value) + ";");
-        }
-    }
-
-    @Override
-    public void note(String message, boolean finalReplay) {
-        if (!quiet) {
-            out.println(message);
+            out.println(line);
         }
     }
 
     @Override
     public void failuresFound(int count) {
         multiple = count > 1;
-        if (multiple) {
+        if (multiple && !quiet) {
             out.println("Property-based test failed with " + count + " distinct failures.");
+        }
+    }
+
+    @Override
+    public void runFinished(RunReport report) {
+        if (report.status() == RunStatus.FAILED && !quiet) {
+            report.error().ifPresent(out::println);
         }
     }
 
@@ -90,9 +91,12 @@ final class PrintingReporter implements Reporter {
                 out.println();
                 if (standalone) {
                     out.println("rerun with: --failure-blob " + blob);
+                } else if (annotated) {
+                    out.println("To reproduce this failure, add this to the test's @HegelTest annotation:");
+                    out.println("    reproduceFailure = \"" + blob + "\"");
                 } else {
-                    out.println("To reproduce this failure, replay it with:");
-                    out.println("    @HegelTest(reproduceFailure = \"" + blob + "\")");
+                    out.println("To reproduce this failure, call this on the test's Settings:");
+                    out.println("    .reproduceFailure(\"" + blob + "\")");
                 }
             });
         }

@@ -53,7 +53,7 @@ class DateTimeGeneratorsTest {
     private static final LocalDateTime FOLD = LocalDateTime.of(2024, 11, 3, 1, 30);
 
     private static <T> T drawWith(FakeLibhegel fake, Generator<T> gen) {
-        return new TestCase(new LiveDataSource(fake, FakeLibhegel.TC), false, Reporter.silent()).draw(gen);
+        return new TestCase(new LiveDataSource(fake, FakeLibhegel.TC), false).draw(gen);
     }
 
     // --- dates ---
@@ -487,7 +487,7 @@ class DateTimeGeneratorsTest {
                 new Settings().database(Database.disabled()).testCases(1000));
         Hegel.test(
                 tc -> {
-                    Libhegel.ZonedDatetime drawn = tc.draw(rawNewYork());
+                    Libhegel.ZonedDatetime drawn = tc.drawSilent(rawNewYork());
                     ZoneId zone = ZoneId.of(drawn.zone());
                     ZonedDateTime host = drawn.kind() == Abi.TIMEZONE_KIND_GAP
                             ? ZonedDateTime.of(drawn.civil(), zone)
@@ -509,9 +509,9 @@ class DateTimeGeneratorsTest {
 
     @Test
     void zonedDatetimesReachGapsAndBothFolds() {
-        assertTrue(findAny(rawNewYork(), d -> d.kind() == Abi.TIMEZONE_KIND_GAP) != null);
-        assertTrue(findAny(rawNewYork(), d -> d.kind() == Abi.TIMEZONE_KIND_FOLD && d.fold()) != null);
-        assertTrue(findAny(rawNewYork(), d -> d.kind() == Abi.TIMEZONE_KIND_FOLD && !d.fold()) != null);
+        assertTrue(findAny(rawNewYork().printAsRepr(), d -> d.kind() == Abi.TIMEZONE_KIND_GAP) != null);
+        assertTrue(findAny(rawNewYork().printAsRepr(), d -> d.kind() == Abi.TIMEZONE_KIND_FOLD && d.fold()) != null);
+        assertTrue(findAny(rawNewYork().printAsRepr(), d -> d.kind() == Abi.TIMEZONE_KIND_FOLD && !d.fold()) != null);
         assertTrue(findAny(
                         Temporals.zonedDatetimes(),
                         z -> z.getZone()

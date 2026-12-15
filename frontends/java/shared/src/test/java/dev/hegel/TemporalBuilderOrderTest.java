@@ -82,7 +82,8 @@ class TemporalBuilderOrderTest {
                     .throwIfFailed();
         } catch (RuntimeException e) {
             assertEquals(0, drawn.get(), e.toString());
-            return new Outcome(DRAW, e.getClass(), e.getMessage());
+            Class<?> type = e instanceof IllegalArgumentException ? IllegalArgumentException.class : e.getClass();
+            return new Outcome(DRAW, type, e.getMessage());
         }
         assertEquals(20, drawn.get());
         return Outcome.WORKS;

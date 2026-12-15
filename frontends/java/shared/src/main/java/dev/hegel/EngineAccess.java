@@ -32,7 +32,7 @@ public final class EngineAccess {
      * reported there and not at the first draw. Drawing from it fails.
      */
     public static TestCase setup() {
-        return new TestCase(new LiveDataSource(binding(), 0), false, Reporter.silent());
+        return new TestCase(new LiveDataSource(binding(), 0), false);
     }
 
     /** Releases the zone source {@code handle} of {@code lib} once the returned owner is unreachable. */

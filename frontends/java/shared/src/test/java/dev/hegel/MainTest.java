@@ -103,7 +103,7 @@ class MainTest {
     void aFailureReportsABlobThatReplaysIt() {
         Result failure = run(FAIL, "--phases", "generate");
         assertEquals(1, failure.status, failure.err);
-        assertTrue(failure.err.contains("n = "), failure.err);
+        assertTrue(failure.err.contains("var n_1 = "), failure.err);
         assertTrue(failure.err.contains("AssertionError: failed with n="), failure.err);
         assertFalse(failure.err.contains("error: "), failure.err);
         String blob = blobIn(failure.err);
@@ -126,7 +126,7 @@ class MainTest {
 
         Settings quietSettings = NO_DATABASE.verbosity(Verbosity.QUIET).printBlob(false);
         Result loud = run(Engine.get(), FAIL, quietSettings, "--verbosity", "normal", "--print-blob", "true");
-        assertTrue(loud.err.contains("n = "), loud.err);
+        assertTrue(loud.err.contains("var n_1 = "), loud.err);
         blobIn(loud.err);
     }
 
@@ -136,9 +136,7 @@ class MainTest {
         badEnvironment.settingsNewRc = Abi.E_INVALID_ARG;
         badEnvironment.lastError = "HEGEL_TEST_CASES is not a number";
         Result[] results = {
-            run(PASS, "--failure-blob", "not a blob"),
-            run(tc -> tc.assume(false)),
-            run(badEnvironment, tc -> {}, new Settings()),
+            run(PASS, "--failure-blob", "not a blob"), run(tc -> tc.assume(false)), run(badEnvironment, tc -> {}, null),
         };
         for (Result result : results) {
             assertEquals(1, result.status, result.err);
@@ -176,6 +174,10 @@ class MainTest {
         FakeLibhegel fake = new FakeLibhegel();
         assertEquals(0, run(fake, tc -> {}, new Settings(), "--profile=nightly").status);
         assertEquals("nightly", fake.defaultProfile);
+
+        FakeLibhegel resolving = new FakeLibhegel();
+        assertEquals(0, run(resolving, tc -> {}, null, "--profile=nightly").status);
+        assertEquals("nightly", resolving.defaultProfile);
     }
 
     @Test
@@ -215,9 +217,7 @@ class MainTest {
         fake.runError = "health check failed";
         Result result = run(fake, tc -> {}, new Settings(), "--failure-blob=blob");
         assertEquals(1, result.status, result.err);
-        assertTrue(
-                result.err.startsWith("error: the failure blob replay ended in an error: health check failed"),
-                result.err);
+        assertTrue(result.err.startsWith("error: health check failed"), result.err);
     }
 
     @Test
@@ -239,11 +239,12 @@ class MainTest {
         System.setOut(new PrintStream(out, true));
         try {
             Hegel.main(new String[] {"--help"}, PASS);
+            Hegel.main(new String[] {"--help"}, PASS, NO_DATABASE);
         } finally {
             Main.exit = exit;
             System.setOut(stdout);
         }
-        assertEquals(List.of(0), statuses);
+        assertEquals(List.of(0, 0), statuses);
         assertTrue(out.toString(StandardCharsets.UTF_8).startsWith("Usage: java " + MainTest.class.getName()));
     }
 

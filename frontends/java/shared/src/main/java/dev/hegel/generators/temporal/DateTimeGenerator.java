@@ -4,6 +4,7 @@ import dev.hegel.EngineAccess;
 import dev.hegel.Generator;
 import dev.hegel.Generators;
 import dev.hegel.TestCase;
+import dev.hegel.generators.ValueGenerator;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
@@ -36,7 +37,7 @@ import java.util.Objects;
  * ZonedDateTimeGenerator}), and {@link #offsets(Generator)} pairs it with a fixed {@link
  * ZoneOffset} to make an {@link OffsetDateTime}.
  */
-public final class DateTimeGenerator implements Generator<LocalDateTime> {
+public final class DateTimeGenerator extends ValueGenerator<LocalDateTime> {
     /** The engine's civil range: years {@code [-999999, 999999]}. */
     static final LocalDateTime MIN_CIVIL = LocalDateTime.of(-DateGenerator.MAX_ENGINE_YEAR, 1, 1, 0, 0);
 
