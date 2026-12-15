@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.1 - 2026-12-15
+
+This release renames an internal class.
+
 ## 0.16.0 - 2026-12-15
 
 This release adds observability: the engine's record of what each test case did, in the [Hypothesis observability format](https://hypothesis.readthedocs.io/en/latest/reference/internals.html#observability), can be written to files and delivered to listeners in the test process.
