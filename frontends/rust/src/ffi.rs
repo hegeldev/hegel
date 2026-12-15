@@ -22,11 +22,12 @@ pub(crate) use zone_source::*;
 use self::sys as hegel_c;
 
 use crate::runner::{
-    Backend, Database, HealthCheck, NondeterminismStrictness, Phase, Settings, TestLocation,
-    Verbosity,
+    Backend, Database, HealthCheck, NondeterminismStrictness, Observability, Phase, Settings,
+    TestLocation, Verbosity,
 };
 use crate::test_case::OutputSink;
 use hegel_c::hegel_result_t;
+use std::borrow::Cow;
 use std::ffi::c_void;
 use std::os::raw::c_char;
 use std::path::Path;
@@ -273,6 +274,38 @@ impl SettingsHandle {
                         require_ok(hegel_c::hegel_settings_set_database(ctx, raw, ptr::null()));
                     }
                 }
+                match &settings.observability {
+                    Observability::Disabled => {
+                        require_ok(hegel_c::hegel_settings_set_observability(
+                            ctx,
+                            raw,
+                            ptr::null(),
+                        ));
+                    }
+                    Observability::Path(path) => {
+                        // Here if we get a path that correlates to a term usd to enable/disable
+                        // observability we prepend ./ to avoid it being misinterpreted by
+                        // libhegel.
+                        let dir = match path.as_str() {
+                            "" | "disabled" | "false" | "0" | "default" | "true" | "1" => {
+                                Cow::Owned(format!("./{path}"))
+                            }
+                            _ => Cow::Borrowed(path),
+                        };
+                        require_ok(hegel_c::hegel_settings_set_observability(
+                            ctx,
+                            raw,
+                            &view(dir.as_bytes()),
+                        ));
+                    }
+                    Observability::Default => {
+                        require_ok(hegel_c::hegel_settings_set_observability(
+                            ctx,
+                            raw,
+                            &view(b""),
+                        ));
+                    }
+                }
                 require_ok(hegel_c::hegel_settings_set_print_blob(
                     ctx,
                     raw,
@@ -304,6 +337,11 @@ impl SettingsHandle {
                     ctx,
                     raw,
                     phases_bitmask(&settings.phases),
+                ));
+                require_ok(hegel_c::hegel_settings_set_observability_phases(
+                    ctx,
+                    raw,
+                    phases_bitmask(&settings.observability_phases),
                 ));
                 require_ok(hegel_c::hegel_settings_set_suppress_health_check(
                     ctx,
@@ -394,6 +432,8 @@ fn read_settings(ctx: *mut hegel_c::HegelContext, raw: *const hegel_c::HegelSett
     let mut derandomize = false;
     let mut database = ptr::null();
     let mut phases = 0u32;
+    let mut observability_phases = 0u32;
+    let mut observability = ptr::null();
     let mut suppress_health_check = 0u32;
     let mut report_multiple_failures = false;
     let mut stop_on_first_failure = false;
@@ -432,6 +472,16 @@ fn read_settings(ctx: *mut hegel_c::HegelContext, raw: *const hegel_c::HegelSett
             &mut database,
         ));
         require_ok(hegel_c::hegel_settings_get_phases(ctx, raw, &mut phases));
+        require_ok(hegel_c::hegel_settings_get_observability_phases(
+            ctx,
+            raw,
+            &mut observability_phases,
+        ));
+        require_ok(hegel_c::hegel_settings_get_observability(
+            ctx,
+            raw,
+            &mut observability,
+        ));
         require_ok(hegel_c::hegel_settings_get_suppress_health_check(
             ctx,
             raw,
@@ -474,6 +524,11 @@ fn read_settings(ctx: *mut hegel_c::HegelContext, raw: *const hegel_c::HegelSett
         Some(path) if path.is_empty() => Database::Disabled,
         Some(path) => Database::Path(path),
     };
+    let observability = match optional_string(observability) {
+        None => Observability::Disabled,
+        Some(path) if path.is_empty() => Observability::Default,
+        Some(path) => Observability::Path(path),
+    };
     Settings {
         test_cases,
         verbosity: verbosity_from_c(verbosity),
@@ -484,6 +539,8 @@ fn read_settings(ctx: *mut hegel_c::HegelContext, raw: *const hegel_c::HegelSett
         unbounded_choices,
         suppress_health_check: health_checks_from_bitmask(suppress_health_check),
         phases: phases_from_bitmask(phases),
+        observability_phases: phases_from_bitmask(observability_phases),
+        observability,
         report_multiple_failures,
         stop_on_first_failure,
         show_statistics,
