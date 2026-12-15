@@ -131,6 +131,22 @@ class MainTest {
     }
 
     @Test
+    void theObservabilityOptionOverridesTheSetting(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tmp)
+            throws java.io.IOException {
+        java.nio.file.Path fromOption = tmp.resolve("from-option");
+        Result observed = run(PASS, "--observability", fromOption.toString());
+        assertEquals(0, observed.status, observed.err);
+        try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.list(fromOption)) {
+            assertEquals(2, files.count());
+        }
+
+        java.nio.file.Path fromSettings = tmp.resolve("from-settings");
+        Result off = run(Engine.get(), PASS, NO_DATABASE.observability(fromSettings), "--observability=disabled");
+        assertEquals(0, off.status, off.err);
+        assertFalse(java.nio.file.Files.exists(fromSettings));
+    }
+
+    @Test
     void errorsExitWithOneWithoutUsage() {
         FakeLibhegel badEnvironment = new FakeLibhegel();
         badEnvironment.settingsNewRc = Abi.E_INVALID_ARG;

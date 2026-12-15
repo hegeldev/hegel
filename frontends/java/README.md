@@ -152,6 +152,41 @@ Settings.setDefaultProfile("nightly");
 void property(TestCase tc) { ... }
 ```
 
+## Observability
+
+Hegel can record what every test case did: its status, the values it drew, its notes and events,
+and how long it took, in the [Hypothesis observability format](https://hypothesis.readthedocs.io/en/latest/reference/internals.html#observability).
+Turn the files on with a setting (or `HEGEL_OBSERVABILITY`, or the `observability` key of a
+`hegel.toml` profile), and receive the records in the test process with a listener:
+
+```java
+// one <date>_testcases.jsonl and one <date>_info.jsonl in .hegel/observed
+Hegel.test(body, new Settings().observability(true));
+Hegel.test(body, new Settings().observability(Path.of("build/observed")).observabilityPhases(Phase.GENERATE, Phase.SHRINK));
+
+@HegelTest(observability = "default")
+void property(TestCase tc) { ... }
+
+try (Observability.Registration listening = Observability.observe(observation -> {
+    if (observation instanceof TestCaseObservation testCase) {
+        System.out.println(testCase.status() + " " + testCase.representation());
+    }
+})) {
+    Hegel.test(body);
+}
+```
+
+`Observability.observe` hears the runs of its own thread and needs no setting;
+`Observability.observeAllThreads` hears every thread's. Test cases of the generate and target phases
+are observed unless `observabilityPhases` says otherwise.
+
+A record's `arguments` are the test case's top-level draws under the names they print with (`x_1`,
+`draw_1`; a `drawSilent` is `draw_silent`), with records, maps, collections and arrays kept as
+structure. Its `timing` has `generate:<name>` for each draw, `execute:test` for the body,
+`overall:gc` for garbage collection, and for a stateful test `generate:rule:<name>`,
+`execute:rule:<name>` and `execute:invariant:<name>`. Its metadata counts how each `assume` call
+went, and says where a rejected test case was rejected.
+
 ## Reproducing failures
 
 A failure report ends with a reproducer, such as `reproduceFailure = "..."` for an `@HegelTest`.

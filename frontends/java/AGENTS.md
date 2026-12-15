@@ -207,6 +207,45 @@ aliases. The public
   except `hegel_grammar_placeholder` and `hegel_generate_grammar`: the frontend
   draws every grammar string through a `hegel_grammar_draw_t`, which splices in
   explicit terminals' values engine-side.
+- **Observability** — the engine builds and writes the observation records;
+  the frontend only chooses where they go. `Settings.observability`
+  (`null` = no files, `""` = the engine's default directory, else a directory;
+  the vocabulary of `hegel_settings_get_observability`) and
+  `observabilityPhasesMask` are resolved and sent back like every other setting,
+  so `hegel.toml`, `HEGEL_OBSERVABILITY` and `Settings.set("observability", …)`
+  all reach the run. `Observability.observe` / `observeAllThreads` register
+  through `Libhegel.addObservabilityCallback` (`hegel_add_observability_callback`:
+  the thread-scoped form is tied to the registering thread, and must be removed
+  there); each record arrives as its JSON line, which `Observability.decode`
+  reads with the package-private `Json` (the frontend has no JSON dependency)
+  into a `TestCaseObservation` or `InfoObservation` record. A listener's
+  exception goes to its thread's uncaught-exception handler, never back into
+  the engine. Both bindings keep listeners in a map keyed by the `user_data`
+  they pass, released by the engine's release hook (`liveObservers()` lets the
+  tests see it). `Libhegel.runSetObservabilityCallback`
+  (`hegel_run_set_observability_callback`, per run, before the first test case)
+  is bound for other frontends and not used by this one. For a case the engine
+  observes (`hegel_test_case_wants_observation`, read once at case start) the
+  runner gives the `TestCase` a `CaseObservation`, shared by every handle of the
+  case, and submits it right before `hegel_mark_complete`: the arguments through
+  `hegel_test_case_set_observation_data` and the rest through
+  `hegel_test_case_set_observation_metadata`. Its contents follow the Python
+  frontend. Every top-level draw is an argument under its printed name
+  (`x_1`, `draw_1`; a top-level `drawSilent` is `draw_silent`, `draw_silent_2`,
+  ...), written by `Json.write` (records, maps, collections, arrays and
+  optionals structurally, anything else as its string), and timed as
+  `generate:<name>`. `assume`/`reject` count into `predicates` under
+  `assume() in <method> (line N)` (the caller, by `StackWalker`), and the call
+  that rejects the case travels on the `AssumeRejected` as
+  `status_reason_location`. `Stateful` adds `generate:rule:<name>` (selecting the
+  rule plus its draws), `execute:rule:<name>` and `execute:invariant:<name>`.
+  Timings use `GcTime.clock`, which leaves collection time out, and
+  `overall:gc` is the collection time of the case; `ManagementGc` is the only
+  class naming `java.management`, so an image without that module reports zero.
+  `sys.argv` is `sun.java.command` split on spaces and `imported_at` the time
+  `CaseObservation` was loaded. The engine fills in `execute:test`, the failure's
+  `status_reason` and the traceback itself. Nothing is collected for a case the
+  engine does not observe.
 - **Per-case primitives** — `DataSource` is the abstraction generators draw
   against; `LiveDataSource` wraps the engine, translating return codes
   (`StopTest` → OVERRUN, `AssumeRejected` → INVALID, `INVALID_ARG` →
@@ -557,7 +596,8 @@ aliases. The public
   (an ERROR's message and kind stay on the report).
 - **Public API** — `Hegel.test`/`Hegel.run`, `TestCase`
   (`draw`/`drawSilent`/`drawAndPrint`/`assume`/`reject`/`note`/`target`/`event`/`eventValue`/`clone`/`setWorker`/`repeat`/`span`),
-  `Example`, `Generator`/`PrintableGenerator`, `PrettyPrinter`/`Document` (the
+  `Example`, `Observability` with its `Observation` records,
+  `Generator`/`PrintableGenerator`, `PrettyPrinter`/`Document` (the
   printer surface), `Label` (span labels;
   `Label.of(name)` mints labels through the engine), `Reporter`, `RunReport`,
   `Settings.infrastructurePackages` (extra class-name prefixes skipped by

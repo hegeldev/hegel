@@ -75,6 +75,16 @@ final class RealLibhegel implements Libhegel {
 
     private record LoaderState(Arena arena, Runnable release) {}
 
+    // hegel_add_observability_callback keeps a listener until the engine drops the registration
+    // and calls the release hook with the listener's key as user_data. Every registration shares
+    // the two upcall stubs below, which live as long as the binding.
+    private final Map<Long, ObserverState> observers = new ConcurrentHashMap<>();
+    private final AtomicLong observerKeys = new AtomicLong();
+    private final MemorySegment observeStub;
+    private final MemorySegment releaseObserverStub;
+
+    private record ObserverState(ObservationListener listener, Runnable release) {}
+
     // hegel_test_case_from_blob's callback must stay valid until the test case completes, so the
     // stub's arena is kept per handle and closed in testCaseFree. Shared: the handle may be freed
     // on another thread than the one that created it.
@@ -245,6 +255,7 @@ final class RealLibhegel implements Libhegel {
     private static final FunctionDescriptor LOADER_DESC =
             FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, STRING_LAYOUT);
     private static final FunctionDescriptor LOADER_RELEASE_DESC = FunctionDescriptor.ofVoid(ADDRESS);
+    private static final FunctionDescriptor OBSERVE_DESC = FunctionDescriptor.ofVoid(ADDRESS, STRING_LAYOUT, JAVA_LONG);
     private static final FunctionDescriptor OFFSET_FN_DESC =
             FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS);
     private static final FunctionDescriptor NEXT_TRANSITION_FN_DESC =
@@ -265,6 +276,12 @@ final class RealLibhegel implements Libhegel {
                     MemorySegment.class));
     private static final MethodHandle RELEASE_LOADER =
             findBridge("releaseLoader", MethodType.methodType(void.class, RealLibhegel.class, MemorySegment.class));
+    private static final MethodHandle OBSERVE = findBridge(
+            "observe",
+            MethodType.methodType(
+                    void.class, RealLibhegel.class, MemorySegment.class, MemorySegment.class, long.class));
+    private static final MethodHandle RELEASE_OBSERVER =
+            findBridge("releaseObserver", MethodType.methodType(void.class, RealLibhegel.class, MemorySegment.class));
     private static final MethodHandle ZONE_TYPE_AT = findBridge(
             "zoneTypeAt",
             MethodType.methodType(
@@ -311,6 +328,13 @@ final class RealLibhegel implements Libhegel {
     private final MethodHandle settingsGetSeed;
     private final MethodHandle settingsGetDerandomize;
     private final MethodHandle settingsGetDatabase;
+    private final MethodHandle settingsGetObservability;
+    private final MethodHandle settingsGetObservabilityPhases;
+    private final MethodHandle settingsSetObservability;
+    private final MethodHandle settingsSetObservabilityPhases;
+    private final MethodHandle runSetObservabilityCallback;
+    private final MethodHandle addObservabilityCallback;
+    private final MethodHandle removeObservabilityCallback;
     private final MethodHandle settingsGetSuppressHealthCheck;
     private final MethodHandle settingsGetStopOnFirstFailure;
     private final MethodHandle settingsGetShowStatistics;
@@ -346,6 +370,9 @@ final class RealLibhegel implements Libhegel {
     private final MethodHandle testCaseFree;
     private final MethodHandle testCaseWantsOutput;
     private final MethodHandle testCaseWantsDetail;
+    private final MethodHandle testCaseWantsObservation;
+    private final MethodHandle testCaseSetObservationData;
+    private final MethodHandle testCaseSetObservationMetadata;
     private final MemorySegment outputStderr;
     private final MethodHandle testCaseClone;
     private final MethodHandle testCaseSetWorker;
@@ -576,6 +603,43 @@ final class RealLibhegel implements Libhegel {
                 lookup,
                 "hegel_settings_get_database",
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+        this.settingsGetObservability = h(
+                linker,
+                lookup,
+                "hegel_settings_get_observability",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+        this.settingsGetObservabilityPhases = h(
+                linker,
+                lookup,
+                "hegel_settings_get_observability_phases",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+        this.settingsSetObservability = h(
+                linker,
+                lookup,
+                "hegel_settings_set_observability",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+        this.settingsSetObservabilityPhases = h(
+                linker,
+                lookup,
+                "hegel_settings_set_observability_phases",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT));
+        this.runSetObservabilityCallback = h(
+                linker,
+                lookup,
+                "hegel_run_set_observability_callback",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+        this.addObservabilityCallback = h(
+                linker,
+                lookup,
+                "hegel_add_observability_callback",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_BOOLEAN, ADDRESS));
+        this.removeObservabilityCallback = h(
+                linker,
+                lookup,
+                "hegel_remove_observability_callback",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+        this.observeStub = linker.upcallStub(OBSERVE.bindTo(this), OBSERVE_DESC, libArena);
+        this.releaseObserverStub = linker.upcallStub(RELEASE_OBSERVER.bindTo(this), LOADER_RELEASE_DESC, libArena);
         this.settingsGetSuppressHealthCheck = h(
                 linker,
                 lookup,
@@ -731,6 +795,21 @@ final class RealLibhegel implements Libhegel {
                 lookup,
                 "hegel_test_case_wants_detail",
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+        this.testCaseWantsObservation = h(
+                linker,
+                lookup,
+                "hegel_test_case_wants_observation",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+        this.testCaseSetObservationData = h(
+                linker,
+                lookup,
+                "hegel_test_case_set_observation_data",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, STRING_LAYOUT));
+        this.testCaseSetObservationMetadata = h(
+                linker,
+                lookup,
+                "hegel_test_case_set_observation_metadata",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, STRING_LAYOUT));
         this.outputStderr = findSymbol(lookup, "hegel_output_stderr");
         this.testCaseClone =
                 h(linker, lookup, "hegel_test_case_clone", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
@@ -1581,6 +1660,20 @@ final class RealLibhegel implements Libhegel {
     }
 
     @Override
+    public String settingsGetObservability(long s) {
+        MemorySegment out = Arena.ofAuto().allocate(ADDRESS);
+        check("hegel_settings_get_observability", rc(settingsGetObservability, segment(s), out));
+        return readStringPtr(out);
+    }
+
+    @Override
+    public int settingsGetObservabilityPhases(long s) {
+        MemorySegment out = Arena.ofAuto().allocate(JAVA_INT);
+        check("hegel_settings_get_observability_phases", rc(settingsGetObservabilityPhases, segment(s), out));
+        return out.get(JAVA_INT, 0);
+    }
+
+    @Override
     public int settingsGetSuppressHealthCheck(long s) {
         MemorySegment out = Arena.ofAuto().allocate(JAVA_INT);
         check("hegel_settings_get_suppress_health_check", rc(settingsGetSuppressHealthCheck, segment(s), out));
@@ -1701,6 +1794,20 @@ final class RealLibhegel implements Libhegel {
     }
 
     @Override
+    public void settingsObservability(long s, String observability) {
+        try (Arena arena = Arena.ofConfined()) {
+            check(
+                    "hegel_settings_set_observability",
+                    rc(settingsSetObservability, segment(s), strPtr(arena, observability)));
+        }
+    }
+
+    @Override
+    public void settingsObservabilityPhases(long s, int mask) {
+        check("hegel_settings_set_observability_phases", rc(settingsSetObservabilityPhases, segment(s), mask));
+    }
+
+    @Override
     public void settingsSuppressHealthCheck(long s, int mask) {
         check("hegel_settings_set_suppress_health_check", rc(settingsSetSuppressHealthCheck, segment(s), mask));
     }
@@ -1782,6 +1889,70 @@ final class RealLibhegel implements Libhegel {
     }
 
     @Override
+    public void runSetObservabilityCallback(long run, Consumer<String> callback) {
+        // The stub joins the run's arena, so it outlives the records hegel_run_free delivers.
+        MemorySegment stub = callback(runArenas.get(run), callback);
+        check(
+                "hegel_run_set_observability_callback",
+                rc(runSetObservabilityCallback, segment(run), stub, MemorySegment.NULL));
+    }
+
+    @Override
+    public long addObservabilityCallback(ObservationListener listener, boolean allThreads, Runnable release) {
+        long key = observerKeys.incrementAndGet();
+        observers.put(key, new ObserverState(listener, release));
+        check(
+                "hegel_add_observability_callback",
+                rc(
+                        addObservabilityCallback,
+                        observeStub,
+                        MemorySegment.ofAddress(key),
+                        allThreads,
+                        releaseObserverStub));
+        return key;
+    }
+
+    @Override
+    public void removeObservabilityCallback(long registration) {
+        check(
+                "hegel_remove_observability_callback",
+                rc(removeObservabilityCallback, observeStub, MemorySegment.ofAddress(registration)));
+    }
+
+    /** How many observation listeners the engine still holds. */
+    int liveObservers() {
+        return observers.size();
+    }
+
+    /**
+     * {@code hegel_observability_callback_t}: hand one record to the listener keyed by {@code
+     * userData}. An exception escaping an upcall would tear down the VM, so every throwable is
+     * swallowed here.
+     */
+    static void observe(RealLibhegel self, MemorySegment userData, MemorySegment record, long threadId) {
+        try {
+            self.observers.get(userData.address()).listener().observe(readString(record), threadId);
+        } catch (Throwable t) {
+            // Deliberately dropped: a listener must never unwind into the engine.
+        }
+    }
+
+    /**
+     * {@code hegel_observability_release_t}: the engine dropped the registration keyed by {@code
+     * userData} and its last delivery has finished. Nothing may unwind into the engine.
+     */
+    static void releaseObserver(RealLibhegel self, MemorySegment userData) {
+        try {
+            ObserverState state = self.observers.remove(userData.address());
+            if (state.release() != null) {
+                state.release().run();
+            }
+        } catch (Throwable t) {
+            // Deliberately dropped: a release hook must never unwind into the engine.
+        }
+    }
+
+    @Override
     public long nextTestCase(long run) {
         MemorySegment out = Arena.ofAuto().allocate(ADDRESS);
         check("hegel_next_test_case", rc(nextTestCase, segment(run), out));
@@ -1843,6 +2014,31 @@ final class RealLibhegel implements Libhegel {
         MemorySegment out = Arena.ofAuto().allocate(JAVA_BOOLEAN);
         check("hegel_test_case_wants_detail", rc(testCaseWantsDetail, segment(tc), out));
         return out.get(JAVA_BOOLEAN, 0);
+    }
+
+    @Override
+    public boolean testCaseWantsObservation(long tc) {
+        MemorySegment out = Arena.ofAuto().allocate(JAVA_BOOLEAN);
+        check("hegel_test_case_wants_observation", rc(testCaseWantsObservation, segment(tc), out));
+        return out.get(JAVA_BOOLEAN, 0);
+    }
+
+    @Override
+    public void testCaseSetObservationData(long tc, String arguments) {
+        try (Arena arena = Arena.ofConfined()) {
+            check(
+                    "hegel_test_case_set_observation_data",
+                    rc(testCaseSetObservationData, segment(tc), str(arena, arguments)));
+        }
+    }
+
+    @Override
+    public void testCaseSetObservationMetadata(long tc, String metadata) {
+        try (Arena arena = Arena.ofConfined()) {
+            check(
+                    "hegel_test_case_set_observation_metadata",
+                    rc(testCaseSetObservationMetadata, segment(tc), str(arena, metadata)));
+        }
     }
 
     @Override

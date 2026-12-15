@@ -1,8 +1,11 @@
 package dev.hegel;
 
 import dev.hegel.lowlevel.Libhegel;
+import java.io.File;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -42,6 +45,8 @@ public final class Settings {
     final Database database;
     final int suppressMask;
     final int phasesMask;
+    final String observability; // null = no files, "" = the engine's default directory, else the directory
+    final int observabilityPhasesMask;
     final Verbosity verbosity;
     final Backend backend;
     final boolean reportMultipleFailures;
@@ -76,6 +81,8 @@ public final class Settings {
         this.database = b.database;
         this.suppressMask = b.suppressMask;
         this.phasesMask = b.phasesMask;
+        this.observability = b.observability;
+        this.observabilityPhasesMask = b.observabilityPhasesMask;
         this.verbosity = b.verbosity;
         this.backend = b.backend;
         this.reportMultipleFailures = b.reportMultipleFailures;
@@ -125,6 +132,8 @@ public final class Settings {
         b.database = Database.fromEngine(lib.settingsGetDatabase(s));
         b.suppressMask = lib.settingsGetSuppressHealthCheck(s);
         b.phasesMask = lib.settingsGetPhases(s);
+        b.observability = lib.settingsGetObservability(s);
+        b.observabilityPhasesMask = lib.settingsGetObservabilityPhases(s);
         b.verbosity = Verbosity.fromCode(lib.settingsGetVerbosity(s));
         b.backend = Backend.fromCode(lib.settingsGetBackend(s));
         b.reportMultipleFailures = lib.settingsGetReportMultipleFailures(s);
@@ -153,6 +162,8 @@ public final class Settings {
         b.database = database;
         b.suppressMask = suppressMask;
         b.phasesMask = phasesMask;
+        b.observability = observability;
+        b.observabilityPhasesMask = observabilityPhasesMask;
         b.verbosity = verbosity;
         b.backend = backend;
         b.reportMultipleFailures = reportMultipleFailures;
@@ -182,6 +193,8 @@ public final class Settings {
         Database database;
         int suppressMask;
         int phasesMask;
+        String observability;
+        int observabilityPhasesMask;
         Verbosity verbosity;
         Backend backend;
         boolean reportMultipleFailures;
@@ -352,6 +365,59 @@ public final class Settings {
             b.phasesMask = 0;
             for (Phase p : phases) {
                 b.phasesMask |= p.bit;
+            }
+        });
+    }
+
+    /**
+     * Turn the files of observation records on or off. Turned on, the run writes a JSON Lines
+     * record of each observed test case, and of its statistics, under the engine's default
+     * directory, {@code .hegel/observed}; turned off, it writes none. The engine's profile or the
+     * {@code HEGEL_OBSERVABILITY} environment variable gives the resolved value (off in the
+     * shipped profiles). {@link Observability} listeners receive the records either way.
+     *
+     * @param yes whether to write the records
+     * @return a new settings instance
+     */
+    public Settings observability(boolean yes) {
+        return with(b -> b.observability = yes ? "" : null);
+    }
+
+    /**
+     * Write the observation records {@link #observability(boolean)} describes to {@code
+     * directory}, which the engine creates if it does not exist.
+     *
+     * @param directory the directory to write the records to
+     * @return a new settings instance
+     * @throws IllegalArgumentException if {@code directory} is {@code null}
+     */
+    public Settings observability(Path directory) {
+        if (directory == null) {
+            throw new IllegalArgumentException("observability: the directory must not be null");
+        }
+        String name = directory.toString();
+        // A directory named like a word of the setting's vocabulary would be read as that word.
+        String path = OBSERVABILITY_WORDS.contains(name) ? "." + File.separator + name : name;
+        return with(b -> b.observability = path);
+    }
+
+    private static final Set<String> OBSERVABILITY_WORDS = Set.of("", "default", "true", "1", "disabled", "false", "0");
+
+    /**
+     * Observe only the test cases of the listed phases. The engine's profile or the {@code
+     * HEGEL_OBSERVABILITY_PHASES} environment variable gives the resolved phases ({@link
+     * Phase#GENERATE} and {@link Phase#TARGET} in the shipped profiles). The final replay of each
+     * reported failure is observed whatever the phases, so with an empty argument list only those
+     * are; {@link Phase#EXPLICIT} has no effect, since explicit examples are never observed.
+     *
+     * @param phases the phases to observe
+     * @return a new settings instance
+     */
+    public Settings observabilityPhases(Phase... phases) {
+        return with(b -> {
+            b.observabilityPhasesMask = 0;
+            for (Phase p : phases) {
+                b.observabilityPhasesMask |= p.bit;
             }
         });
     }

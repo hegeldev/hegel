@@ -1,5 +1,6 @@
 package dev.hegel;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -64,6 +65,44 @@ class EnvironmentTest {
         Files.writeString(config, "[profiles.fixture]\ntest_cases = 9\n");
         String output = fixture("count", Map.of("HEGEL_CONFIG", config.toString(), "HEGEL_DEFAULT_PROFILE", "fixture"));
         assertTrue(output.contains("valid=9"), output);
+    }
+
+    private static boolean observed(Path directory) throws IOException {
+        if (!Files.exists(directory)) {
+            return false;
+        }
+        try (java.util.stream.Stream<Path> files = Files.list(directory)) {
+            return files.anyMatch(f -> f.getFileName().toString().endsWith("_testcases.jsonl"));
+        }
+    }
+
+    @Test
+    void hegelObservabilityReachesTheRunUnlessTheTestSetsItsOwn() throws Exception {
+        String unset = fixture("observe", Map.of());
+        assertTrue(unset.contains("observability=null phases=" + (Phase.GENERATE.bit | Phase.TARGET.bit)), unset);
+
+        Path fromVariable = tmp.resolve("from-variable");
+        String variable = fixture(
+                "observe",
+                Map.of("HEGEL_OBSERVABILITY", fromVariable.toString(), "HEGEL_OBSERVABILITY_PHASES", "generate"));
+        assertTrue(variable.contains("observability=" + fromVariable + " phases=" + Phase.GENERATE.bit), variable);
+        assertTrue(observed(fromVariable), variable);
+
+        Path explicit = tmp.resolve("explicit");
+        String off = fixture("observe-explicit", Map.of("HEGEL_OBSERVABILITY", explicit.toString()));
+        assertTrue(off.contains("observability=null"), off);
+        assertFalse(observed(explicit), off);
+    }
+
+    @Test
+    void hegelTomlProfileTurnsObservabilityOn() throws Exception {
+        Path directory = tmp.resolve("from-profile");
+        Path config = tmp.resolve("hegel.toml");
+        Files.writeString(
+                config, "[profiles.fixture]\nobservability = '" + directory + "'\nobservability_phases = ['shrink']\n");
+        String output =
+                fixture("observe", Map.of("HEGEL_CONFIG", config.toString(), "HEGEL_DEFAULT_PROFILE", "fixture"));
+        assertTrue(output.contains("observability=" + directory + " phases=" + Phase.SHRINK.bit), output);
     }
 
     @Test

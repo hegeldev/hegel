@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.extension.Extension;
 import org.junit.jupiter.api.extension.ExtensionContext;
@@ -139,6 +140,12 @@ public final class HegelTestExtension implements TestTemplateInvocationContextPr
         }
         if (!isDefaultPhases(ann.phases())) {
             s = s.phases(ann.phases());
+        }
+        if (!ann.observability().isEmpty()) {
+            s = s.set("observability", ann.observability());
+        }
+        if (!Set.copyOf(Arrays.asList(ann.observabilityPhases())).equals(Set.of(Phase.GENERATE, Phase.TARGET))) {
+            s = s.observabilityPhases(ann.observabilityPhases());
         }
         if (ann.database().equals(Database.DEFAULT_LOCATION)) {
             s = s.database(Database.defaultLocation());

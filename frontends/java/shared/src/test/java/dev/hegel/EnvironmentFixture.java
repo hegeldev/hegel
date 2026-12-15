@@ -13,6 +13,9 @@ import static dev.hegel.Generators.integers;
  *   <li>{@code count-explicit}: the same with an explicit {@code testCases(4)};
  *   <li>{@code strictness}: {@code strictness=<value>}, the nondeterminism strictness the engine
  *       resolved for settings that leave it unset;
+ *   <li>{@code observe}: {@code observability=<value> phases=<mask>}, the observability settings the
+ *       engine resolved for settings that leave them unset, after a run of two cases;
+ *   <li>{@code observe-explicit}: the same for settings that turn observability off;
  *   <li>{@code fail}: the printing reporter's output for a property that always fails, followed by
  *       {@code done};
  *   <li>{@code no-engine}: {@code labels=<hex>} once {@link Label} and a generator are in use, then
@@ -26,8 +29,8 @@ public final class EnvironmentFixture {
     /**
      * Entry point.
      *
-     * @param args the mode: {@code count}, {@code count-explicit}, {@code strictness}, {@code no-engine} or
-     *     {@code fail}
+     * @param args the mode: {@code count}, {@code count-explicit}, {@code strictness}, {@code observe},
+     *     {@code observe-explicit}, {@code no-engine} or {@code fail}
      */
     public static void main(String[] args) {
         try {
@@ -47,6 +50,12 @@ public final class EnvironmentFixture {
                         }
                     });
                     System.out.println("strictness=" + effective[0].nondeterminismStrictness);
+                    break;
+                case "observe":
+                    System.out.println(observe(new Settings().testCases(2)));
+                    break;
+                case "observe-explicit":
+                    System.out.println(observe(new Settings().testCases(2).observability(false)));
                     break;
                 case "no-engine":
                     Generator<?> generator = Generators.lists(integers()).unique();
@@ -71,6 +80,17 @@ public final class EnvironmentFixture {
         } catch (IllegalArgumentException e) {
             System.out.println("error=" + e.getMessage());
         }
+    }
+
+    private static String observe(Settings settings) {
+        Settings[] effective = new Settings[1];
+        Hegel.run(tc -> tc.draw(integers()), settings, new Reporter() {
+            @Override
+            public void runStarted(Settings started) {
+                effective[0] = started;
+            }
+        });
+        return "observability=" + effective[0].observability + " phases=" + effective[0].observabilityPhasesMask;
     }
 
     private static long count(Settings settings) {

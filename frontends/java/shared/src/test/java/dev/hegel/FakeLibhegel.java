@@ -195,6 +195,9 @@ final class FakeLibhegel implements Libhegel {
     boolean[] wantsOutputSequence = {};
     // Whether the engine wants each served case's detail, indexed like wantsOutputSequence.
     boolean[] wantsDetailSequence = {};
+    boolean wantsObservation;
+    final List<String> observationData = new ArrayList<>();
+    final List<String> observationMetadata = new ArrayList<>();
 
     // Recorded outcomes and teardown.
     final List<Integer> markedStatuses = new ArrayList<>();
@@ -676,6 +679,54 @@ final class FakeLibhegel implements Libhegel {
         phasesMask = mask;
     }
 
+    String observability; // what settingsObservability received
+    boolean observabilitySent;
+    String resolvedObservability; // null = no files
+    int observabilityPhasesMask = -1; // -1 means settingsObservabilityPhases was never called
+    int resolvedObservabilityPhases = Abi.PHASE_GENERATE | Abi.PHASE_TARGET;
+    Consumer<String> runObserver; // the callback runSetObservabilityCallback registered
+    final java.util.Map<Long, ObservationListener> observers = new java.util.LinkedHashMap<>();
+    final List<Long> removedObservers = new ArrayList<>();
+    private long observerKeys;
+
+    @Override
+    public void settingsObservability(long s, String observability) {
+        this.observability = observability;
+        observabilitySent = true;
+    }
+
+    @Override
+    public String settingsGetObservability(long s) {
+        return observabilitySent ? observability : resolvedObservability;
+    }
+
+    @Override
+    public void settingsObservabilityPhases(long s, int mask) {
+        observabilityPhasesMask = mask;
+    }
+
+    @Override
+    public int settingsGetObservabilityPhases(long s) {
+        return observabilityPhasesMask == -1 ? resolvedObservabilityPhases : observabilityPhasesMask;
+    }
+
+    @Override
+    public void runSetObservabilityCallback(long run, Consumer<String> callback) {
+        runObserver = callback;
+    }
+
+    @Override
+    public long addObservabilityCallback(ObservationListener listener, boolean allThreads, Runnable release) {
+        observers.put(++observerKeys, listener);
+        return observerKeys;
+    }
+
+    @Override
+    public void removeObservabilityCallback(long registration) {
+        observers.remove(registration);
+        removedObservers.add(registration);
+    }
+
     @Override
     public void settingsSuppressHealthCheck(long s, int mask) {
         suppressMask = mask;
@@ -736,6 +787,21 @@ final class FakeLibhegel implements Libhegel {
     public boolean testCaseWantsDetail(long tc) {
         int index = casesServed - 1;
         return index >= wantsDetailSequence.length || wantsDetailSequence[index];
+    }
+
+    @Override
+    public boolean testCaseWantsObservation(long tc) {
+        return wantsObservation;
+    }
+
+    @Override
+    public void testCaseSetObservationData(long tc, String arguments) {
+        observationData.add(arguments);
+    }
+
+    @Override
+    public void testCaseSetObservationMetadata(long tc, String metadata) {
+        observationMetadata.add(metadata);
     }
 
     @Override

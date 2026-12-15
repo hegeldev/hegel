@@ -208,6 +208,25 @@ class RealLibhegelTest {
     }
 
     @Test
+    void observabilityCrossesTheBinding() {
+        RealLibhegel lib = real();
+        BindingEdges.observability(lib, lib::liveObservers);
+        HegelException late = assertThrows(HegelException.class, () -> {
+            long[] out = new long[1];
+            lib.settingsNew(out);
+            long run = lib.runStart(out[0], null);
+            try {
+                lib.testCaseFree(lib.nextTestCase(run));
+                lib.runSetObservabilityCallback(run, line -> {});
+            } finally {
+                lib.runFree(run);
+                lib.settingsFree(out[0]);
+            }
+        });
+        assertTrue(late.getMessage().contains("before requesting a test case"), late.getMessage());
+    }
+
+    @Test
     void booleanDrawReportsNullHandle() {
         RealLibhegel lib = real();
         // Seeded true because the draw's scratch segment is arena-allocated and therefore zeroed:
