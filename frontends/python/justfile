@@ -29,7 +29,9 @@ check-tests: build
 # of python/hegel. Lines marked "unreachable on py3.X" are excluded only when
 # measuring on Python 3.X.
 check-coverage: build
-    uv run coverage run -m pytest -q tests -p no:cacheprovider
+    uv run coverage erase
+    uv run coverage run -m pytest -q tests -n 4 --dist worksteal -p no:cacheprovider
+    uv run coverage combine
     HEGEL_COVERAGE_PYTHON=$(uv run python -c 'import sys; print("%d.%d" % sys.version_info[:2])') uv run coverage report
 
 # The Hypothesis test suite, ported to the Hegel API.

@@ -455,11 +455,11 @@ docs = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "coverage", specifier = ">=7" },
+    { name = "coverage", specifier = ">=7.10" },
     { name = "maturin", specifier = ">=1.9.3,<2.0" },
     { name = "mypy", specifier = ">=1.11" },
     { name = "pytest", specifier = ">=8" },
-    { name = "pytest-xdist", specifier = ">=3" },
+    { name = "pytest-xdist", specifier = ">=3.2" },
     { name = "ruff", specifier = ">=0.6" },
     { name = "tzdata", specifier = ">=2024.1" },
 ]

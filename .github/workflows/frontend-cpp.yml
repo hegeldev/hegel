@@ -9,6 +9,25 @@ on:
 permissions: {}
 
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-tools
+        with:
+          tools: just uv
+      - uses: ./.github/actions/download-libhegel
+      - name: Install clang-tidy
+        run: sudo apt-get update && sudo apt-get install -y clang-tidy-18
+      - run: just cpp::check-lint
+        env:
+          CLANG_TIDY: clang-tidy-18
+
   # The test suite (with and without the throw-site hook) on every supported
   # compiler and standard library. The main build turns on
   # HEGEL_BOOST_DATE_TIME, so it also fetches Boost's headers and runs the
@@ -163,7 +182,11 @@ jobs:
 
   # address+undefined and thread sanitizer builds of the suite.
   sanitizers:
-    name: sanitizers
+    name: sanitizers (${{ matrix.sanitizer }})
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: ["address,undefined", thread]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -177,14 +200,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-18
       - uses: ./.github/actions/setup-rust
+        if: matrix.sanitizer == 'thread'
+      - uses: ./.github/actions/install-tools
+        if: matrix.sanitizer != 'thread'
+        with:
+          tools: just
       - uses: ./.github/actions/download-libhegel
+        if: matrix.sanitizer != 'thread'
       - name: Install nightly Rust for the ThreadSanitizer build of libhegel
+        if: matrix.sanitizer == 'thread'
         run: rustup toolchain install "$(just cpp::tsan-toolchain)" --profile minimal -c rust-src
-      - name: Run sanitizers (address+undefined, thread)
+      - name: Run sanitizer tests
         env:
           CC: clang-18
           CXX: clang++-18
-        run: just cpp::check-sanitizers
+          SANITIZER: ${{ matrix.sanitizer }}
+        run: just cpp::check-sanitizer "$SANITIZER"
 
   # The API reference (Doxygen), with warnings as errors. Configuring the
   # project needs cargo even though the docs target never builds the engine.

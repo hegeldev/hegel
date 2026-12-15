@@ -321,7 +321,6 @@ def test_generic_origin_without_type_args(generic):
         (gs.builds, using_generic),
         (gs.builds, using_concrete_generic),
     ],
-    ids=repr,
 )
 def test_generic_origin_from_type(strat, type_):
     with temp_registered(MyGeneric, gs.builds(MyGeneric)):

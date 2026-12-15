@@ -178,15 +178,12 @@ jobs:
           overwrite: true
 
   # Workspace-wide lints (formatting, clippy, the scripts/check-*.py lints),
-  # the lints of each component the change touches (`just <component>::check-lint`,
-  # with that component's toolchain set up only then), the workflow lint and
+  # component lints except C++ and C# (in their own workflows), workflow lint and
   # a packaging dry run. Runs on every change outside website/.
   lint:
     name: lint
-    needs: [changes, build-libhegel]
-    if: >-
-      !cancelled() && needs.changes.outputs.code == 'true' &&
-      needs.build-libhegel.result != 'failure'
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # A miss of the OxCaml ocamlformat cache builds the OxCaml compiler.
     timeout-minutes: 90
@@ -201,19 +198,12 @@ jobs:
           components: rustfmt clippy
           # The Python frontend's lints (ruff, mypy) run in its virtualenv.
           tools: just uv
-      - uses: ./.github/actions/download-libhegel
-        if: needs.changes.outputs.cpp == 'true' || needs.changes.outputs.csharp == 'true'
       # The TypeScript frontend's lints (prettier, eslint, tsc) run from its
       # node_modules.
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         if: needs.changes.outputs.typescript == 'true'
         with:
           node-version: "22"
-      # The C++ frontend's lints are clang-format (through uvx) and
-      # clang-tidy over a configured build.
-      - name: Install clang-tidy
-        if: needs.changes.outputs.cpp == 'true'
-        run: sudo apt-get update && sudo apt-get install -y clang-tidy-18
       # The Java frontend's lint (spotless) runs under Maven.
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
         if: needs.changes.outputs.java == 'true'
@@ -226,12 +216,6 @@ jobs:
           path: ~/.m2/repository
           key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('frontends/java/**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-${{ github.job }}-
-      # The C# frontend's lints (dotnet format, the analyzers with warnings
-      # as errors) need the .NET SDK.
-      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-        if: needs.changes.outputs.csharp == 'true'
-        with:
-          dotnet-version: "10.0.x"
       # The OCaml frontend's lints (dune build @fmt, the generated opam files,
       # opam lint) run from an opam switch.
       - uses: ./.github/actions/setup-opam
@@ -295,17 +279,9 @@ jobs:
       - name: Check TypeScript frontend lint
         if: needs.changes.outputs.typescript == 'true'
         run: just typescript::check-lint
-      - name: Check C++ frontend lint
-        if: needs.changes.outputs.cpp == 'true'
-        env:
-          CLANG_TIDY: clang-tidy-18
-        run: just cpp::check-lint
       - name: Check Java frontend lint
         if: needs.changes.outputs.java == 'true'
         run: just java::check-lint
-      - name: Check C# frontend lint
-        if: needs.changes.outputs.csharp == 'true'
-        run: just csharp::check-lint
       - name: Check OCaml frontend lint
         if: needs.changes.outputs.ocaml == 'true'
         env:
@@ -465,9 +441,7 @@ jobs:
           components: llvm-tools-preview
           # `uv` is needed for the `check-coverage.py` script's
           # `#!/usr/bin/env -S uv run --script` shebang.
-          tools: just uv cargo-nextest
-      - name: Install cargo-llvm-cov
-        run: cargo install --locked cargo-llvm-cov
+          tools: just uv cargo-nextest cargo-llvm-cov
 
       - name: Run coverage
         run: just check-coverage

@@ -71,8 +71,8 @@ package = false
 [dependency-groups]
 dev = [
   "pytest>=8",
-  "pytest-xdist>=3",
-  "coverage>=7",
+  "pytest-xdist>=3.2",
+  "coverage>=7.10",
   "ruff>=0.6",
   "mypy>=1.11",
   "maturin>=1.9.3,<2.0",
@@ -104,6 +104,7 @@ ignore = ["E741", "B008", "B023", "B904", "UP007", "UP045"]
 known-first-party = ["hegel", "tests"]
 
 [tool.coverage.run]
+patch = ["subprocess"]
 branch = true
 source = ["hegel"]
 omit = ["python/hegel/_native.pyi"]
