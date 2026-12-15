@@ -68,8 +68,10 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(hegel)
 
-target_link_libraries(your_target PRIVATE hegel)
+target_link_libraries(your_target PRIVATE hegel::hegel)
 ```
+
+Older source releases that do not define `hegel::hegel` use `hegel` instead.
 
 The repository also holds the hegel.dev website, whose images and generated
 API references are stored in Git LFS. `GIT_CONFIG lfs.fetchexclude=website`
@@ -80,9 +82,10 @@ To fetch a release without git, use its source archive, which holds only the
 library and libhegel. The declaration is otherwise the same:
 
 ```cmake
+set(HEGEL_VERSION 0.18.7)
 FetchContent_Declare(
     hegel
-    URL https://github.com/hegeldev/hegel/releases/download/frontends/cpp/0.17.4/hegel-cpp-0.17.4.tar.gz
+    URL https://github.com/hegeldev/hegel/releases/download/frontends/cpp/${HEGEL_VERSION}/hegel-cpp-${HEGEL_VERSION}.tar.gz
     SOURCE_SUBDIR frontends/cpp
 )
 ```

@@ -27,7 +27,7 @@
  * )
  * FetchContent_MakeAvailable(hegel)
  *
- * target_link_libraries(your_target PRIVATE hegel)
+ * target_link_libraries(your_target PRIVATE hegel::hegel)
  * @endcode
  *
  * Hegel requires CMake 3.14 and, by default, a C++20 compiler. The library
