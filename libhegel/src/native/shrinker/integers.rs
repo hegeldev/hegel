@@ -228,10 +228,10 @@ impl<'a> Shrinker<'a> {
             self.try_at_distance(i, &ic, &target, &bottom).await?;
         }
 
-        loop {
+        let distance = loop {
             let before = self.distance_from(i, &target).ok_or(PassExit::NodeGone)?;
             if before == BigInt::from(0) {
-                break;
+                return Ok(());
             }
             let max_shift = before.bits() as usize + 1;
             let mut search = FindInteger::new();
@@ -277,9 +277,34 @@ impl<'a> Shrinker<'a> {
                     search.record(ok);
                 }
             }
-            if self.distance_from(i, &target) == Some(before) {
-                break;
+            if self.distance_from(i, &target).ok_or(PassExit::NodeGone)? == before {
+                break before;
             }
+        };
+        // When the above makes no progress, try keeping most significant 8, 12, 16, 24, 32, 48, ...
+        // bits. Previously, we often missed disconnected ranges of acceptable values. For example,
+        // for the accepted ranges [59, 228] and [125702, ∞), we'd get stuck at 125702.
+        let bits = distance.bits() as usize;
+        if bits <= 8 {
+            return Ok(());
+        }
+        let below = self.int_value_bigint(i).ok_or(PassExit::NodeGone)? < target;
+        let mut keep = 2;
+        let mut step = 1;
+        while keep < bits {
+            let prefix = &distance >> (bits - keep);
+            let candidate = if below {
+                &target - &prefix
+            } else {
+                &target + &prefix
+            };
+            if self.replace_int(i, &candidate).await? {
+                return Ok(());
+            }
+            if keep >= 8 && keep.is_power_of_two() {
+                step = keep / 2;
+            }
+            keep += step;
         }
         Ok(())
     }
