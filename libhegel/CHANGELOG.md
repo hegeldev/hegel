@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.53.7 - 2026-12-15
+
+This patch improves the performance of writing observability records to disk. Runs that cross midnight now write all records and the summary under the UTC date the run started.
+
+Hegel also skips more redundant test cases during shrinking and can find smaller integers when the values that trigger a failure fall into separate ranges.
+
 ## 0.53.6 - 2026-12-14
 
 This patch adds per-test-case JSON observations and end-of-run statistics.

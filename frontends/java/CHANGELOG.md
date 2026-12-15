@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.2 - 2026-12-15
+
+This release updates the bundled libhegel engine to 0.53.7.
+
 ## 0.16.1 - 2026-12-15
 
 This release renames an internal class.
