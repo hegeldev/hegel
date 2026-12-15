@@ -479,6 +479,27 @@ jobs:
               --head "$BRANCH" || true
           fi
 
+  cpp-nix:
+    name: cpp / nix
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@1ca7d21a94afc7c957383a2d217460d980de4934 # v31.10.1
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+      - uses: ./.github/actions/install-tools
+        with:
+          tools: just
+      - name: Build and run the Nix consumer project
+        run: just cpp::check-nix
+
   nix:
     name: nix
     needs: changes
@@ -505,7 +526,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, csharp, ocaml, go, website, test-minimal-versions, coverage, nix]
+    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, csharp, ocaml, go, website, test-minimal-versions, coverage, nix, cpp-nix]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -526,7 +547,7 @@ jobs:
     # job evaluate its condition at all when a dependency was skipped. A push
     # confined to website/ tested nothing it could release.
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event_name == 'push' && github.repository == 'hegeldev/hegel' && needs.changes.outputs.code == 'true' }}
-    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, csharp, ocaml, go, website, test-minimal-versions, coverage, nix]
+    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, csharp, ocaml, go, website, test-minimal-versions, coverage, nix, cpp-nix]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
