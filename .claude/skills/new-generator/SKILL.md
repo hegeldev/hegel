@@ -102,7 +102,7 @@ All five test categories below are required for every new generator (except #4 w
 
 Test file location:
 
-- **First-party generator** (under `frontends/rust/src/generators/`) → `frontends/rust/tests/test_<name>.rs`, modeled on `frontends/rust/tests/test_temporal_std.rs`.
+- **First-party generator** (under `frontends/rust/src/generators/`) → `frontends/rust/tests/generators/test_<name>.rs` (register it in `generators/main.rs`), modeled on `frontends/rust/tests/temporal/test_temporal_std.rs`.
 - **Feature-gated generator** (under `frontends/rust/src/extras/<lib>/`) → tests live in a topic-grouped sibling file under `frontends/rust/tests/<lib>/` (e.g. `frontends/rust/tests/jiff/civil.rs`), declared as `mod <name>;` in `frontends/rust/tests/<lib>/main.rs`. Cargo silently skips files not declared in `main.rs`; `just lint` runs `scripts/check-test-modules.py` to catch orphans. See the **add-library-support** skill.
 
 ### Test 1 — Sanity (required)
@@ -130,7 +130,7 @@ fn test_foos_max_value() {
 }
 ```
 
-Model on `frontends/rust/tests/test_strings.rs` — most builder methods on `text()` and `characters()` get their own dedicated test.
+Model on `frontends/rust/tests/generators/test_strings.rs` — most builder methods on `text()` and `characters()` get their own dedicated test.
 
 ### Test 3 — Composition in `vecs` (required)
 
@@ -153,7 +153,7 @@ Lives in the **new-default-generator** skill, not here. Skip if you're not also 
 
 ### Test 5 — Panic on invalid config (required, one per validation)
 
-For every `invalid_argument!` in the generator, a test that triggers it by drawing. Validation happens at draw time, so the test draws inside a run (either the `expect_draw_panic` helper in `frontends/rust/tests/test_validation.rs`, or a `#[hegel::test]` with `#[should_panic]`):
+For every `invalid_argument!` in the generator, a test that triggers it by drawing. Validation happens at draw time, so the test draws inside a run (either the `expect_draw_panic` helper in `frontends/rust/tests/generators/test_validation.rs`, or a `#[hegel::test]` with `#[should_panic]`):
 
 ```rust
 #[hegel::test]
@@ -163,7 +163,7 @@ fn test_foos_min_greater_than_max(tc: hegel::TestCase) {
 }
 ```
 
-For **first-party generators**, panic tests live in `frontends/rust/tests/test_validation.rs` (not in `frontends/rust/tests/test_<name>.rs`), grouped with the other validation tests. Model on the existing `test_integers_*` and `test_floats_*` panic tests there.
+For **first-party generators**, panic tests live in `frontends/rust/tests/generators/test_validation.rs` (not in `frontends/rust/tests/generators/test_<name>.rs`), grouped with the other validation tests. Model on the existing `test_integers_*` and `test_floats_*` panic tests there.
 
 For **feature-gated generators**, panic tests live alongside the rest of the lib's tests under `frontends/rust/tests/<lib>/`. They can't go in `test_validation.rs` because they need the feature flag to compile.
 
@@ -183,7 +183,7 @@ fn test_foos_property(tc: hegel::TestCase) {
 }
 ```
 
-Model on `frontends/rust/tests/test_strings.rs:test_text_codepoint_range` and `test_characters_codepoint_range`.
+Model on `frontends/rust/tests/generators/test_strings.rs:test_text_codepoint_range` and `test_characters_codepoint_range`.
 
 When the generator's options interact in nontrivial ways (e.g. `floats()` with `allow_nan` × `min_value`), use `tc.assume(...)` to filter out combinations the generator rejects rather than picking them apart by hand.
 
@@ -204,7 +204,7 @@ Before declaring the generator done:
 - [ ] Test 1 (sanity, `check_can_generate_examples`)
 - [ ] Test 2 (one test per builder method)
 - [ ] Test 3 (composition in `vecs`)
-- [ ] Test 5 (one panic test per assert; first-party → `frontends/rust/tests/test_validation.rs`, feature-gated → `frontends/rust/tests/<lib>/`)
+- [ ] Test 5 (one panic test per assert; first-party → `frontends/rust/tests/generators/test_validation.rs`, feature-gated → `frontends/rust/tests/<lib>/`)
 - [ ] Test 6 (randomized-bound property test, recommended)
 - [ ] `just check` passes (formatting, lint, tests, docs)
 - [ ] Coverage is 100% on the new code (see the `coverage` skill if anything is uncovered)
