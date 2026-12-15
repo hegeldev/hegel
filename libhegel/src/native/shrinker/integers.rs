@@ -281,7 +281,7 @@ impl<'a> Shrinker<'a> {
                 break before;
             }
         };
-        // When the above makes no progress, try keeping most significant 8, 12, 16, 24, 32, 48, ...
+        // When the above makes no progress, try keeping most significant 2-8, 12, 16, 24, 32, 48, ...
         // bits. Previously, we often missed disconnected ranges of acceptable values. For example,
         // for the accepted ranges [59, 228] and [125702, ∞), we'd get stuck at 125702.
         let bits = distance.bits() as usize;
