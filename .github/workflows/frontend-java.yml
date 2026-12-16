@@ -83,34 +83,6 @@ jobs:
         if: failure()
         run: python3 frontends/java/scripts/uncovered.py
 
-  # The suite on the other platforms the jars bundle an engine for.
-  test-os:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-2025"]' || '["macos-latest", "windows-2025"]') }}
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
-        with:
-          distribution: temurin
-          java-version: "25"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('frontends/java/**/pom.xml') }}
-          restore-keys: maven-${{ runner.os }}-${{ github.job }}-
-      - name: Test
-        run: just java::test
-
   # The API reference (javadoc), with doclint on.
   docs:
     name: docs

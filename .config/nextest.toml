@@ -1,0 +1,3 @@
+[[profile.default.overrides]]
+filter = 'binary(=test_find_quality) | binary(=test_ui)'
+priority = 10

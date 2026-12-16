@@ -22,6 +22,7 @@ if(HEGEL_APPROVAL_TESTS)
         GIT_TAG v.10.13.0
     )
     FetchContent_MakeAvailable(ApprovalTests)
+    set_property(TARGET ApprovalTests PROPERTY UNITY_BUILD ON)
 endif()
 
 # Interface target shared by all tests that use common/utils.h.

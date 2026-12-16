@@ -98,6 +98,7 @@ jobs:
             rust:
               - *frontend
               - '.github/workflows/frontend-rust.yml'
+              - '.config/nextest.toml'
               - 'libhegel/**'
               - 'frontends/rust/**'
             python:
@@ -444,6 +445,8 @@ jobs:
           tools: just uv cargo-nextest cargo-llvm-cov
 
       - name: Run coverage
+        env:
+          PYTHONUNBUFFERED: "1"
         run: just check-coverage
 
       - name: Auto-update coverage annotations and ratchet
@@ -478,6 +481,36 @@ jobs:
               --base main \
               --head "$BRANCH" || true
           fi
+
+  # The suite on the other platforms the jars bundle an engine for.
+  java-test-os:
+    needs: changes
+    if: needs.changes.outputs.java == 'true'
+    name: java / test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-2025"]' || '["macos-latest", "windows-2025"]') }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('frontends/java/**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-${{ github.job }}-
+      - name: Test
+        run: just java::test
 
   cpp-tsan:
     name: cpp / sanitizers (thread)
@@ -551,7 +584,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, csharp, ocaml, go, website, test-minimal-versions, coverage, nix, cpp-nix, cpp-tsan]
+    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, java-test-os, csharp, ocaml, go, website, test-minimal-versions, coverage, nix, cpp-nix, cpp-tsan]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -572,7 +605,7 @@ jobs:
     # job evaluate its condition at all when a dependency was skipped. A push
     # confined to website/ tested nothing it could release.
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event_name == 'push' && github.repository == 'hegeldev/hegel' && needs.changes.outputs.code == 'true' }}
-    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, csharp, ocaml, go, website, test-minimal-versions, coverage, nix, cpp-nix, cpp-tsan]
+    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, java-test-os, csharp, ocaml, go, website, test-minimal-versions, coverage, nix, cpp-nix, cpp-tsan]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

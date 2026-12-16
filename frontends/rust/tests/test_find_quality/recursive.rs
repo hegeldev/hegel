@@ -4,10 +4,10 @@
 //! has every opportunity to crowd out fresh generation; the target shape
 //! here needs a map, an empty key and a list value to coincide.
 
+use crate::common::utils::FindAny;
+use hegel::HealthCheck;
 use hegel::generators::{self as gs, Generator};
-use hegel::{HealthCheck, Hegel, Settings};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -35,24 +35,16 @@ fn json() -> impl Generator<Json> + Clone + 'static {
 /// Whether a seeded search of `budget` cases over `json()` generates a map
 /// whose `""` key holds a list.
 fn finds_map_with_empty_key_holding_a_list(seed: u64, budget: u64) -> bool {
-    let found = Arc::new(Mutex::new(false));
-    let sink = Arc::clone(&found);
-    let g = json();
-    Hegel::new(move |tc| {
-        let value = tc.draw_silent(&g);
-        if matches!(&value, Json::Map(m) if matches!(m.get(""), Some(Json::List(_)))) {
-            *sink.lock().unwrap() = true;
-        }
-    })
-    .settings(
-        Settings::new()
-            .test_cases(budget)
-            .seed(Some(seed))
-            .database(None)
-            .suppress_health_check(HealthCheck::all()),
+    let mut search = FindAny::new(
+        json(),
+        |value| matches!(value, Json::Map(m) if matches!(m.get(""), Some(Json::List(_)))),
     )
-    .run();
-    *found.lock().unwrap()
+    .seed(seed)
+    .max_attempts(budget);
+    for check in HealthCheck::all() {
+        search = search.suppress_health_check(check);
+    }
+    search.try_run().is_some()
 }
 
 #[test]
