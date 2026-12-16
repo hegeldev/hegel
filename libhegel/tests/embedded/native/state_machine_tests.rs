@@ -1368,6 +1368,11 @@ fn a_worker_outside_the_active_set_sits_the_round_out_without_drawing() {
     assert!(sm.next_rule(&mut ntc, 2).unwrap().is_some());
 }
 
+use crate::native::core::hooks::tests::{
+    fault_control_program, lifecycle, outside_antithesis, read_or_empty,
+    start_rollout_after_setup_complete,
+};
+
 fn hooked_machine(hooks: &[&str], lifecycle: crate::antithesis::Lifecycle) -> NativeStateMachine {
     let mut sm = NativeStateMachine::new(1, 1, 50).unwrap();
     sm.set_lifecycle(lifecycle);
@@ -1376,107 +1381,6 @@ fn hooked_machine(hooks: &[&str], lifecycle: crate::antithesis::Lifecycle) -> Na
         sm.add_hook(hook).unwrap();
     }
     sm
-}
-
-fn lifecycle(
-    output_dir: Option<&std::path::Path>,
-    fault_control: Option<&std::path::Path>,
-    rollouts_dir: &std::path::Path,
-) -> crate::antithesis::Lifecycle {
-    let output_dir = output_dir.map(|dir| dir.to_str().unwrap().to_string());
-    let fault_control = fault_control.map(|program| program.to_str().unwrap().to_string());
-    let env = move |name: &str| match name {
-        "ANTITHESIS_OUTPUT_DIR" => output_dir.clone(),
-        "ANTITHESIS_FAULT_CONTROL" => fault_control.clone(),
-        _ => None,
-    };
-    crate::antithesis::Lifecycle::from_env(
-        env,
-        rollouts_dir.to_str().unwrap(),
-        alloc::sync::Arc::new(crate::antithesis::Rollouts::default()),
-    )
-}
-
-fn outside_antithesis() -> crate::antithesis::Lifecycle {
-    lifecycle(None, None, std::path::Path::new("/unused"))
-}
-
-/// A fault-control program in `dir` that logs each flag it is run with to
-/// the returned log file. A child shell writes it, so no sibling test's
-/// fork can hold it open for writing when it runs.
-fn fault_control_program(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    let program = dir.join("fault-control");
-    let log = dir.join("faults.log");
-    let script = format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> {}", log.display());
-    let write = "printf '%s\\n' \"$2\" > \"$1\" && chmod 755 \"$1\"";
-    let args = ["-c", write, "sh", program.to_str().unwrap(), &script];
-    assert_eq!(crate::sys::process::run("/bin/sh", &args).unwrap(), 0);
-    (program, log)
-}
-
-fn read_or_empty(path: &std::path::Path) -> std::string::String {
-    std::fs::read_to_string(path).unwrap_or_default()
-}
-
-/// Touch `dir/new` once `dir/../output/sdk.jsonl` reports setup complete,
-/// as Antithesis starts the first rollout after the snapshot.
-fn start_rollout_after_setup_complete(
-    sdk_file: std::path::PathBuf,
-    rollout_file: std::path::PathBuf,
-) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
-        while !read_or_empty(&sdk_file).contains("antithesis_setup") {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        std::fs::write(&rollout_file, b"").unwrap();
-    })
-}
-
-#[test]
-fn hooks_are_handed_out_run_setup_first_then_timeline_setup() {
-    let mut sm = hooked_machine(
-        &[
-            "antithesis:timeline:setup",
-            "antithesis:run:setup",
-            "antithesis:timeline:setup",
-            "antithesis:run:setup",
-        ],
-        outside_antithesis(),
-    );
-    let mut order = Vec::new();
-    while let Some(index) = sm.next_hook().unwrap() {
-        order.push(index);
-    }
-    assert_eq!(order, [1, 3, 0, 2]);
-    assert_eq!(sm.next_hook().unwrap(), None);
-    let mut ntc = NativeTestCase::new_random(EngineRng::seeded(0)).unwrap();
-    assert_eq!(sm.start(&mut ntc).unwrap(), 1);
-}
-
-#[test]
-fn a_machine_without_hooks_has_none_to_hand_out() {
-    let mut sm = hooked_machine(&[], outside_antithesis());
-    assert_eq!(sm.next_hook().unwrap(), None);
-}
-
-#[test]
-fn an_unknown_hook_name_is_rejected_with_the_known_names() {
-    let mut sm = hooked_machine(&[], outside_antithesis());
-    let Err(EngineError::InvalidArgument(message)) = sm.add_hook("antithesis:run:setpu") else {
-        panic!("an unknown hook name was accepted");
-    };
-    assert!(message.contains("\"antithesis:run:setpu\""));
-    assert!(message.contains("antithesis:run:setup, antithesis:timeline:setup"));
-}
-
-#[test]
-fn hooks_cannot_be_added_once_they_have_begun_to_run() {
-    let mut sm = hooked_machine(&["antithesis:run:setup"], outside_antithesis());
-    sm.next_hook().unwrap();
-    assert!(matches!(
-        sm.add_hook("antithesis:run:setup"),
-        Err(EngineError::InvalidArgument(_))
-    ));
 }
 
 #[test]
@@ -1493,7 +1397,7 @@ fn a_machine_with_hooks_cannot_start_before_they_have_run() {
         Err(EngineError::InvalidArgument(_))
     ));
     assert_eq!(sm.next_hook().unwrap(), None);
-    sm.start(&mut ntc).unwrap();
+    assert_eq!(sm.start(&mut ntc).unwrap(), 1);
     assert!(matches!(
         sm.next_hook(),
         Err(EngineError::InvalidArgument(_))
@@ -1505,25 +1409,14 @@ fn a_machine_with_hooks_cannot_start_before_they_have_run() {
 }
 
 #[test]
-fn faults_are_paused_once_around_all_timeline_setup_hooks() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let (program, log) = fault_control_program(dir.path());
-    let mut sm = hooked_machine(
-        &[
-            "antithesis:timeline:setup",
-            "antithesis:run:setup",
-            "antithesis:timeline:setup",
-        ],
-        lifecycle(None, Some(&program), std::path::Path::new("/unused")),
-    );
-    assert_eq!(sm.next_hook().unwrap(), Some(1));
-    assert_eq!(read_or_empty(&log), "");
-    assert_eq!(sm.next_hook().unwrap(), Some(0));
-    assert_eq!(read_or_empty(&log), "--pause\n");
-    assert_eq!(sm.next_hook().unwrap(), Some(2));
-    assert_eq!(read_or_empty(&log), "--pause\n");
-    assert_eq!(sm.next_hook().unwrap(), None);
-    assert_eq!(read_or_empty(&log), "--pause\n--unpause\n");
+fn a_machine_without_hooks_starts_without_handing_any_out() {
+    let mut sm = hooked_machine(&[], outside_antithesis());
+    let mut ntc = NativeTestCase::new_random(EngineRng::seeded(0)).unwrap();
+    sm.start(&mut ntc).unwrap();
+    assert!(matches!(
+        sm.add_hook("antithesis:run:setup"),
+        Err(EngineError::InvalidArgument(_))
+    ));
 }
 
 #[test]
@@ -1539,95 +1432,27 @@ fn dropping_the_machine_during_a_timeline_setup_hook_unpauses_faults() {
     assert_eq!(read_or_empty(&log), "--pause\n--unpause\n");
 }
 
-#[test]
-fn a_failing_fault_control_program_fails_the_hook() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let program = dir.path().join("fault-control");
-    std::fs::write(&program, b"").unwrap();
-    let mut sm = hooked_machine(
-        &["antithesis:timeline:setup"],
-        lifecycle(None, Some(&program), std::path::Path::new("/unused")),
-    );
-    assert!(matches!(
-        sm.next_hook(),
-        Err(EngineError::InvalidArgument(_))
-    ));
-}
-
-#[test]
-fn timeline_setup_hooks_need_rollouts_inside_antithesis() {
-    let output = tempfile::TempDir::new().unwrap();
-    let mut sm = hooked_machine(
-        &["antithesis:timeline:setup"],
-        lifecycle(
-            Some(output.path()),
-            None,
-            std::path::Path::new("/no/such/rollouts/dir/for/hegel/tests"),
-        ),
-    );
-    let Err(EngineError::InvalidArgument(message)) = sm.next_hook() else {
-        panic!("timeline setup hooks ran without rollouts");
-    };
-    assert!(message.starts_with("This version of Hegel requires a newer version of Antithesis"));
-}
-
-#[test]
-fn an_unwritable_sdk_file_fails_the_hooks() {
-    let rollouts = tempfile::TempDir::new().unwrap();
-    let mut sm = hooked_machine(
-        &["antithesis:run:setup"],
-        lifecycle(
-            Some(std::path::Path::new("/no/such/output/dir/for/hegel/tests")),
-            None,
-            rollouts.path(),
-        ),
-    );
-    assert_eq!(sm.next_hook().unwrap(), Some(0));
-    assert!(matches!(
-        sm.next_hook(),
-        Err(EngineError::InvalidArgument(_))
-    ));
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn inside_antithesis_timeline_setup_waits_for_the_first_rollout() {
-    let output = tempfile::TempDir::new().unwrap();
-    let rollouts = tempfile::TempDir::new().unwrap();
-    let mut sm = hooked_machine(
-        &["antithesis:run:setup", "antithesis:timeline:setup"],
-        lifecycle(Some(output.path()), None, rollouts.path()),
-    );
-    let sdk_file = output.path().join("sdk.jsonl");
-    assert_eq!(sm.next_hook().unwrap(), Some(0));
-    assert_eq!(read_or_empty(&sdk_file), "");
-    let antithesis =
-        start_rollout_after_setup_complete(sdk_file.clone(), rollouts.path().join("new"));
-    assert_eq!(sm.next_hook().unwrap(), Some(1));
-    antithesis.join().unwrap();
-    assert_eq!(
-        read_or_empty(&sdk_file),
-        "{\"antithesis_setup\":{\"status\":\"complete\",\"details\":null}}\n"
-    );
-    assert_eq!(sm.next_hook().unwrap(), None);
-}
-
-/// The probability of every boolean draw recorded inside a re-randomize
-/// span.
-fn rerandomize_probabilities(ntc: &NativeTestCase) -> Vec<f64> {
+/// Every boolean draw recorded inside a re-randomize span, as its value and
+/// whether it was forced.
+fn rerandomize_draws(ntc: &NativeTestCase) -> Vec<(bool, bool)> {
     ntc.spans
         .iter()
         .filter(|span| span.label == crate::native::draws::LABEL_RERANDOMIZE)
-        .filter_map(|span| match &ntc.nodes[span.start].data {
-            crate::native::core::choices::ChoiceData::Boolean(choice, _) => Some(choice.p),
-            _ => None,
+        .filter_map(|span| {
+            let node = &ntc.nodes[span.start];
+            match &node.data {
+                crate::native::core::choices::ChoiceData::Boolean(_, value) => {
+                    Some((*value, node.was_forced))
+                }
+                _ => None,
+            }
         })
         .collect()
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn the_round_after_a_new_rollout_rerandomizes_with_probability_one_half() {
+fn the_round_after_a_new_rollout_always_rerandomizes() {
     let output = tempfile::TempDir::new().unwrap();
     let rollouts = tempfile::TempDir::new().unwrap();
     let rollout_file = rollouts.path().join("new");
@@ -1647,8 +1472,8 @@ fn the_round_after_a_new_rollout_rerandomizes_with_probability_one_half() {
     std::fs::write(&rollout_file, b"").unwrap();
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    assert_eq!(
-        rerandomize_probabilities(&ntc),
-        [1.0 / 50.0, 0.5, 1.0 / 50.0]
-    );
+    let draws = rerandomize_draws(&ntc);
+    let forced: Vec<bool> = draws.iter().map(|&(_, forced)| forced).collect();
+    assert_eq!(forced, [false, true, false]);
+    assert!(draws[1].0);
 }

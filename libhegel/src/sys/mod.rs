@@ -162,32 +162,30 @@ impl CloseWriteWatch {
     }
 
     /// Block until the file `name` in the directory has been closed after a
-    /// write at least once since the last call, and return how many times.
-    pub fn wait(&self, name: &str) -> Result<u64, Error> {
-        #[cfg(target_os = "linux")]
-        loop {
-            let count = self.inner.wait(name)?;
-            if count > 0 {
-                return Ok(count);
-            }
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = name;
-            Err(Error)
-        }
+    /// write since the last call, or the kernel's event queue overflowed.
+    #[cfg(target_os = "linux")]
+    pub fn wait(&self, name: &str) -> Result<(), Error> {
+        while !self.inner.wait(name)? {}
+        Ok(())
     }
 
-    /// How many times the file `name` has been closed after a write since
-    /// the last call, without blocking.
-    pub fn drain(&self, name: &str) -> Result<u64, Error> {
-        #[cfg(target_os = "linux")]
-        return self.inner.drain(name);
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = name;
-            Err(Error)
-        }
+    /// Block for a write: unsupported off Linux.
+    #[cfg(not(target_os = "linux"))]
+    pub fn wait(&self, _name: &str) -> Result<(), Error> {
+        Err(Error)
+    }
+
+    /// Whether the file `name` has been closed after a write since the last
+    /// call, or the kernel's event queue overflowed, without blocking.
+    #[cfg(target_os = "linux")]
+    pub fn drain(&self, name: &str) -> Result<bool, Error> {
+        self.inner.drain(name)
+    }
+
+    /// Check for a write: unsupported off Linux.
+    #[cfg(not(target_os = "linux"))]
+    pub fn drain(&self, _name: &str) -> Result<bool, Error> {
+        Err(Error)
     }
 }
 

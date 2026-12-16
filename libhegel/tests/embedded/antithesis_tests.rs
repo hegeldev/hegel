@@ -370,11 +370,11 @@ fn touch(path: &std::path::Path) {
 
 #[test]
 fn the_lifecycle_does_nothing_outside_antithesis() {
-    let lifecycle = lifecycle_in(None, "/no/such/rollouts/dir/for/hegel/tests");
+    let mut lifecycle = lifecycle_in(None, "/no/such/rollouts/dir/for/hegel/tests");
     lifecycle.prepare(true).unwrap();
     lifecycle.setup_complete().unwrap();
     lifecycle.wait_for_first_rollout().unwrap();
-    assert_eq!(lifecycle.rollouts_seen(), 0);
+    assert!(!lifecycle.take_rerandomize());
 }
 
 #[test]
@@ -385,7 +385,9 @@ fn timeline_hooks_need_the_rollouts_directory_inside_antithesis() {
         "/no/such/rollouts/dir/for/hegel/tests",
     );
     let message = lifecycle.prepare(true).unwrap_err();
-    assert!(message.starts_with("This version of Hegel requires a newer version of Antithesis"));
+    assert!(message.starts_with(
+        "Hegel's antithesis:timeline:setup hooks require Antithesis version 70 or newer"
+    ));
     assert!(message.contains("/no/such/rollouts/dir/for/hegel/tests"));
     assert!(message.contains(ROLLOUTS_MIN_ANTITHESIS_VERSION));
 }
@@ -393,13 +395,13 @@ fn timeline_hooks_need_the_rollouts_directory_inside_antithesis() {
 #[test]
 fn without_timeline_hooks_a_missing_rollouts_directory_watches_nothing() {
     let output = tempfile::TempDir::new().unwrap();
-    let lifecycle = lifecycle_in(
+    let mut lifecycle = lifecycle_in(
         Some(output.path().to_str().unwrap()),
         "/no/such/rollouts/dir/for/hegel/tests",
     );
     lifecycle.prepare(false).unwrap();
     lifecycle.wait_for_first_rollout().unwrap();
-    assert_eq!(lifecycle.rollouts_seen(), 0);
+    assert!(!lifecycle.take_rerandomize());
 }
 
 #[test]
@@ -430,18 +432,18 @@ fn a_directory_that_cannot_be_watched_is_an_error() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn the_first_rollout_ends_the_wait_and_later_ones_are_counted() {
+fn the_first_rollout_ends_the_wait_and_later_ones_queue_a_rerandomize() {
     let output = tempfile::TempDir::new().unwrap();
     let rollouts = tempfile::TempDir::new().unwrap();
     let file = rollouts.path().join(ROLLOUT_FILE);
     touch(&file);
-    let lifecycle = lifecycle_in(
+    let mut lifecycle = lifecycle_in(
         Some(output.path().to_str().unwrap()),
         rollouts.path().to_str().unwrap(),
     );
     lifecycle.prepare(true).unwrap();
     lifecycle.prepare(true).unwrap();
-    assert_eq!(lifecycle.rollouts_seen(), 0);
+    assert!(!lifecycle.take_rerandomize());
 
     let toucher = {
         let file = file.clone();
@@ -454,24 +456,19 @@ fn the_first_rollout_ends_the_wait_and_later_ones_are_counted() {
     };
     lifecycle.wait_for_first_rollout().unwrap();
     toucher.join().unwrap();
-    assert_eq!(lifecycle.rollouts_seen(), 1);
+    assert!(lifecycle.take_rerandomize());
+    assert!(!lifecycle.take_rerandomize());
 
     lifecycle.wait_for_first_rollout().unwrap();
     std::fs::read(&file).unwrap();
-    assert_eq!(
-        lifecycle.rollouts_seen(),
-        1,
+    assert!(
+        !lifecycle.take_rerandomize(),
         "reading the file is not a rollout"
     );
     touch(&file);
-    assert_eq!(lifecycle.rollouts_seen(), 2);
     touch(&file);
-    touch(&file);
-    assert_eq!(
-        lifecycle.rollouts_seen(),
-        3,
-        "the kernel merges identical events queued back to back"
-    );
+    assert!(lifecycle.take_rerandomize());
+    assert!(!lifecycle.take_rerandomize());
 }
 
 #[cfg(unix)]

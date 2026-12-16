@@ -47,58 +47,9 @@ const MAX_ROUND_RULES: i64 = 5;
 /// can remove a re-randomization. The first round draws it too, although
 /// `start` has only just drawn the settings, so that every round has the
 /// same shape and deleting the first round's choices leaves the next round
-/// aligned.
+/// aligned. The first round after Antithesis starts a new rollout forces
+/// the redraw, so every branch of a timeline explores new settings.
 const P_RERANDOMIZE: f64 = 1.0 / 50.0;
-
-/// Probability of the same redraw on the first round after Antithesis
-/// starts a new rollout (branches the timeline). The fuzzer, which supplies
-/// the draw, then decides whether the branch keeps the swarm settings that
-/// led to its starting state or explores new ones.
-const P_RERANDOMIZE_AFTER_ROLLOUT: f64 = 0.5;
-
-/// The hooks a state machine may declare callbacks for, by name.
-pub const HOOK_NAMES: [&str; 2] = [Hook::RunSetup.name(), Hook::TimelineSetup.name()];
-
-/// A point in a state machine's lifecycle at which its declared callbacks
-/// run, in declaration order, before the machine starts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Hook {
-    /// Run setup: before Antithesis snapshots the system. Hegel reports
-    /// setup complete to Antithesis once these have run.
-    RunSetup,
-    /// Timeline setup: once Antithesis has started the first rollout, so
-    /// every timeline runs these afresh. They run with faults paused.
-    TimelineSetup,
-}
-
-impl Hook {
-    const fn name(self) -> &'static str {
-        match self {
-            Hook::RunSetup => "antithesis:run:setup",
-            Hook::TimelineSetup => "antithesis:timeline:setup",
-        }
-    }
-
-    fn parse(name: &str) -> Option<Hook> {
-        [Hook::RunSetup, Hook::TimelineSetup]
-            .into_iter()
-            .find(|hook| hook.name() == name)
-    }
-}
-
-/// How far [`NativeStateMachine::next_hook`] has got through the declared
-/// hooks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HookPhase {
-    /// No hook handed out yet.
-    Pending,
-    /// Handing out run setup hooks; the next candidate index.
-    RunSetup(usize),
-    /// Handing out timeline setup hooks; the next candidate index.
-    TimelineSetup(usize),
-    /// Every hook handed out.
-    Done,
-}
 
 /// Probability that [`draw_concurrency`] draws `max_value` outright rather
 /// than a uniform level in `[min_value, max_value]`.
@@ -329,16 +280,10 @@ pub struct NativeStateMachine {
     /// budget.
     rounds_rejected: i64,
     workers: Vec<WorkerState>,
-    /// Per declared hook, in declaration order: which hook it is for.
-    hooks: Vec<Hook>,
-    hook_phase: HookPhase,
-    /// Whether fault injection is paused for the timeline setup hooks.
-    faults_paused: bool,
+    hooks: super::hooks::Hooks,
     /// The Antithesis side of the hooks and of re-randomizing on new
     /// rollouts.
     lifecycle: crate::antithesis::Lifecycle,
-    /// The rollouts the lifecycle had seen at the previous round.
-    rollouts_seen: u64,
 }
 
 impl NativeStateMachine {
@@ -376,11 +321,8 @@ impl NativeStateMachine {
             rounds_started: 0,
             rounds_rejected: 0,
             workers: Vec::new(),
-            hooks: Vec::new(),
-            hook_phase: HookPhase::Pending,
-            faults_paused: false,
+            hooks: super::hooks::Hooks::new(),
             lifecycle: crate::antithesis::Lifecycle::from_process(),
-            rollouts_seen: 0,
         })
     }
 
@@ -390,103 +332,27 @@ impl NativeStateMachine {
         self.lifecycle = lifecycle;
     }
 
-    /// Declare a callback for the hook `name` (one of [`HOOK_NAMES`]): its
-    /// index is the number of hooks declared before it.
+    /// Declare a callback for the hook `name`; see [`super::hooks::Hooks::add`].
     /// [`Self::next_hook`] hands the callbacks out.
-    ///
-    /// Errors with `InvalidArgument` for an unknown hook name, or once
-    /// [`Self::next_hook`] or [`Self::start`] has run.
     pub fn add_hook(&mut self, name: &str) -> Result<(), EngineError> {
-        if self.started || self.hook_phase != HookPhase::Pending {
+        if self.started {
             return Err(EngineError::InvalidArgument(format!(
-                "state machine hook {name:?} added after the machine's hooks began to run"
+                "state machine hook {name:?} added after the machine was started"
             )));
         }
-        let Some(hook) = Hook::parse(name) else {
-            return Err(EngineError::InvalidArgument(format!(
-                "unknown state machine hook {name:?}; the hooks are {}",
-                HOOK_NAMES.join(", ")
-            )));
-        };
-        self.hooks.push(hook);
-        Ok(())
+        self.hooks.add(name)
     }
 
     /// The index of the next declared callback to run, or `None` once every
-    /// one has run and the machine may [`Self::start`]. Draws nothing.
-    ///
-    /// The run setup callbacks come first, in declaration order. Inside
-    /// Antithesis the first call starts watching for rollouts (and fails
-    /// when timeline setup callbacks are declared but this Antithesis does
-    /// not provide rollouts), and once the run setup callbacks have run
-    /// Hegel reports setup complete and blocks until Antithesis starts the
-    /// first rollout. The timeline setup callbacks follow, in declaration
-    /// order, with fault injection paused from before the first until the
-    /// call after the last. Outside Antithesis the callbacks run back to back. A machine
-    /// that declares no hooks does nothing here.
+    /// one has run and the machine may [`Self::start`]; see
+    /// [`super::hooks::Hooks::next`]. Draws nothing.
     pub fn next_hook(&mut self) -> Result<Option<i64>, EngineError> {
         if self.started {
             return Err(EngineError::InvalidArgument(
                 "state machine hooks requested after the machine was started".to_string(),
             ));
         }
-        loop {
-            match self.hook_phase {
-                HookPhase::Pending if self.hooks.is_empty() => self.hook_phase = HookPhase::Done,
-                HookPhase::Pending => {
-                    let timeline_hooks = self.hooks.contains(&Hook::TimelineSetup);
-                    self.lifecycle
-                        .prepare(timeline_hooks)
-                        .map_err(EngineError::InvalidArgument)?;
-                    self.hook_phase = HookPhase::RunSetup(0);
-                }
-                HookPhase::RunSetup(from) => match self.next_declared(Hook::RunSetup, from) {
-                    Some(index) => {
-                        self.hook_phase = HookPhase::RunSetup(index + 1);
-                        return Ok(Some(index as i64));
-                    }
-                    None => {
-                        self.lifecycle
-                            .setup_complete()
-                            .map_err(EngineError::InvalidArgument)?;
-                        self.lifecycle
-                            .wait_for_first_rollout()
-                            .map_err(EngineError::InvalidArgument)?;
-                        if self.hooks.contains(&Hook::TimelineSetup) {
-                            self.lifecycle
-                                .pause_faults()
-                                .map_err(EngineError::InvalidArgument)?;
-                            self.faults_paused = true;
-                        }
-                        self.hook_phase = HookPhase::TimelineSetup(0);
-                    }
-                },
-                HookPhase::TimelineSetup(from) => {
-                    match self.next_declared(Hook::TimelineSetup, from) {
-                        Some(index) => {
-                            self.hook_phase = HookPhase::TimelineSetup(index + 1);
-                            return Ok(Some(index as i64));
-                        }
-                        None => {
-                            if self.faults_paused {
-                                self.faults_paused = false;
-                                self.lifecycle
-                                    .unpause_faults()
-                                    .map_err(EngineError::InvalidArgument)?;
-                            }
-                            self.hook_phase = HookPhase::Done;
-                        }
-                    }
-                }
-                HookPhase::Done => return Ok(None),
-            }
-        }
-    }
-
-    /// The index of the first callback for `hook` declared at `from` or
-    /// later.
-    fn next_declared(&self, hook: Hook, from: usize) -> Option<usize> {
-        (from..self.hooks.len()).find(|&index| self.hooks[index] == hook)
+        self.hooks.next(&self.lifecycle)
     }
 
     /// Declare the next rule: its index is the number of rules declared
@@ -574,7 +440,7 @@ impl NativeStateMachine {
             !self.rule_weights.is_empty(),
             "Stateful testing: there must be at least one rule"
         );
-        if !self.hooks.is_empty() && self.hook_phase != HookPhase::Done {
+        if !self.hooks.finished() {
             return Err(EngineError::InvalidArgument(
                 "state machine started before its hooks ran: call next_hook until it reports \
                  that every hook has run"
@@ -600,7 +466,7 @@ impl NativeStateMachine {
         self.workers = workers;
         self.concurrency = concurrency;
         self.started = true;
-        self.rollouts_seen = self.lifecycle.rollouts_seen();
+        self.lifecycle.take_rerandomize();
         Ok(self.max_concurrency)
     }
 
@@ -682,15 +548,9 @@ impl NativeStateMachine {
         if !ntc.weighted_precise(P_CONTINUE, forced)? {
             return Ok(None);
         }
-        let rollouts_seen = self.lifecycle.rollouts_seen();
-        let p_rerandomize = if rollouts_seen == self.rollouts_seen {
-            P_RERANDOMIZE
-        } else {
-            P_RERANDOMIZE_AFTER_ROLLOUT
-        };
-        self.rollouts_seen = rollouts_seen;
+        let forced = self.lifecycle.take_rerandomize().then_some(true);
         draws::spanned(ntc, draws::LABEL_RERANDOMIZE, |ntc| {
-            if ntc.weighted(p_rerandomize, None)? {
+            if ntc.weighted(P_RERANDOMIZE, forced)? {
                 self.rerandomize(ntc)?;
             }
             Ok(())
@@ -923,9 +783,7 @@ impl Drop for NativeStateMachine {
     /// Resume fault injection when the machine goes away in the middle of a
     /// timeline setup callback, such as one that failed.
     fn drop(&mut self) {
-        if self.faults_paused {
-            let _ = self.lifecycle.unpause_faults();
-        }
+        self.hooks.abandon(&self.lifecycle);
     }
 }
 

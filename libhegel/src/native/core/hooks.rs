@@ -1,0 +1,148 @@
+use alloc::format;
+use alloc::vec::Vec;
+
+use super::choices::EngineError;
+use crate::antithesis::Lifecycle;
+
+/// Run setup: before Antithesis snapshots the system. Hegel reports setup
+/// complete to Antithesis once these callbacks have run.
+pub const RUN_SETUP: &str = "antithesis:run:setup";
+
+/// Timeline setup: once Antithesis has started the first rollout, so every
+/// timeline runs these callbacks afresh, with faults paused.
+pub const TIMELINE_SETUP: &str = "antithesis:timeline:setup";
+
+/// The hooks a state machine may declare callbacks for, by name.
+pub const HOOK_NAMES: [&str; 2] = [RUN_SETUP, TIMELINE_SETUP];
+
+/// How far [`Hooks::next`] has got through the declared callbacks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Callbacks are still being declared.
+    Declaring,
+    /// Handing out run setup callbacks; the position of the next.
+    RunSetup(usize),
+    /// Handing out timeline setup callbacks; the position of the next.
+    TimelineSetup(usize),
+    /// Every callback handed out.
+    Done,
+}
+
+/// A state machine's hook callbacks, and the Antithesis lifecycle steps
+/// between them.
+#[derive(Debug)]
+pub(crate) struct Hooks {
+    /// The declaration indices of the run setup callbacks, in order.
+    run_setup: Vec<i64>,
+    /// The declaration indices of the timeline setup callbacks, in order.
+    timeline_setup: Vec<i64>,
+    phase: Phase,
+    /// Whether fault injection is paused for the timeline setup callbacks.
+    faults_paused: bool,
+}
+
+impl Hooks {
+    pub(crate) fn new() -> Hooks {
+        Hooks {
+            run_setup: Vec::new(),
+            timeline_setup: Vec::new(),
+            phase: Phase::Declaring,
+            faults_paused: false,
+        }
+    }
+
+    /// Declare a callback for the hook `name` (one of [`HOOK_NAMES`]): its
+    /// index is the number of callbacks declared before it.
+    ///
+    /// Errors with `InvalidArgument` for an unknown hook name, or once
+    /// [`Self::next`] has run.
+    pub(crate) fn add(&mut self, name: &str) -> Result<(), EngineError> {
+        if self.phase != Phase::Declaring {
+            return Err(EngineError::InvalidArgument(format!(
+                "state machine hook {name:?} added after the machine's hooks began to run"
+            )));
+        }
+        let index = (self.run_setup.len() + self.timeline_setup.len()) as i64;
+        match name {
+            RUN_SETUP => self.run_setup.push(index),
+            TIMELINE_SETUP => self.timeline_setup.push(index),
+            _ => {
+                return Err(EngineError::InvalidArgument(format!(
+                    "unknown state machine hook {name:?}; the hooks are {}",
+                    HOOK_NAMES.join(", ")
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether every declared callback has been handed out, so the machine
+    /// may start. True for a machine that declares none.
+    pub(crate) fn finished(&self) -> bool {
+        self.phase == Phase::Done || (self.run_setup.is_empty() && self.timeline_setup.is_empty())
+    }
+
+    /// The index of the next callback to run, or `None` once every one has
+    /// run.
+    ///
+    /// The run setup callbacks come first, in declaration order. Inside
+    /// Antithesis the first call starts watching for rollouts (and fails
+    /// when timeline setup callbacks are declared but this Antithesis does
+    /// not provide rollouts), and once the run setup callbacks have run it
+    /// reports setup complete and blocks until Antithesis starts the first
+    /// rollout. The timeline setup callbacks follow, in declaration order,
+    /// with fault injection paused from before the first until the call
+    /// after the last. Outside Antithesis the callbacks run back to back.
+    pub(crate) fn next(&mut self, lifecycle: &Lifecycle) -> Result<Option<i64>, EngineError> {
+        let fail = EngineError::InvalidArgument;
+        loop {
+            match self.phase {
+                Phase::Declaring if self.finished() => self.phase = Phase::Done,
+                Phase::Declaring => {
+                    lifecycle
+                        .prepare(!self.timeline_setup.is_empty())
+                        .map_err(fail)?;
+                    self.phase = Phase::RunSetup(0);
+                }
+                Phase::RunSetup(next) if next < self.run_setup.len() => {
+                    self.phase = Phase::RunSetup(next + 1);
+                    return Ok(Some(self.run_setup[next]));
+                }
+                Phase::RunSetup(_) => {
+                    lifecycle.setup_complete().map_err(fail)?;
+                    lifecycle.wait_for_first_rollout().map_err(fail)?;
+                    if !self.timeline_setup.is_empty() {
+                        lifecycle.pause_faults().map_err(fail)?;
+                        self.faults_paused = true;
+                    }
+                    self.phase = Phase::TimelineSetup(0);
+                }
+                Phase::TimelineSetup(next) if next < self.timeline_setup.len() => {
+                    self.phase = Phase::TimelineSetup(next + 1);
+                    return Ok(Some(self.timeline_setup[next]));
+                }
+                Phase::TimelineSetup(_) => {
+                    if self.faults_paused {
+                        self.faults_paused = false;
+                        lifecycle.unpause_faults().map_err(fail)?;
+                    }
+                    self.phase = Phase::Done;
+                }
+                Phase::Done => return Ok(None),
+            }
+        }
+    }
+
+    /// Resume fault injection if a timeline setup callback was abandoned
+    /// with faults paused, such as one that failed.
+    pub(crate) fn abandon(&mut self, lifecycle: &Lifecycle) {
+        if self.faults_paused {
+            self.faults_paused = false;
+            let _ = lifecycle.unpause_faults();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/embedded/native/hooks_tests.rs"]
+pub(crate) mod tests;

@@ -50,8 +50,9 @@ fn single_group_machine(tc: &TestCase, rules: &[&str], concurrency: i64) -> Stat
             groups: vec![0],
         })
         .collect();
-    let machine = declare_machine(tc, &specs, &[], &[], concurrency, concurrency, 50);
-    assert_eq!(start_machine(tc, &machine), concurrency);
+    let (machine, level) =
+        register_machine(tc, &mut (), &specs, &[], &[], concurrency, concurrency, 50);
+    assert_eq!(level, concurrency);
     machine
 }
 
@@ -339,8 +340,7 @@ fn machine_next_group_reports_an_exhausted_budget_as_overrun() {
             groups: vec![1],
         },
     ];
-    let machine = declare_machine(&tc, &specs, &[], &[], 1, 1, 50);
-    start_machine(&tc, &machine);
+    let (machine, _) = register_machine(&tc, &mut (), &specs, &[], &[], 1, 1, 50);
     let exhausted = with_test_context(|| {
         catch_unwind(AssertUnwindSafe(|| {
             loop {

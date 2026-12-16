@@ -1644,7 +1644,7 @@ fn a_failing_hook_fails_the_test_case_and_names_the_hook() {
             .settings(Settings::new().database(None))
             .run();
     });
-    let payload = result.expect_err("a failing hook must fail the run");
+    let payload = result.unwrap_err();
     assert_matches_regex(&panic_message(&payload), "cannot connect to port");
     let text = lines.join("\n");
     assert!(
@@ -1674,8 +1674,8 @@ impl hegel::stateful::ConcurrentStateMachine for UnknownHook {
         Vec::new()
     }
 
-    fn hooks(&self) -> Vec<hegel::stateful::ConcurrentHook<Self>> {
-        vec![hegel::stateful::ConcurrentHook::new(
+    fn hooks(&self) -> Vec<hegel::stateful::Hook<Self>> {
+        vec![hegel::stateful::Hook::new(
             "antithesis:run:teardown",
             "teardown",
             |_: &mut Self, _| {},
@@ -1690,7 +1690,7 @@ fn the_engine_rejects_an_unknown_hook() {
             .settings(Settings::new().database(None).verbosity(Verbosity::Quiet))
             .run();
     });
-    let payload = result.expect_err("an unknown hook cannot run");
+    let payload = result.unwrap_err();
     assert_matches_regex(
         &panic_message(&payload),
         "unknown state machine hook \"antithesis:run:teardown\"",

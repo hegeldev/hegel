@@ -16,7 +16,7 @@ fn is_hook(a: &Attribute) -> bool {
     a.path().is_ident("hook")
 }
 
-/// The hooks a concurrent state machine may declare callbacks for, as
+/// The hooks a state machine may declare callbacks for, as
 /// `hegel::stateful::hooks` names them. The engine checks the name again
 /// when the machine runs.
 const HOOK_NAMES: [&str; 2] = ["antithesis:run:setup", "antithesis:timeline:setup"];
@@ -43,13 +43,13 @@ fn hook_name(attr: &Attribute) -> syn::Result<syn::LitStr> {
     Ok(name)
 }
 
-/// The `ConcurrentHook` entry for one `#[hook]` method.
+/// The `Hook` entry for one `#[hook]` method.
 fn hook_entry(name: &syn::Ident, hook: &syn::LitStr, attrs: &[Attribute]) -> TokenStream {
     let name_str = name.to_string();
     let attrs = attrs.iter().filter(|a| !a.path().is_ident("doc"));
     quote! {
         #(#attrs)*
-        ::hegel::stateful::ConcurrentHook::new(
+        ::hegel::stateful::Hook::new(
             #hook,
             #name_str,
             |__hegel_machine: &mut Self, __hegel_tc: ::hegel::TestCase| {
@@ -57,6 +57,33 @@ fn hook_entry(name: &syn::Ident, hook: &syn::LitStr, attrs: &[Attribute]) -> Tok
             },
         )
     }
+}
+
+/// Check a `#[hook]` method, rewrite its draws, and build its `Hook` entry.
+/// A hook may not also be a rule or an invariant, and must borrow `self`.
+fn hook_method(
+    method: &mut syn::ImplItemFn,
+    attr: &Attribute,
+    rule_or_invariant: bool,
+) -> syn::Result<TokenStream> {
+    if rule_or_invariant {
+        return Err(syn::Error::new_spanned(
+            &method.sig,
+            "a #[hook] method cannot also be a #[rule] or an #[invariant]",
+        ));
+    }
+    let borrows_self = method.sig.receiver().is_some_and(|receiver| {
+        receiver.reference.is_some() || matches!(&*receiver.ty, syn::Type::Reference(_))
+    });
+    if !borrows_self {
+        return Err(syn::Error::new_spanned(
+            &method.sig,
+            "#[hook] methods must take `&self` or `&mut self`",
+        ));
+    }
+    let hook = hook_name(attr)?;
+    rewrite_method_draws(method);
+    Ok(hook_entry(&method.sig.ident, &hook, &method.attrs))
 }
 
 /// Rewrite `tc.draw` / `tc.target` calls in a rule or invariant body, the
@@ -345,29 +372,14 @@ pub fn expand_concurrent_state_machine(mut block: ItemImpl) -> TokenStream {
                 .retain(|a| !is_rule(a) && !is_invariant(a) && !is_hook(a));
 
             if let Some(attr) = hook_attr {
-                if rule_attr.is_some() || invariant_attr.is_some() {
-                    return syn::Error::new_spanned(
-                        &method.sig,
-                        "a #[hook] method cannot also be a #[rule] or an #[invariant]",
-                    )
-                    .to_compile_error();
-                }
-                let borrows_self = method.sig.receiver().is_some_and(|receiver| {
-                    receiver.reference.is_some() || matches!(&*receiver.ty, syn::Type::Reference(_))
-                });
-                if !borrows_self {
-                    return syn::Error::new_spanned(
-                        &method.sig,
-                        "#[hook] methods must take `&self` or `&mut self`",
-                    )
-                    .to_compile_error();
-                }
-                let hook = match hook_name(&attr) {
-                    Ok(hook) => hook,
+                match hook_method(
+                    method,
+                    &attr,
+                    rule_attr.is_some() || invariant_attr.is_some(),
+                ) {
+                    Ok(entry) => hooks.push(entry),
                     Err(e) => return e.to_compile_error(),
-                };
-                rewrite_method_draws(method);
-                hooks.push(hook_entry(&method.sig.ident, &hook, &method.attrs));
+                }
                 continue;
             }
 
@@ -435,7 +447,7 @@ pub fn expand_concurrent_state_machine(mut block: ItemImpl) -> TokenStream {
             fn invariants(&self) -> ::std::vec::Vec<::hegel::stateful::ConcurrentInvariant<Self>> {
                 ::std::vec![ #( #invariant_entries ),* ]
             }
-            fn hooks(&self) -> ::std::vec::Vec<::hegel::stateful::ConcurrentHook<Self>> {
+            fn hooks(&self) -> ::std::vec::Vec<::hegel::stateful::Hook<Self>> {
                 ::std::vec![ #( #hooks ),* ]
             }
         }
@@ -445,6 +457,7 @@ pub fn expand_concurrent_state_machine(mut block: ItemImpl) -> TokenStream {
 pub fn expand_state_machine(mut block: ItemImpl) -> TokenStream {
     let mut rules = Vec::new();
     let mut invariants = Vec::new();
+    let mut hooks = Vec::new();
 
     for item in &mut block.items {
         if let ImplItem::Fn(method) = item {
@@ -452,13 +465,20 @@ pub fn expand_state_machine(mut block: ItemImpl) -> TokenStream {
             let has_rule = rule_attr.is_some();
             let invariant_attr = method.attrs.iter().find(|a| is_invariant(a)).cloned();
             let has_invariant = invariant_attr.is_some();
-            method.attrs.retain(|a| !is_rule(a) && !is_invariant(a));
-            if let Some(attr) = method.attrs.iter().find(|a| is_hook(a)) {
-                return syn::Error::new_spanned(
-                    attr,
-                    "#[hook] is only supported in a #[hegel::concurrent_state_machine]",
-                )
-                .to_compile_error();
+            let hook_attr = method.attrs.iter().find(|a| is_hook(a)).cloned();
+            method
+                .attrs
+                .retain(|a| !is_rule(a) && !is_invariant(a) && !is_hook(a));
+            if let Some(attr) = hook_attr {
+                match hook_method(
+                    method,
+                    &attr,
+                    rule_attr.is_some() || invariant_attr.is_some(),
+                ) {
+                    Ok(entry) => hooks.push(entry),
+                    Err(e) => return e.to_compile_error(),
+                }
+                continue;
             }
 
             // Rules and invariants are applied through a `&mut M` handle, so
@@ -521,6 +541,9 @@ pub fn expand_state_machine(mut block: ItemImpl) -> TokenStream {
             }
             fn invariants(&self) -> ::std::vec::Vec<::hegel::stateful::Invariant<Self>> {
                 ::std::vec![ #( #invariant_entries ),* ]
+            }
+            fn hooks(&self) -> ::std::vec::Vec<::hegel::stateful::Hook<Self>> {
+                ::std::vec![ #( #hooks ),* ]
             }
         }
     }

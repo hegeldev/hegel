@@ -1579,3 +1579,62 @@ mod weights {
         }
     }
 }
+
+mod hooks {
+    use hegel::generators as gs;
+    use hegel::stateful::machine;
+    use hegel::{Hegel, Settings, TestCase};
+    use std::sync::{Arc, Mutex};
+
+    struct Seeded {
+        log: Arc<Mutex<Vec<String>>>,
+        seed: i64,
+    }
+
+    #[hegel::state_machine]
+    impl Seeded {
+        #[hook("antithesis:timeline:setup")]
+        fn reseed(&mut self, tc: TestCase) {
+            self.seed = tc.draw(gs::integers::<i64>().min_value(1));
+            self.log.lock().unwrap().push("reseed".to_string());
+        }
+
+        #[hook("antithesis:run:setup")]
+        fn connect(&mut self, _: TestCase) {
+            self.log.lock().unwrap().push("connect".to_string());
+        }
+
+        #[rule]
+        fn step(&mut self, _: TestCase) {
+            assert!(self.seed > 0);
+        }
+
+        #[invariant]
+        fn seeded(&mut self, _: TestCase) {
+            assert!(self.seed > 0);
+            self.log.lock().unwrap().push("invariant".to_string());
+        }
+    }
+
+    #[test]
+    fn sequential_hooks_run_in_order_before_the_initial_invariants() {
+        let logs: Arc<Mutex<Vec<Vec<String>>>> = Arc::new(Mutex::new(Vec::new()));
+        let logs_in = Arc::clone(&logs);
+        Hegel::new(move |tc: TestCase| {
+            let log = Arc::new(Mutex::new(Vec::new()));
+            machine(Seeded {
+                log: Arc::clone(&log),
+                seed: 0,
+            })
+            .run(tc);
+            logs_in.lock().unwrap().push(log.lock().unwrap().clone());
+        })
+        .settings(Settings::new().test_cases(10).database(None))
+        .run();
+        let logs = logs.lock().unwrap();
+        assert!(!logs.is_empty());
+        for log in logs.iter() {
+            assert_eq!(log[..3], ["connect", "reseed", "invariant"]);
+        }
+    }
+}

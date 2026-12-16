@@ -307,7 +307,7 @@ const ROLLOUTS_DIR: &str = "/opt/antithesis/rollouts";
 const ROLLOUT_FILE: &str = "new";
 
 /// The first Antithesis release that provides [`ROLLOUTS_DIR`].
-const ROLLOUTS_MIN_ANTITHESIS_VERSION: &str = "TBD";
+const ROLLOUTS_MIN_ANTITHESIS_VERSION: &str = "70";
 
 /// The lifecycle event telling Antithesis that run setup is over, so it
 /// may snapshot the system and start timelines from it.
@@ -317,8 +317,7 @@ const SETUP_COMPLETE_LINE: &str =
 /// The rollouts this process has seen, shared by every state machine in it.
 static PROCESS_ROLLOUTS: Lazy<Arc<Rollouts>> = Lazy::new(|| Arc::new(Rollouts::default()));
 
-/// A watch on the rollout file, armed once, and how many rollouts it has
-/// reported.
+/// A watch on the rollout file, armed once, and its generation.
 pub(crate) struct Rollouts {
     state: Mutex<RolloutState>,
 }
@@ -335,7 +334,7 @@ impl Default for Rollouts {
 struct RolloutState {
     watch: Option<crate::sys::CloseWriteWatch>,
     dir: String,
-    seen: u64,
+    generation: u64,
 }
 
 /// The message for a failure to watch, or read the watch on, `dir`.
@@ -359,29 +358,31 @@ impl Rollouts {
     /// nothing is watching.
     fn wait_for_first(&self) -> Result<(), String> {
         let mut state = self.state.lock();
-        if state.seen > 0 {
+        if state.generation > 0 {
             return Ok(());
         }
         let Some(watch) = &state.watch else {
             return Ok(());
         };
-        let count = watch.wait(ROLLOUT_FILE).map_err(watch_failed(&state.dir))?;
-        state.seen += count;
+        watch.wait(ROLLOUT_FILE).map_err(watch_failed(&state.dir))?;
+        state.generation += 1;
         Ok(())
     }
 
-    /// The number of rollouts seen so far, counting any that have started
-    /// since the last call. Rollouts that start back to back between two
-    /// calls may count as one, because the kernel merges identical queued
-    /// events: callers only ask whether the count has changed.
-    fn seen(&self) -> u64 {
+    /// A number that changes whenever a rollout has started since the last
+    /// call. It is not a count of rollouts: the kernel merges identical
+    /// queued events, so rollouts that start between two calls advance it
+    /// once.
+    fn generation(&self) -> u64 {
         let mut state = self.state.lock();
-        let count = match &state.watch {
-            Some(watch) => watch.drain(ROLLOUT_FILE).unwrap_or(0),
-            None => 0,
-        };
-        state.seen += count;
-        state.seen
+        let rolled_out = state
+            .watch
+            .as_ref()
+            .is_some_and(|watch| watch.drain(ROLLOUT_FILE).unwrap_or(false));
+        if rolled_out {
+            state.generation += 1;
+        }
+        state.generation
     }
 }
 
@@ -395,6 +396,7 @@ pub(crate) struct Lifecycle {
     fault_control: Option<String>,
     rollouts_dir: String,
     rollouts: Arc<Rollouts>,
+    generation_seen: u64,
 }
 
 impl Lifecycle {
@@ -415,6 +417,7 @@ impl Lifecycle {
             fault_control: env(FAULT_CONTROL_VAR),
             rollouts_dir: rollouts_dir.to_string(),
             rollouts,
+            generation_seen: 0,
         }
     }
 
@@ -428,11 +431,10 @@ impl Lifecycle {
         if !self.rollouts_available() {
             if timeline_hooks {
                 return Err(format!(
-                    "This version of Hegel requires a newer version of Antithesis: \
-                     antithesis:timeline:setup hooks need {}, which Antithesis provides \
-                     from version {ROLLOUTS_MIN_ANTITHESIS_VERSION}. Upgrade Antithesis, or \
-                     remove the antithesis:timeline:setup hooks to run the state machine \
-                     without per-timeline setup.",
+                    "Hegel's antithesis:timeline:setup hooks require Antithesis version \
+                     {ROLLOUTS_MIN_ANTITHESIS_VERSION} or newer, which provides {}. Upgrade \
+                     Antithesis, or remove the antithesis:timeline:setup hooks to run the \
+                     state machine without per-timeline setup.",
                     self.rollouts_dir
                 ));
             }
@@ -468,9 +470,13 @@ impl Lifecycle {
         self.rollouts.wait_for_first()
     }
 
-    /// The number of rollouts this process has seen.
-    pub(crate) fn rollouts_seen(&self) -> u64 {
-        self.rollouts.seen()
+    /// Whether a rollout has started since the last call, so the machine
+    /// should re-randomize. The first call reports any rollout seen so far.
+    pub(crate) fn take_rerandomize(&mut self) -> bool {
+        let generation = self.rollouts.generation();
+        let changed = generation != self.generation_seen;
+        self.generation_seen = generation;
+        changed
     }
 
     /// Ask Antithesis to stop injecting faults; see [`pause_faults`].

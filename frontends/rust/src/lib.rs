@@ -579,6 +579,10 @@ pub use hegel_macros::rewrite_draws;
 
 /// Derive a [`StateMachine`](crate::stateful::StateMachine) implementation from an `impl` block.
 ///
+/// Methods annotated `#[rule]` become rules, `#[invariant]` invariants, and
+/// `#[hook("antithesis:run:setup")]` or `#[hook("antithesis:timeline:setup")]`
+/// callbacks for those [`hooks`](crate::stateful::hooks).
+///
 /// See the [`stateful`] module docs for more information.
 pub use hegel_macros::state_machine;
 

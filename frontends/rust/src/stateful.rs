@@ -147,13 +147,14 @@
 //! }
 //! ```
 //!
-//! ## Hooks
+//! # Hooks
 //!
-//! A concurrent state machine can also declare callbacks for its
+//! Either kind of state machine can also declare callbacks for its
 //! [`hooks`], with `#[hook("antithesis:run:setup")]` and
-//! `#[hook("antithesis:timeline:setup")]`. They run on the main thread,
-//! with `&mut self`, before the machine starts: the run setup callbacks
-//! first, then the timeline setup callbacks, each in declaration order.
+//! `#[hook("antithesis:timeline:setup")]`. They run with `&mut self`
+//! before the machine starts (for a concurrent machine, on the main thread
+//! before any worker): the run setup callbacks first, then the timeline
+//! setup callbacks, each in declaration order.
 //! Inside [Antithesis](https://antithesis.com/), Hegel reports setup
 //! complete once the run setup callbacks have run, and runs the timeline
 //! setup callbacks once Antithesis starts the first rollout, with fault
@@ -759,6 +760,52 @@ pub fn concurrent_pool<T>(tc: &TestCase) -> ConcurrentPool<T> {
     }
 }
 
+/// The names of the hooks a [`StateMachine`] or [`ConcurrentStateMachine`]
+/// may declare callbacks for, with `#[hook(...)]` or a [`Hook`].
+pub mod hooks {
+    /// Run setup: runs once when the machine starts, before anything is
+    /// drawn for it. Inside [Antithesis](https://antithesis.com/), Hegel
+    /// reports setup complete once these callbacks have run, so they run
+    /// before Antithesis snapshots the system, and their effects are shared
+    /// by every timeline.
+    pub const ANTITHESIS_RUN_SETUP: &str = "antithesis:run:setup";
+
+    /// Timeline setup: inside Antithesis, runs once Antithesis has started
+    /// the first rollout, so every timeline runs these callbacks afresh,
+    /// with fault injection paused. Re-randomize anything that should
+    /// differ between timelines here, such as a random generator's seed or
+    /// a client's configuration. Outside Antithesis these callbacks run
+    /// right after the run setup callbacks.
+    pub const ANTITHESIS_TIMELINE_SETUP: &str = "antithesis:timeline:setup";
+}
+
+/// A callback for one of a state machine's
+/// [`hooks`](crate::stateful::hooks), run before the machine's first
+/// invariant check and, for a [`ConcurrentStateMachine`], on the main thread
+/// before any worker starts. It takes the model mutably, since nothing else
+/// holds it yet. A machine's callbacks run in declaration order: every
+/// `antithesis:run:setup` callback, then every `antithesis:timeline:setup`
+/// callback. A callback that panics fails the test case; one that rejects
+/// (a failed assumption) rejects the whole test case.
+pub struct Hook<M: ?Sized> {
+    pub hook: String,
+    pub name: String,
+    pub apply: fn(&mut M, TestCase),
+}
+
+impl<M> Hook<M> {
+    /// Create a callback named `name` for the hook `hook`, one of the
+    /// [`hooks`](crate::stateful::hooks) names. The engine rejects any
+    /// other name when the machine runs.
+    pub fn new(hook: &str, name: &str, apply: fn(&mut M, TestCase)) -> Self {
+        Hook {
+            hook: hook.to_string(),
+            name: name.to_string(),
+            apply,
+        }
+    }
+}
+
 /// Trait for defining a stateful test.
 ///
 /// Implement this to define the rules (actions) and invariants (assertions)
@@ -775,6 +822,11 @@ pub trait StateMachine {
     /// invariant whose [`pause_faults`](Invariant::pause_faults) flag is
     /// set.
     fn invariants(&self) -> Vec<Invariant<Self>>;
+    /// Callbacks for the machine's [`hooks`](crate::stateful::hooks), run
+    /// before the initial invariant check; none by default.
+    fn hooks(&self) -> Vec<Hook<Self>> {
+        Vec::new()
+    }
 }
 
 /// Note which rule or invariant an unwind escaped from, so the failure
@@ -1125,19 +1177,22 @@ struct RuleSpec<'a> {
     groups: Vec<i64>,
 }
 
-/// Create an engine state machine with the bounds and step count and
-/// declare every rule, invariant and hook in order, so the engine's
-/// indices are positions in `rules`, `invariants` and `hooks` (each a
-/// `(hook, name)` pair).
-fn declare_machine(
+/// Build and start an engine state machine: create it with the bounds and
+/// step count, declare every rule, invariant and hook in order (so the
+/// engine's indices are positions in `rules`, `invariants` and `hooks`),
+/// run the hooks on `m`, and start it. Returns the machine and the number
+/// of workers to run.
+#[allow(clippy::too_many_arguments)]
+fn register_machine<M: ?Sized>(
     tc: &TestCase,
+    m: &mut M,
     rules: &[RuleSpec<'_>],
     invariants: &[(&str, bool)],
-    hooks: &[(&str, &str)],
+    hooks: &[Hook<M>],
     min_concurrency: i64,
     max_concurrency: i64,
     step_count: i64,
-) -> StateMachineHandle {
+) -> (StateMachineHandle, i64) {
     let machine = match tc
         .with_ctc(|ctc| ctc.new_state_machine(min_concurrency, max_concurrency, step_count))
     {
@@ -1157,16 +1212,12 @@ fn declare_machine(
     for &(name, always_check) in invariants {
         declare(tc.with_ctc(|ctc| ctc.state_machine_add_invariant(&machine, name, always_check)));
     }
-    for &(hook, name) in hooks {
-        declare(tc.with_ctc(|ctc| ctc.state_machine_add_hook(&machine, hook, name)));
+    for hook in hooks {
+        declare(tc.with_ctc(|ctc| ctc.state_machine_add_hook(&machine, &hook.hook, &hook.name)));
     }
-    machine
-}
-
-/// Start a declared machine, returning the number of workers to run.
-fn start_machine(tc: &TestCase, machine: &StateMachineHandle) -> i64 {
-    match tc.with_ctc(|ctc| ctc.state_machine_start(machine)) {
-        Ok(concurrency) => concurrency,
+    run_hooks(m, hooks, tc, &machine);
+    match tc.with_ctc(|ctc| ctc.state_machine_start(&machine)) {
+        Ok(concurrency) => (machine, concurrency),
         Err(rc) => raise_for_rc(rc),
     }
 }
@@ -1175,12 +1226,7 @@ fn start_machine(tc: &TestCase, machine: &StateMachineHandle) -> i64 {
 /// run. The engine owns what happens between them: inside Antithesis it
 /// reports setup complete after the run setup hooks, waits for the first
 /// rollout, and pauses faults around the timeline setup hooks.
-fn run_hooks<M: ?Sized>(
-    m: &mut M,
-    hooks: &[ConcurrentHook<M>],
-    tc: &TestCase,
-    machine: &StateMachineHandle,
-) {
+fn run_hooks<M: ?Sized>(m: &mut M, hooks: &[Hook<M>], tc: &TestCase, machine: &StateMachineHandle) {
     loop {
         let index = match tc.with_ctc(|ctc| ctc.state_machine_next_hook(machine)) {
             Ok(Some(index)) => index,
@@ -1222,8 +1268,17 @@ fn run_sequential<M: StateMachine>(mut m: M, tc: TestCase, step_count: i64) {
         .iter()
         .map(|r| (r.name.as_str(), r.always_run))
         .collect();
-    let machine = declare_machine(&tc, &rule_specs, &invariant_specs, &[], 1, 1, step_count);
-    start_machine(&tc, &machine);
+    let hooks = m.hooks();
+    let (machine, _) = register_machine(
+        &tc,
+        &mut m,
+        &rule_specs,
+        &invariant_specs,
+        &hooks,
+        1,
+        1,
+        step_count,
+    );
 
     if !invariants.is_empty() {
         tc.note("Checking invariants on the initial state.");
@@ -1377,51 +1432,6 @@ impl<M> ConcurrentInvariant<M> {
     }
 }
 
-/// The names of the hooks a [`ConcurrentStateMachine`] may declare
-/// callbacks for, with `#[hook(...)]` or a [`ConcurrentHook`].
-pub mod hooks {
-    /// Run setup: runs once when the machine starts, before anything is
-    /// drawn for it. Inside [Antithesis](https://antithesis.com/), Hegel
-    /// reports setup complete once these callbacks have run, so they run
-    /// before Antithesis snapshots the system, and their effects are shared
-    /// by every timeline.
-    pub const ANTITHESIS_RUN_SETUP: &str = "antithesis:run:setup";
-
-    /// Timeline setup: inside Antithesis, runs once Antithesis has started
-    /// the first rollout, so every timeline runs these callbacks afresh,
-    /// with fault injection paused. Re-randomize anything that should
-    /// differ between timelines here, such as a random generator's seed or
-    /// a client's configuration. Outside Antithesis these callbacks run
-    /// right after the run setup callbacks.
-    pub const ANTITHESIS_TIMELINE_SETUP: &str = "antithesis:timeline:setup";
-}
-
-/// A callback for one of a [`ConcurrentStateMachine`]'s
-/// [`hooks`](crate::stateful::hooks), run on the main thread before any
-/// worker starts. It takes the model mutably, since nothing else holds it
-/// yet. A machine's callbacks run in declaration order: every
-/// `antithesis:run:setup` callback, then every `antithesis:timeline:setup`
-/// callback. A callback that panics fails the test case; one that rejects
-/// (a failed assumption) rejects the whole test case.
-pub struct ConcurrentHook<M: ?Sized> {
-    pub hook: String,
-    pub name: String,
-    pub apply: fn(&mut M, TestCase),
-}
-
-impl<M> ConcurrentHook<M> {
-    /// Create a callback named `name` for the hook `hook`, one of the
-    /// [`hooks`](crate::stateful::hooks) names. The engine rejects any
-    /// other name when the machine runs.
-    pub fn new(hook: &str, name: &str, apply: fn(&mut M, TestCase)) -> Self {
-        ConcurrentHook {
-            hook: hook.to_string(),
-            name: name.to_string(),
-            apply,
-        }
-    }
-}
-
 /// Trait for defining a concurrent stateful test.
 ///
 /// Implement this to define the rules (actions), their concurrency-group
@@ -1467,7 +1477,7 @@ pub trait ConcurrentStateMachine {
     fn invariants(&self) -> Vec<ConcurrentInvariant<Self>>;
     /// Callbacks for the machine's [`hooks`](crate::stateful::hooks), run
     /// before the machine starts; none by default.
-    fn hooks(&self) -> Vec<ConcurrentHook<Self>> {
+    fn hooks(&self) -> Vec<Hook<Self>> {
         Vec::new()
     }
 }
@@ -1688,22 +1698,16 @@ fn run_concurrent_machine<M: ConcurrentStateMachine + Sync>(
         .map(|r| (r.name.as_str(), r.always_run))
         .collect();
 
-    let hook_specs: Vec<(&str, &str)> = hooks
-        .iter()
-        .map(|h| (h.hook.as_str(), h.name.as_str()))
-        .collect();
-
-    let machine = declare_machine(
+    let (machine, concurrency) = register_machine(
         &tc,
+        &mut m,
         &rule_specs,
         &invariant_specs,
-        &hook_specs,
+        &hooks,
         min_concurrency,
         max_concurrency,
         step_count,
     );
-    run_hooks(&mut m, &hooks, &tc, &machine);
-    let concurrency = start_machine(&tc, &machine);
     if !invariants.is_empty() {
         tc.note("Checking invariants on the initial state.");
     }

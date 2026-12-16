@@ -197,47 +197,48 @@ impl CloseWriteWatch {
         Ok(CloseWriteWatch { fd })
     }
 
-    /// Block until the kernel has events for the watch, then count those
-    /// naming `name` among everything queued.
-    pub(super) fn wait(&self, name: &str) -> Result<u64, Error> {
+    /// Block until the kernel has events for the watch, then report whether
+    /// any queued event names `name` or reports an overflow.
+    pub(super) fn wait(&self, name: &str) -> Result<bool, Error> {
         let mut buf = [core::mem::MaybeUninit::uninit(); 4096];
         let mut reader = rustix::fs::inotify::Reader::new(&self.fd, &mut buf);
-        let mut count = 0;
+        let mut found = false;
         loop {
-            count += retry_intr(|| reader.next().map(|event| close_write_named(event, name)))?;
+            found |= retry_intr(|| reader.next().map(|event| rollout_event(event, name)))?;
             if reader.is_buffer_empty() {
                 break;
             }
         }
-        Ok(count + self.drain(name)?)
+        Ok(self.drain(name)? || found)
     }
 
-    /// Count the queued events naming `name`, without blocking: the drain
-    /// ends at the first read that returns nothing.
-    pub(super) fn drain(&self, name: &str) -> Result<u64, Error> {
+    /// Whether any queued event names `name` or reports an overflow,
+    /// without blocking: the drain ends at the first read that returns
+    /// nothing.
+    pub(super) fn drain(&self, name: &str) -> Result<bool, Error> {
         rustix::io::ioctl_fionbio(&self.fd, true)?;
         let mut buf = [core::mem::MaybeUninit::uninit(); 4096];
         let mut reader = rustix::fs::inotify::Reader::new(&self.fd, &mut buf);
-        let mut count = 0;
-        while let Ok(n) = retry_intr(|| reader.next().map(|event| close_write_named(event, name))) {
-            count += n;
+        let mut found = false;
+        while let Ok(event) = retry_intr(|| reader.next().map(|event| rollout_event(event, name))) {
+            found |= event;
         }
         rustix::io::ioctl_fionbio(&self.fd, false)?;
-        Ok(count)
+        Ok(found)
     }
 }
 
+/// Whether `event` is `name` being closed after a write, or the kernel
+/// reporting that its queue overflowed and dropped events, which may have
+/// included one.
 #[cfg(target_os = "linux")]
-fn close_write_named(event: rustix::fs::inotify::Event<'_>, name: &str) -> u64 {
+fn rollout_event(event: rustix::fs::inotify::Event<'_>, name: &str) -> bool {
+    use rustix::fs::inotify::ReadFlags;
     let named = event
         .file_name()
         .is_some_and(|file| file.to_bytes() == name.as_bytes());
-    u64::from(
-        named
-            && event
-                .events()
-                .contains(rustix::fs::inotify::ReadFlags::CLOSE_WRITE),
-    )
+    event.events().contains(ReadFlags::QUEUE_OVERFLOW)
+        || (named && event.events().contains(ReadFlags::CLOSE_WRITE))
 }
 
 /// Nanoseconds on the monotonic clock (`CLOCK_MONOTONIC`).

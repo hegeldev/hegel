@@ -3413,7 +3413,7 @@ hegel_result_t hegel_state_machine_start(hegel_context_t *ctx,
  probability 1/50, the level, the active workers, every
  worker's swarm parameters, and the test case's value distribution. On
  the first round after Antithesis starts a new rollout, which a machine
- with hooks watches for, the probability is 1/2.
+ with hooks watches for, it always redraws.
 
  Call this on the root test-case handle (the handle used for
  hegel_new_state_machine) at every join point — after each worker's
