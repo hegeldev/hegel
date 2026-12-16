@@ -72,6 +72,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
       - name: Run C bindings test recipe
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: ${{ runner.os == 'Windows' && '0' || '1' }}
         run: just libhegel::c-test
       # Build libhegel with `panic = "abort"` and re-run the smoke tests + C
       # examples against it. Proves no panic crosses the FFI boundary on the
