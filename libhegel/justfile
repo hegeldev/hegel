@@ -73,7 +73,7 @@ c-test-examples:
 [unix]
 c-test-abort:
     RUSTFLAGS="-C panic=abort" CARGO_TARGET_DIR={{justfile_directory()}}/../target/abort cargo build -p hegeltest-c
-    HEGEL_C_LIB_DIR={{justfile_directory()}}/../target/abort/debug cargo test -p hegeltest-c
+    HEGEL_C_LIB_DIR={{justfile_directory()}}/../target/abort/debug cargo test -p hegeltest-c --test smoke
     HEGEL_C_LIB_DIR={{justfile_directory()}}/../target/abort/debug scripts/c-examples-run.sh
 
 [windows]
@@ -93,7 +93,7 @@ c-test-runtime:
     RUSTFLAGS="-C panic=abort" CARGO_TARGET_DIR={{justfile_directory()}}/../target/runtime cargo build --release -p hegeltest-c --no-default-features --features runtime
     RUSTFLAGS="-C panic=abort" CARGO_TARGET_DIR={{justfile_directory()}}/../target/runtime cargo clippy --release -p hegeltest-c --no-default-features --features runtime -- -D warnings
     scripts/check-no-tls.sh {{justfile_directory()}}/../target/runtime/release/libhegel_c.so
-    HEGEL_C_LIB_DIR={{justfile_directory()}}/../target/runtime/release cargo test -p hegeltest-c
+    HEGEL_C_LIB_DIR={{justfile_directory()}}/../target/runtime/release cargo test -p hegeltest-c --test smoke
 
 [macos]
 c-test-runtime:

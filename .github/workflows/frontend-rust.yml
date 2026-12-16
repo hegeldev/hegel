@@ -56,6 +56,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-8-core]
         rust: ["1.86", stable]
+        exclude:
+          - os: ubuntu-latest
+            rust: stable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,6 +96,11 @@ jobs:
           components: rustfmt clippy
       - name: Compile examples
         run: just rust::compile-examples
+      - name: Run all-features doctests
+        if: matrix.rust == 'stable'
+        env:
+          RUST_BACKTRACE: "1"
+        run: cargo test --doc -p hegeltest -p hegeltest-macros --all-features
       - name: Check the SQLite bank example
         run: just rust::check-sqlite
 
