@@ -241,6 +241,7 @@ jobs:
           echo "$HOME/.opam/oxcaml/bin" >> $GITHUB_PATH
           echo "OPAMSWITCH=oxcaml" >> $GITHUB_ENV
       - name: Install OCaml dependencies
+        if: steps.cache-opam.outputs.cache-hit != 'true'
         working-directory: frontends/ocaml
         env:
           OPAMSOLVERTIMEOUT: "600"
