@@ -14,9 +14,11 @@
 //! invalid-argument unwind). Keeping that split means the unsafe boundary stays
 //! small and the control-flow policy stays with the test lifecycle.
 
+mod observability;
 pub(crate) mod sys;
 mod zone_source;
 
+pub(crate) use observability::*;
 pub(crate) use zone_source::*;
 
 use self::sys as hegel_c;
