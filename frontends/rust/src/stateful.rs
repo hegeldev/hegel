@@ -780,7 +780,7 @@ pub mod hooks {
 }
 
 /// A callback for one of a state machine's
-/// [`hooks`](crate::stateful::hooks), run before the machine's first
+/// [`hooks`], run before the machine's first
 /// invariant check and, for a [`ConcurrentStateMachine`], on the main thread
 /// before any worker starts. It takes the model mutably, since nothing else
 /// holds it yet. A machine's callbacks run in declaration order: every
@@ -795,7 +795,7 @@ pub struct Hook<M: ?Sized> {
 
 impl<M> Hook<M> {
     /// Create a callback named `name` for the hook `hook`, one of the
-    /// [`hooks`](crate::stateful::hooks) names. The engine rejects any
+    /// [`hooks`] names. The engine rejects any
     /// other name when the machine runs.
     pub fn new(hook: &str, name: &str, apply: fn(&mut M, TestCase)) -> Self {
         Hook {
@@ -822,7 +822,7 @@ pub trait StateMachine {
     /// invariant whose [`pause_faults`](Invariant::pause_faults) flag is
     /// set.
     fn invariants(&self) -> Vec<Invariant<Self>>;
-    /// Callbacks for the machine's [`hooks`](crate::stateful::hooks), run
+    /// Callbacks for the machine's [`hooks`], run
     /// before the initial invariant check; none by default.
     fn hooks(&self) -> Vec<Hook<Self>> {
         Vec::new()
@@ -1475,7 +1475,7 @@ pub trait ConcurrentStateMachine {
     /// check of an invariant whose
     /// [`pause_faults`](ConcurrentInvariant::pause_faults) flag is set.
     fn invariants(&self) -> Vec<ConcurrentInvariant<Self>>;
-    /// Callbacks for the machine's [`hooks`](crate::stateful::hooks), run
+    /// Callbacks for the machine's [`hooks`], run
     /// before the machine starts; none by default.
     fn hooks(&self) -> Vec<Hook<Self>> {
         Vec::new()

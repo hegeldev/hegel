@@ -360,6 +360,7 @@ fn lifecycle_in(output_dir: Option<&str>, rollouts_dir: &str) -> Lifecycle {
 }
 
 /// Open `path` for writing and close it, as Antithesis's touch does.
+#[cfg(target_os = "linux")]
 fn touch(path: &std::path::Path) {
     std::fs::OpenOptions::new()
         .create(true)

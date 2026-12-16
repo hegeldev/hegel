@@ -393,6 +393,7 @@ impl Rollouts {
 #[derive(Clone)]
 pub(crate) struct Lifecycle {
     output_dir: Option<String>,
+    #[cfg(unix)]
     fault_control: Option<String>,
     rollouts_dir: String,
     rollouts: Arc<Rollouts>,
@@ -414,6 +415,7 @@ impl Lifecycle {
     ) -> Lifecycle {
         Lifecycle {
             output_dir: antithesis_output_dir_from(&env),
+            #[cfg(unix)]
             fault_control: env(FAULT_CONTROL_VAR),
             rollouts_dir: rollouts_dir.to_string(),
             rollouts,

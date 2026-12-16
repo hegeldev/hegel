@@ -327,7 +327,7 @@ impl NativeStateMachine {
     }
 
     /// Replace the Antithesis lifecycle read from the process, for tests.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn set_lifecycle(&mut self, lifecycle: crate::antithesis::Lifecycle) {
         self.lifecycle = lifecycle;
     }

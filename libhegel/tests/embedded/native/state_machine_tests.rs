@@ -1368,112 +1368,120 @@ fn a_worker_outside_the_active_set_sits_the_round_out_without_drawing() {
     assert!(sm.next_rule(&mut ntc, 2).unwrap().is_some());
 }
 
-use crate::native::core::hooks::tests::{
-    fault_control_program, lifecycle, outside_antithesis, read_or_empty,
-    start_rollout_after_setup_complete,
-};
+#[cfg(unix)]
+mod hooks {
+    use super::*;
+    use crate::native::core::hooks::tests::{
+        fault_control_program, lifecycle, outside_antithesis, read_or_empty,
+    };
 
-fn hooked_machine(hooks: &[&str], lifecycle: crate::antithesis::Lifecycle) -> NativeStateMachine {
-    let mut sm = NativeStateMachine::new(1, 1, 50).unwrap();
-    sm.set_lifecycle(lifecycle);
-    sm.add_rule(1.0, &[0]).unwrap();
-    for hook in hooks {
-        sm.add_hook(hook).unwrap();
+    fn hooked_machine(
+        hooks: &[&str],
+        lifecycle: crate::antithesis::Lifecycle,
+    ) -> NativeStateMachine {
+        let mut sm = NativeStateMachine::new(1, 1, 50).unwrap();
+        sm.set_lifecycle(lifecycle);
+        sm.add_rule(1.0, &[0]).unwrap();
+        for hook in hooks {
+            sm.add_hook(hook).unwrap();
+        }
+        sm
     }
-    sm
-}
 
-#[test]
-fn a_machine_with_hooks_cannot_start_before_they_have_run() {
-    let mut sm = hooked_machine(&["antithesis:run:setup"], outside_antithesis());
-    let mut ntc = NativeTestCase::new_random(EngineRng::seeded(0)).unwrap();
-    assert!(matches!(
-        sm.start(&mut ntc),
-        Err(EngineError::InvalidArgument(_))
-    ));
-    assert_eq!(sm.next_hook().unwrap(), Some(0));
-    assert!(matches!(
-        sm.start(&mut ntc),
-        Err(EngineError::InvalidArgument(_))
-    ));
-    assert_eq!(sm.next_hook().unwrap(), None);
-    assert_eq!(sm.start(&mut ntc).unwrap(), 1);
-    assert!(matches!(
-        sm.next_hook(),
-        Err(EngineError::InvalidArgument(_))
-    ));
-    assert!(matches!(
-        sm.add_hook("antithesis:run:setup"),
-        Err(EngineError::InvalidArgument(_))
-    ));
-}
+    #[test]
+    fn a_machine_with_hooks_cannot_start_before_they_have_run() {
+        let mut sm = hooked_machine(&["antithesis:run:setup"], outside_antithesis());
+        let mut ntc = NativeTestCase::new_random(EngineRng::seeded(0)).unwrap();
+        assert!(matches!(
+            sm.start(&mut ntc),
+            Err(EngineError::InvalidArgument(_))
+        ));
+        assert_eq!(sm.next_hook().unwrap(), Some(0));
+        assert!(matches!(
+            sm.start(&mut ntc),
+            Err(EngineError::InvalidArgument(_))
+        ));
+        assert_eq!(sm.next_hook().unwrap(), None);
+        assert_eq!(sm.start(&mut ntc).unwrap(), 1);
+        assert!(matches!(
+            sm.next_hook(),
+            Err(EngineError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            sm.add_hook("antithesis:run:setup"),
+            Err(EngineError::InvalidArgument(_))
+        ));
+    }
 
-#[test]
-fn a_machine_without_hooks_starts_without_handing_any_out() {
-    let mut sm = hooked_machine(&[], outside_antithesis());
-    let mut ntc = NativeTestCase::new_random(EngineRng::seeded(0)).unwrap();
-    sm.start(&mut ntc).unwrap();
-    assert!(matches!(
-        sm.add_hook("antithesis:run:setup"),
-        Err(EngineError::InvalidArgument(_))
-    ));
-}
+    #[test]
+    fn a_machine_without_hooks_starts_without_handing_any_out() {
+        let mut sm = hooked_machine(&[], outside_antithesis());
+        let mut ntc = NativeTestCase::new_random(EngineRng::seeded(0)).unwrap();
+        sm.start(&mut ntc).unwrap();
+        assert!(matches!(
+            sm.add_hook("antithesis:run:setup"),
+            Err(EngineError::InvalidArgument(_))
+        ));
+    }
 
-#[test]
-fn dropping_the_machine_during_a_timeline_setup_hook_unpauses_faults() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let (program, log) = fault_control_program(dir.path());
-    let mut sm = hooked_machine(
-        &["antithesis:timeline:setup"],
-        lifecycle(None, Some(&program), std::path::Path::new("/unused")),
-    );
-    assert_eq!(sm.next_hook().unwrap(), Some(0));
-    drop(sm);
-    assert_eq!(read_or_empty(&log), "--pause\n--unpause\n");
-}
+    #[test]
+    fn dropping_the_machine_during_a_timeline_setup_hook_unpauses_faults() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (program, log) = fault_control_program(dir.path());
+        let mut sm = hooked_machine(
+            &["antithesis:timeline:setup"],
+            lifecycle(None, Some(&program), std::path::Path::new("/unused")),
+        );
+        assert_eq!(sm.next_hook().unwrap(), Some(0));
+        drop(sm);
+        assert_eq!(read_or_empty(&log), "--pause\n--unpause\n");
+    }
 
-/// Every boolean draw recorded inside a re-randomize span, as its value and
-/// whether it was forced.
-fn rerandomize_draws(ntc: &NativeTestCase) -> Vec<(bool, bool)> {
-    ntc.spans
-        .iter()
-        .filter(|span| span.label == crate::native::draws::LABEL_RERANDOMIZE)
-        .filter_map(|span| {
-            let node = &ntc.nodes[span.start];
-            match &node.data {
-                crate::native::core::choices::ChoiceData::Boolean(_, value) => {
-                    Some((*value, node.was_forced))
+    /// Every boolean draw recorded inside a re-randomize span, as its value and
+    /// whether it was forced.
+    fn rerandomize_draws(ntc: &NativeTestCase) -> Vec<(bool, bool)> {
+        ntc.spans
+            .iter()
+            .filter(|span| span.label == crate::native::draws::LABEL_RERANDOMIZE)
+            .filter_map(|span| {
+                let node = &ntc.nodes[span.start];
+                match &node.data {
+                    crate::native::core::choices::ChoiceData::Boolean(_, value) => {
+                        Some((*value, node.was_forced))
+                    }
+                    _ => None,
                 }
-                _ => None,
-            }
-        })
-        .collect()
-}
+            })
+            .collect()
+    }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn the_round_after_a_new_rollout_always_rerandomizes() {
-    let output = tempfile::TempDir::new().unwrap();
-    let rollouts = tempfile::TempDir::new().unwrap();
-    let rollout_file = rollouts.path().join("new");
-    let mut sm = hooked_machine(
-        &["antithesis:run:setup"],
-        lifecycle(Some(output.path()), None, rollouts.path()),
-    );
-    assert_eq!(sm.next_hook().unwrap(), Some(0));
-    let antithesis =
-        start_rollout_after_setup_complete(output.path().join("sdk.jsonl"), rollout_file.clone());
-    assert_eq!(sm.next_hook().unwrap(), None);
-    antithesis.join().unwrap();
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_round_after_a_new_rollout_always_rerandomizes() {
+        let output = tempfile::TempDir::new().unwrap();
+        let rollouts = tempfile::TempDir::new().unwrap();
+        let rollout_file = rollouts.path().join("new");
+        let mut sm = hooked_machine(
+            &["antithesis:run:setup"],
+            lifecycle(Some(output.path()), None, rollouts.path()),
+        );
+        assert_eq!(sm.next_hook().unwrap(), Some(0));
+        let antithesis = crate::native::core::hooks::tests::start_rollout_after_setup_complete(
+            output.path().join("sdk.jsonl"),
+            rollout_file.clone(),
+        );
+        assert_eq!(sm.next_hook().unwrap(), None);
+        antithesis.join().unwrap();
 
-    let mut ntc = NativeTestCase::new_random(EngineRng::seeded(0)).unwrap();
-    sm.start(&mut ntc).unwrap();
-    assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    std::fs::write(&rollout_file, b"").unwrap();
-    assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    let draws = rerandomize_draws(&ntc);
-    let forced: Vec<bool> = draws.iter().map(|&(_, forced)| forced).collect();
-    assert_eq!(forced, [false, true, false]);
-    assert!(draws[1].0);
+        let mut ntc = NativeTestCase::new_random(EngineRng::seeded(0)).unwrap();
+        sm.start(&mut ntc).unwrap();
+        assert!(sm.next_group(&mut ntc).unwrap().is_some());
+        std::fs::write(&rollout_file, b"").unwrap();
+        assert!(sm.next_group(&mut ntc).unwrap().is_some());
+        assert!(sm.next_group(&mut ntc).unwrap().is_some());
+        let draws = rerandomize_draws(&ntc);
+        let forced: Vec<bool> = draws.iter().map(|&(_, forced)| forced).collect();
+        assert_eq!(forced, [false, true, false]);
+        assert!(draws[1].0);
+    }
 }

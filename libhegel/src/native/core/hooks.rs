@@ -144,6 +144,6 @@ impl Hooks {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "../../../tests/embedded/native/hooks_tests.rs"]
 pub(crate) mod tests;
