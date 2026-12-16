@@ -157,7 +157,7 @@
 //! Inside [Antithesis](https://antithesis.com/), Hegel reports setup
 //! complete once the run setup callbacks have run, and runs the timeline
 //! setup callbacks once Antithesis starts the first rollout, with fault
-//! injection paused while each one runs. Outside Antithesis they run back
+//! injection paused while they run. Outside Antithesis they run back
 //! to back.
 //!
 //! ```rust
@@ -1174,7 +1174,7 @@ fn start_machine(tc: &TestCase, machine: &StateMachineHandle) -> i64 {
 /// Run each hook callback as the engine hands it out, until every one has
 /// run. The engine owns what happens between them: inside Antithesis it
 /// reports setup complete after the run setup hooks, waits for the first
-/// rollout, and pauses faults around each timeline setup hook.
+/// rollout, and pauses faults around the timeline setup hooks.
 fn run_hooks<M: ?Sized>(
     m: &mut M,
     hooks: &[ConcurrentHook<M>],
@@ -1389,7 +1389,7 @@ pub mod hooks {
 
     /// Timeline setup: inside Antithesis, runs once Antithesis has started
     /// the first rollout, so every timeline runs these callbacks afresh,
-    /// each with fault injection paused. Re-randomize anything that should
+    /// with fault injection paused. Re-randomize anything that should
     /// differ between timelines here, such as a random generator's seed or
     /// a client's configuration. Outside Antithesis these callbacks run
     /// right after the run setup callbacks.

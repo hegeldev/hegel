@@ -332,8 +332,7 @@ pub struct NativeStateMachine {
     /// Per declared hook, in declaration order: which hook it is for.
     hooks: Vec<Hook>,
     hook_phase: HookPhase,
-    /// Whether fault injection is paused around the timeline setup hook
-    /// last handed out.
+    /// Whether fault injection is paused for the timeline setup hooks.
     faults_paused: bool,
     /// The Antithesis side of the hooks and of re-randomizing on new
     /// rollouts.
@@ -422,20 +421,14 @@ impl NativeStateMachine {
     /// not provide rollouts), and once the run setup callbacks have run
     /// Hegel reports setup complete and blocks until Antithesis starts the
     /// first rollout. The timeline setup callbacks follow, in declaration
-    /// order, each handed out with fault injection paused until the next
-    /// call. Outside Antithesis the callbacks run back to back. A machine
+    /// order, with fault injection paused from before the first until the
+    /// call after the last. Outside Antithesis the callbacks run back to back. A machine
     /// that declares no hooks does nothing here.
     pub fn next_hook(&mut self) -> Result<Option<i64>, EngineError> {
         if self.started {
             return Err(EngineError::InvalidArgument(
                 "state machine hooks requested after the machine was started".to_string(),
             ));
-        }
-        if self.faults_paused {
-            self.faults_paused = false;
-            self.lifecycle
-                .unpause_faults()
-                .map_err(EngineError::InvalidArgument)?;
         }
         loop {
             match self.hook_phase {
@@ -459,20 +452,30 @@ impl NativeStateMachine {
                         self.lifecycle
                             .wait_for_first_rollout()
                             .map_err(EngineError::InvalidArgument)?;
+                        if self.hooks.contains(&Hook::TimelineSetup) {
+                            self.lifecycle
+                                .pause_faults()
+                                .map_err(EngineError::InvalidArgument)?;
+                            self.faults_paused = true;
+                        }
                         self.hook_phase = HookPhase::TimelineSetup(0);
                     }
                 },
                 HookPhase::TimelineSetup(from) => {
                     match self.next_declared(Hook::TimelineSetup, from) {
                         Some(index) => {
-                            self.lifecycle
-                                .pause_faults()
-                                .map_err(EngineError::InvalidArgument)?;
-                            self.faults_paused = true;
                             self.hook_phase = HookPhase::TimelineSetup(index + 1);
                             return Ok(Some(index as i64));
                         }
-                        None => self.hook_phase = HookPhase::Done,
+                        None => {
+                            if self.faults_paused {
+                                self.faults_paused = false;
+                                self.lifecycle
+                                    .unpause_faults()
+                                    .map_err(EngineError::InvalidArgument)?;
+                            }
+                            self.hook_phase = HookPhase::Done;
+                        }
                     }
                 }
                 HookPhase::Done => return Ok(None),

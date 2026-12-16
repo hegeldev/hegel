@@ -619,7 +619,7 @@ pub use hegel_macros::state_machine;
 /// in declaration order. Inside [Antithesis](https://antithesis.com/), Hegel
 /// reports setup complete after the run setup callbacks, then waits for
 /// the first rollout before running the timeline setup callbacks, with
-/// fault injection paused while each one runs.
+/// fault injection paused while they run.
 ///
 /// ```no_run
 /// use std::sync::Mutex;

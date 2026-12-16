@@ -1505,7 +1505,7 @@ fn a_machine_with_hooks_cannot_start_before_they_have_run() {
 }
 
 #[test]
-fn faults_are_paused_while_each_timeline_setup_hook_runs() {
+fn faults_are_paused_once_around_all_timeline_setup_hooks() {
     let dir = tempfile::TempDir::new().unwrap();
     let (program, log) = fault_control_program(dir.path());
     let mut sm = hooked_machine(
@@ -1521,12 +1521,9 @@ fn faults_are_paused_while_each_timeline_setup_hook_runs() {
     assert_eq!(sm.next_hook().unwrap(), Some(0));
     assert_eq!(read_or_empty(&log), "--pause\n");
     assert_eq!(sm.next_hook().unwrap(), Some(2));
-    assert_eq!(read_or_empty(&log), "--pause\n--unpause\n--pause\n");
+    assert_eq!(read_or_empty(&log), "--pause\n");
     assert_eq!(sm.next_hook().unwrap(), None);
-    assert_eq!(
-        read_or_empty(&log),
-        "--pause\n--unpause\n--pause\n--unpause\n"
-    );
+    assert_eq!(read_or_empty(&log), "--pause\n--unpause\n");
 }
 
 #[test]

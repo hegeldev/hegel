@@ -341,8 +341,8 @@ pub trait DataSource: Send + Sync {
     /// The index of the machine's next hook callback to run, or `None` once
     /// all have run and the machine may start. Inside Antithesis this also
     /// reports setup complete after the run setup hooks and blocks until
-    /// the first rollout, and pauses faults around each timeline setup
-    /// hook. Draws nothing.
+    /// the first rollout, and pauses faults around the timeline setup
+    /// hooks. Draws nothing.
     fn state_machine_next_hook(
         &self,
         machine: &mut NativeStateMachine,

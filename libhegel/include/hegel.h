@@ -3352,9 +3352,9 @@ hegel_result_t hegel_state_machine_add_hook(hegel_context_t *ctx,
    Antithesis and blocks until Antithesis starts the first rollout.
    Release any runtime lock (Python's GIL, OCaml's domain lock) around
    it.
- - Fault injection is paused from the call that hands out a timeline
-   setup callback until the next call, or until the machine is freed if
-   the callback fails.
+ - Fault injection is paused from the call that hands out the first
+   timeline setup callback until the call after the last, or until the
+   machine is freed if a callback fails.
 
  Outside Antithesis the callbacks are handed out back to back. Draws
  nothing.
