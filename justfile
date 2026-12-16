@@ -115,7 +115,8 @@ check-tests-minimal-versions:
     cargo build --locked -p hegeltest-c
     # The Python extension's tests are its pytest suite; with --all-features
     # its `extension-module` build would not even link outside maturin.
-    HEGEL_RUNNING_TESTS_WITH_RUST_NIGHTLY=1 RUST_BACKTRACE=1 cargo test --workspace --exclude hegel-python --locked --all-features
+    HEGEL_RUNNING_TESTS_WITH_RUST_NIGHTLY=1 RUST_BACKTRACE=1 cargo nextest run --workspace --exclude hegel-python --locked --all-features
+    HEGEL_RUNNING_TESTS_WITH_RUST_NIGHTLY=1 RUST_BACKTRACE=1 cargo test --doc --workspace --exclude hegel-python --locked --all-features
 
 # Run cargo-insta, installing it first if it's missing. Pinned to the same
 # version as the `insta` dev-dependency so snapshot format stays consistent.

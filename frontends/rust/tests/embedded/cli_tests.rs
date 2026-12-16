@@ -401,7 +401,7 @@ fn test_database_default() {
 /// `--profile` values that parse set the default profile for the whole
 /// process, so only the errors caught before that happens are testable
 /// in-process; the flag's behavior is covered through fixture binaries in
-/// `tests/test_profiles.rs`.
+/// `tests/configuration/test_profiles.rs`.
 #[test]
 fn test_profile_flag_missing_value_error() {
     let err = try_apply_cli_args(Settings::new, s(&["--profile"])).unwrap_err();

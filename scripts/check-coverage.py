@@ -69,6 +69,7 @@ Adding new patterns to the allowlist could mask actual coverage gaps.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -413,8 +414,7 @@ def _merge_lcov(inputs: list[Path], output: Path) -> None:
     per_file_fn_decl: dict[str, dict[str, int]] = defaultdict(dict)
 
     for path in inputs:
-        if not path.exists():
-            continue
+        has_lines = False
         current: str | None = None
         with path.open() as f:
             for raw in f:
@@ -429,6 +429,7 @@ def _merge_lcov(inputs: list[Path], output: Path) -> None:
                     n, _, count = line[3:].partition(",")
                     if n and count:
                         ln, c = int(n), int(count)
+                        has_lines = True
                         prev = per_file_lines[current].get(ln, 0)
                         per_file_lines[current][ln] = max(prev, c)
                 elif line.startswith("FN:"):
@@ -440,6 +441,9 @@ def _merge_lcov(inputs: list[Path], output: Path) -> None:
                     if count and name:
                         prev = per_file_fn[current].get(name, 0)
                         per_file_fn[current][name] = max(prev, int(count))
+
+        if not has_lines:
+            sys.exit(f"ERROR: No line coverage in {path}")
 
     with output.open("w") as f:
         for source in sorted(per_file_lines):
@@ -517,7 +521,10 @@ def public_features() -> str:
     return ",".join(features)
 
 
-def run_coverage() -> Path:
+PHASES = ("workspace", "libhegel-tests", "libhegel-lib")
+
+
+def run_coverage(phase: str | None) -> None:
     """Run coverage analysis and generate LCOV report.
 
     A `--workspace` pass with every additive feature enabled covers the
@@ -555,56 +562,47 @@ def run_coverage() -> Path:
         print("ERROR: cargo-nextest is not installed (https://nexte.st)", file=sys.stderr)
         sys.exit(1)
     print("Running coverage analysis...")
-    lcov_path = Path("lcov.info")
-    raw_lcov = Path("lcov-all.info")
-    hegel_c_tests_lcov = Path("lcov-libhegel-tests.info")
-    hegel_c_lib_lcov = Path("lcov-libhegel-lib.info")
     target_dir = cargo_target_dir()
-
     subprocess.run(["cargo", "llvm-cov", "clean"], check=True)
-    _ensure_smoke_cdylib(target_dir)
 
-    _run_lcov_phase(
-        cargo_args=[
-            "--workspace",
-            # The Python extension is covered by its own pytest suite
-            # (frontends/python/justfile `check-coverage`), not by Rust tests.
-            "--exclude",
-            "hegel-python",
-            "--exclude-from-test",
-            "hegeltest-c",
-            "--features",
-            public_features(),
-            # proc-macro compile-time execution isn't runtime coverage; keep
-            # hegel-macros out of the report rather than count it as uncovered.
-            "--ignore-filename-regex",
-            "frontends/rust/macros/",
-        ],
-        output=raw_lcov,
-        label="workspace, all features",
-        target_dir=target_dir,
-    )
+    if phase in (None, "workspace"):
+        _run_lcov_phase(
+            cargo_args=[
+                "--workspace",
+                # The Python extension is covered by its own pytest suite
+                # (frontends/python/justfile `check-coverage`), not by Rust tests.
+                "--exclude",
+                "hegel-python",
+                "--exclude-from-test",
+                "hegeltest-c",
+                "--features",
+                public_features(),
+                # proc-macro compile-time execution isn't runtime coverage; keep
+                # hegel-macros out of the report rather than count it as uncovered.
+                "--ignore-filename-regex",
+                "frontends/rust/macros/",
+            ],
+            output=Path("lcov-workspace.info"),
+            label="workspace, all features",
+            target_dir=target_dir,
+        )
 
-    _run_lcov_phase(
-        cargo_args=["-p", "hegeltest-c", "--test", "*"],
-        output=hegel_c_tests_lcov,
-        label="libhegel integration tests",
-        target_dir=target_dir,
-    )
+    if phase in (None, "libhegel-tests"):
+        _ensure_smoke_cdylib(target_dir)
+        _run_lcov_phase(
+            cargo_args=["-p", "hegeltest-c", "--test", "*"],
+            output=Path("lcov-libhegel-tests.info"),
+            label="libhegel integration tests",
+            target_dir=target_dir,
+        )
 
-    _run_lcov_phase(
-        cargo_args=["-p", "hegeltest-c", "--lib"],
-        output=hegel_c_lib_lcov,
-        label="libhegel lib tests",
-        target_dir=target_dir,
-    )
-
-    print("  Merging LCOV output...")
-    _merge_lcov([raw_lcov, hegel_c_tests_lcov, hegel_c_lib_lcov], lcov_path)
-    if not lcov_path.exists():
-        print("ERROR: lcov.info was not generated", file=sys.stderr)
-        sys.exit(1)
-    return lcov_path
+    if phase in (None, "libhegel-lib"):
+        _run_lcov_phase(
+            cargo_args=["-p", "hegeltest-c", "--lib"],
+            output=Path("lcov-libhegel-lib.info"),
+            label="libhegel lib tests",
+            target_dir=target_dir,
+        )
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -885,8 +883,20 @@ def check_uncovered_lines(uncovered: list[UncoveredLine]) -> int:
 
 def main() -> int:
     """Main entry point."""
-    # 1. Generate coverage
-    lcov_path = run_coverage()
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--phase", choices=PHASES, help="Generate just this LCOV report")
+    mode.add_argument("--merge-only", type=Path, metavar="DIR", help="Check existing LCOV reports")
+    args = parser.parse_args()
+    if args.merge_only is None:
+        run_coverage(args.phase)
+        if args.phase:
+            return 0
+
+    print("  Merging LCOV output...")
+    reports = args.merge_only or Path(".")
+    lcov_path = Path("lcov.info")
+    _merge_lcov([reports / f"lcov-{phase}.info" for phase in PHASES], lcov_path)
 
     # 2. Parse coverage data
     coverage = parse_lcov(lcov_path)

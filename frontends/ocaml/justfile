@@ -20,7 +20,7 @@ setup:
 
 # Build libhegel (release) into the workspace's target/.
 build-libhegel:
-    cargo build --release -p hegeltest-c --manifest-path ../../Cargo.toml
+    test -n "${HEGEL_LIBHEGEL_PATH:-}" || cargo build --release -p hegeltest-c --manifest-path ../../Cargo.toml
 
 # Print the path of the in-tree libhegel build the tests load.
 libhegel-path:

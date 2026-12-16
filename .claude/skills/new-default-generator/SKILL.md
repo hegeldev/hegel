@@ -69,7 +69,7 @@ For feature-gated types, extend the existing `use super::{...};` block at the to
 
 A single test in the same test file as the generator's own tests:
 
-- **First-party type** → `frontends/rust/tests/test_<name>.rs`
+- **First-party type** → `frontends/rust/tests/generators/test_<name>.rs` (register the module in `generators/main.rs`)
 - **Feature-gated type** → `frontends/rust/tests/<lib>.rs` (with `#![cfg(feature = "<lib>")]` at the top, per the add-library-support skill)
 
 ```rust

@@ -22,6 +22,7 @@ if(HEGEL_APPROVAL_TESTS)
         GIT_TAG v.10.13.0
     )
     FetchContent_MakeAvailable(ApprovalTests)
+    set_property(TARGET ApprovalTests PROPERTY UNITY_BUILD ON)
 endif()
 
 # Interface target shared by all tests that use common/utils.h.
@@ -36,6 +37,22 @@ target_link_libraries(hegel_tests_common
         hegel
         GTest::gtest
 )
+
+add_executable(test_gtest test_gtest.cpp)
+target_link_libraries(test_gtest
+    PRIVATE
+        hegel
+        GTest::gtest
+)
+
+add_test(NAME test_gtest COMMAND test_gtest)
+set_tests_properties(test_gtest PROPERTIES
+    PASS_REGULAR_EXPRESSION "actual:"
+)
+
+if(COMMAND target_precompile_headers AND NOT HEGEL_COVERAGE)
+    target_precompile_headers(test_gtest PRIVATE <gtest/gtest.h> <hegel/hegel.h>)
+endif()
 
 # -----------------------------------------------------------------------------
 # hegel_add_test(NAME <name> SOURCE <path> [USE_UTILS] [INTERNAL] [APPROVALS])
@@ -85,6 +102,10 @@ function(hegel_add_test)
             PRIVATE
                 ${PROJECT_SOURCE_DIR}/src
         )
+    endif()
+
+    if(COMMAND target_precompile_headers AND NOT HEGEL_COVERAGE AND NOT HAT_APPROVALS)
+        target_precompile_headers(${HAT_NAME} REUSE_FROM test_gtest)
     endif()
 
     gtest_discover_tests(${HAT_NAME})
@@ -204,18 +225,6 @@ if(HEGEL_APPROVAL_TESTS)
     endif()
     gtest_discover_tests(test_printing)
 endif()
-
-add_executable(test_gtest test_gtest.cpp)
-target_link_libraries(test_gtest
-    PRIVATE
-        hegel
-        GTest::gtest
-)
-
-add_test(NAME test_gtest COMMAND test_gtest)
-set_tests_properties(test_gtest PROPERTIES
-    PASS_REGULAR_EXPRESSION "actual:"
-)
 
 # Misuses of printability that must not compile. Each case runs the compiler
 # on one source and passes when the diagnostic matches.

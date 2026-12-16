@@ -429,15 +429,14 @@ def test_pools():
 
 
 def test_pool_draw_from_empty_rejects():
-    class Empty(hegel.StateMachine):
-        def __init__(self, tc):
-            self.pool = Pool(tc)
+    def draw(tc):
+        pool = Pool(tc)
+        with pytest.raises(AssumeFailed):
+            tc.draw(pool.values_reusable())
+        with pytest.raises(AssumeFailed):
+            tc.draw(pool.values_consumed())
 
-        @hegel.rule()
-        def take(self, tc):
-            tc.draw(self.pool.values_reusable())
-
-    hegel.state_machine_test(Empty, test_cases=3, suppress_health_check=hegel.HealthCheck.all())()
+    run_test(draw, test_cases=1)
 
 
 def test_pool_filter_consumes_only_the_accepted_value():
@@ -597,7 +596,7 @@ class Bank(hegel.StateMachine):
 
 def test_concurrent_machine_finds_race(output):
     with pytest.raises(AssertionError) as info:
-        hegel.state_machine_test(Bank, test_cases=300)()
+        hegel.state_machine_test(Bank, test_cases=300, phases=[hegel.Phase.generate])()
     text = notes(info.value)[0]
     assert re.search(
         r'^Concurrency level: \d+\n---------------- Round 1: group "(deposit|withdraw)" '
@@ -926,23 +925,29 @@ def test_resolve_round_precedence():
         _resolve_round([_Event("control", InvalidArgument()), _Event("died")], tc)
 
 
+class FailingConcurrentMachine(hegel.StateMachine):
+    min_concurrency = 2
+    max_concurrency = 2
+    steps = 5
+
+    @hegel.rule()
+    def boom(self, tc):
+        raise ValueError("concurrent boom")
+
+
 def test_concurrent_failure_in_verbose_mode(output):
-    class Boom(hegel.StateMachine):
-        max_concurrency = 2
-        steps = 5
-
-        @hegel.rule()
-        def boom(self, tc):
-            raise ValueError("concurrent boom")
-
-    with pytest.raises(ValueError):
-        hegel.state_machine_test(Boom, test_cases=5, verbosity=hegel.Verbosity.verbose)()
+    with pytest.raises(ValueError, match="concurrent boom"):
+        hegel.state_machine_test(
+            FailingConcurrentMachine, test_cases=5, verbosity=hegel.Verbosity.verbose
+        )()
     assert output.text.count("ValueError: concurrent boom") >= 1
 
 
 def test_concurrent_failure_in_quiet_mode(output):
-    with pytest.raises(AssertionError) as info:
-        hegel.state_machine_test(Bank, test_cases=300, verbosity=hegel.Verbosity.quiet)()
+    with pytest.raises(ValueError, match="concurrent boom") as info:
+        hegel.state_machine_test(
+            FailingConcurrentMachine, test_cases=5, verbosity=hegel.Verbosity.quiet
+        )()
     assert notes(info.value) == []
     assert output.lines == []
 

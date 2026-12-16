@@ -10,7 +10,7 @@ set windows-shell := ["bash", "-uc"]
 
 # Build libhegel natively, the engine every Maven recipe below bundles.
 build-libhegel:
-    cargo build --release -p hegeltest-c --manifest-path ../../Cargo.toml
+    test -n "${HEGEL_LIBHEGEL_PATH:-}" || cargo build --release -p hegeltest-c --manifest-path ../../Cargo.toml
 
 # Compile every module and its tests.
 build: build-libhegel
