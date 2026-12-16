@@ -61,7 +61,7 @@ jobs:
             runner: ubuntu-8-core
             cc: clang-18
             cxx: clang++-18
-            packages: libc++-18-dev libc++abi-18-dev
+            packages: clang-18 libc++-18-dev libc++abi-18-dev
             cmake_flags: -DCMAKE_CXX_FLAGS="-stdlib=libc++"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
