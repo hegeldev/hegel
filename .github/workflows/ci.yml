@@ -397,6 +397,7 @@ jobs:
       - uses: $/.github/actions/setup-rust
         with:
           toolchain: nightly
+          tools: just cargo-nextest
           optimize-engine-only: "true"
       - name: Run tests
         run: just check-tests-minimal-versions
