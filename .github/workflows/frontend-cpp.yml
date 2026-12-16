@@ -18,10 +18,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just uv
-      - uses: ./.github/actions/download-libhegel
+      - uses: $/.github/actions/download-libhegel
       - name: Install clang-tidy
         run: |
           apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
@@ -77,10 +77,10 @@ jobs:
           read -r -a packages <<< "$PACKAGES"
           sudo apt-get "${apt_sources[@]}" update
           sudo apt-get "${apt_sources[@]}" install -y "${packages[@]}"
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: ./.github/actions/download-libhegel
+      - uses: $/.github/actions/download-libhegel
       - name: Run tests
         env:
           CC: ${{ matrix.toolchain.cc }}
@@ -102,7 +102,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
       - name: Run tests
         env:
           CC: cc
@@ -134,10 +134,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libboost-dev
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: ./.github/actions/download-libhegel
+      - uses: $/.github/actions/download-libhegel
       - name: Run consumer tests
         env:
           HEGEL_REQUIRE_BOOST: 1
@@ -156,10 +156,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: ./.github/actions/download-libhegel
+      - uses: $/.github/actions/download-libhegel
       - name: Build and run the C++17 consumer (HEGEL_REFLECTION=OFF)
         run: just cpp::check-cxx17
 
@@ -180,10 +180,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-18 llvm-18
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: ./.github/actions/download-libhegel
+      - uses: $/.github/actions/download-libhegel
       - name: Enforce coverage floor
         env:
           CC: clang-18
@@ -204,10 +204,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang-18
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: ./.github/actions/download-libhegel
+      - uses: $/.github/actions/download-libhegel
       - name: Run sanitizer tests
         env:
           CC: clang-18
@@ -226,7 +226,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           tools: just doxygen
       - name: Build the documentation
@@ -246,6 +246,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
       - name: Build from the source archive
         run: just check-source-archive cpp

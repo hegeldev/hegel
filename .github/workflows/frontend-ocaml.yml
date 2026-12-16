@@ -21,11 +21,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: ./.github/actions/download-libhegel
-      - uses: ./.github/actions/setup-opam
+      - uses: $/.github/actions/download-libhegel
+      - uses: $/.github/actions/setup-opam
         with:
           cache-key: opam-${{ runner.os }}-5.2.1-with-test-${{ hashFiles('frontends/ocaml/*.opam') }}
           cache-restore-keys: |
@@ -72,11 +72,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: ./.github/actions/download-libhegel
-      - uses: ./.github/actions/setup-opam
+      - uses: $/.github/actions/download-libhegel
+      - uses: $/.github/actions/setup-opam
         with:
           ocaml-version: ${{ matrix.ocaml }}
           # The OCaml version is part of the cache key so the matrix legs don't
@@ -113,10 +113,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: ./.github/actions/setup-opam
+      - uses: $/.github/actions/setup-opam
         with:
           cache-key: opam-${{ runner.os }}-5.2.1-with-doc-${{ hashFiles('frontends/ocaml/*.opam') }}
           cache-restore-keys: |
@@ -142,8 +142,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - uses: ./.github/actions/setup-opam
+      - uses: $/.github/actions/setup-rust
+      - uses: $/.github/actions/setup-opam
         with:
           cache-key: opam-${{ runner.os }}-5.2.1-smoke-${{ hashFiles('frontends/ocaml/*.opam') }}
           cache-restore-keys: |
@@ -171,10 +171,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: ./.github/actions/download-libhegel
+      - uses: $/.github/actions/download-libhegel
       - name: Check space for the OxCaml cache
         run: |
           df -h "$HOME"
@@ -183,7 +183,7 @@ jobs:
           fi
       - name: Install opam
         run: |
-          OPAM_VERSION="2.2.1"
+          OPAM_VERSION="2.6.1"
           curl -fsSL \
             "https://github.com/ocaml/opam/releases/download/${OPAM_VERSION}/opam-${OPAM_VERSION}-x86_64-linux" \
             -o /usr/local/bin/opam
@@ -288,8 +288,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - uses: ./.github/actions/setup-opam
+      - uses: $/.github/actions/setup-rust
+      - uses: $/.github/actions/setup-opam
         with:
           cache-key: opam-${{ runner.os }}-5.2.1-with-test-${{ hashFiles('frontends/ocaml/*.opam') }}
           cache-restore-keys: |

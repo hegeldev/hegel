@@ -19,7 +19,7 @@ jobs:
         with:
           persist-credentials: false
           lfs: true
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
       - name: Check Antithesis workload excerpts

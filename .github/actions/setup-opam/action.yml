@@ -28,7 +28,7 @@ runs:
     - name: Install opam
       shell: bash
       run: | # zizmor: ignore[github-env] static PATH entry, no untrusted input
-        OPAM_VERSION="2.2.1"
+        OPAM_VERSION="2.6.1"
         ARCH=$(uname -m)
         case "$RUNNER_OS" in
           Linux)
