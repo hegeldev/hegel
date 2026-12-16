@@ -338,6 +338,14 @@ jobs:
       contents: read
     uses: $/.github/workflows/frontend-typescript.yml
 
+  cpp-binaries:
+    name: cpp / binaries
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/cpp-binaries.yml
+
   cpp:
     name: cpp
     needs: [changes, build-libhegel]
@@ -684,7 +692,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, java-test-os, csharp, csharp-test-os, ocaml, go, go-test, website, test-minimal-versions, coverage-tests, coverage, nix, cpp-nix, cpp-tsan]
+    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, cpp-binaries, java, java-test-os, csharp, csharp-test-os, ocaml, go, go-test, website, test-minimal-versions, coverage-tests, coverage, nix, cpp-nix, cpp-tsan]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -705,7 +713,7 @@ jobs:
     # job evaluate its condition at all when a dependency was skipped. A push
     # confined to website/ tested nothing it could release.
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event_name == 'push' && github.repository == 'hegeldev/hegel' && needs.changes.outputs.code == 'true' }}
-    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, java-test-os, csharp, csharp-test-os, ocaml, go, go-test, website, test-minimal-versions, coverage-tests, coverage, nix, cpp-nix, cpp-tsan]
+    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, cpp-binaries, java, java-test-os, csharp, csharp-test-os, ocaml, go, go-test, website, test-minimal-versions, coverage-tests, coverage, nix, cpp-nix, cpp-tsan]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

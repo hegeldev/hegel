@@ -34,14 +34,9 @@ jobs:
         env:
           CLANG_TIDY: clang-tidy-18
 
-  binaries:
-    permissions:
-      contents: read
-    uses: $/.github/workflows/cpp-binaries.yml
-
   test:
     name: test (${{ matrix.toolchain.compiler }})
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.toolchain.runner || 'ubuntu-24.04' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -63,6 +58,7 @@ jobs:
             cxx: clang++-18
 
           - compiler: clang++-18 with libc++
+            runner: ubuntu-8-core
             cc: clang-18
             cxx: clang++-18
             packages: libc++-18-dev libc++abi-18-dev

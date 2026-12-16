@@ -33,13 +33,22 @@ jobs:
           CC: gcc-13
           CXX: g++-13
         run: bash frontends/cpp/scripts/binary-archive.sh "$RUNNER_TEMP/archives"
+      - name: Cache the consumer image
+        id: consumer
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/hegel-consumer.tar
+          key: cpp-consumer-${{ matrix.arch }}-${{ hashFiles('frontends/cpp/tests/consumer/binary-archive.Dockerfile') }}
+      - name: Build the consumer image
+        if: steps.consumer.outputs.cache-hit != 'true'
+        run: |
+          docker build -t hegel-consumer - < frontends/cpp/tests/consumer/binary-archive.Dockerfile
+          docker save -o "$RUNNER_TEMP/hegel-consumer.tar" hegel-consumer
+      - name: Load the cached consumer image
+        if: steps.consumer.outputs.cache-hit == 'true'
+        run: docker load -i "$RUNNER_TEMP/hegel-consumer.tar"
       - name: Test the relocated package offline
         run: |
-          docker build -t hegel-consumer - <<'EOF'
-          FROM ubuntu:24.04
-          RUN apt-get update && apt-get install -y --no-install-recommends cmake make g++-13
-          USER 1000:1000
-          EOF
           docker run --rm -i --network none -v "$RUNNER_TEMP/archives:/archives:ro" \
             hegel-consumer bash < frontends/cpp/tests/consumer/binary-archive.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
