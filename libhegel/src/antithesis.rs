@@ -48,6 +48,7 @@ const VOIDSTAR_PATH: &str = "/usr/lib/libvoidstar.so";
 const FUZZ_GET_RANDOM: &str = "fuzz_get_random";
 
 /// The environment variable naming Antithesis's fault-control program.
+#[cfg(any(unix, test))]
 const FAULT_CONTROL_VAR: &str = "ANTITHESIS_FAULT_CONTROL";
 
 /// The fault-control program's flag to hold fault injection.

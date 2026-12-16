@@ -55,7 +55,7 @@ runs:
     # out of the repository's cache quota. PRs restore main's instead.
     - name: Restore opam
       id: cache-opam
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.opam
@@ -120,7 +120,7 @@ runs:
 
     - name: Save opam
       if: github.ref == 'refs/heads/main' && steps.cache-opam.outputs.cache-hit != 'true'
-      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.opam
