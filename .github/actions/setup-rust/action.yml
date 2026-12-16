@@ -52,7 +52,8 @@ runs:
         profile.dev.opt-level = 0
         profile.dev.package.hegeltest-c.opt-level = 1
         EOF
-    - uses: $/.github/actions/install-tools
+    - if: inputs.tools != ''
+      uses: $/.github/actions/install-tools
       with:
         tools: ${{ inputs.tools }}
     # Windows Defender real-time scanning of every .obj/.exe/.pdb cargo

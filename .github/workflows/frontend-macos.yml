@@ -1,0 +1,146 @@
+name: macos
+
+on:
+  workflow_call:
+    inputs:
+      cpp:
+        type: boolean
+        required: true
+      java:
+        type: boolean
+        required: true
+      csharp:
+        type: boolean
+        required: true
+      ocaml:
+        type: boolean
+        required: true
+      go:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-libhegel:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-rust
+        with:
+          tools: ""
+      - run: cargo build --locked --release -p hegeltest-c
+        env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libhegel-darwin-arm64
+          path: target/release/libhegel_c.dylib
+          if-no-files-found: error
+          overwrite: true
+
+  cpp:
+    needs: build-libhegel
+    if: ${{ inputs.cpp }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/download-libhegel
+      - uses: $/.github/actions/test-cpp
+        with:
+          compiler: apple-clang
+          cc: cc
+          cxx: c++
+
+  ocaml:
+    needs: build-libhegel
+    if: ${{ inputs.ocaml }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/download-libhegel
+      - uses: $/.github/actions/setup-opam
+        with:
+          cache-key: opam-${{ runner.os }}-5.2.1-smoke-${{ hashFiles('frontends/ocaml/*.opam') }}
+          cache-restore-keys: |
+            opam-${{ runner.os }}-5.2.1-smoke-
+          deps-flags: --with-test
+      - name: Run tests
+        working-directory: frontends/ocaml
+        run: opam exec -- dune runtest
+
+  java:
+    needs: build-libhegel
+    if: ${{ inputs.java }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/download-libhegel
+      - uses: $/.github/actions/install-tools
+        with:
+          tools: just
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('frontends/java/**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-${{ github.job }}-
+      - name: Test
+        env:
+          MAVEN_ARGS: -T 2
+        run: just java::test
+
+  csharp:
+    needs: build-libhegel
+    if: ${{ inputs.csharp }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/download-libhegel
+      - uses: $/.github/actions/install-tools
+        with:
+          tools: just
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Test
+        run: just csharp::test
+
+  go:
+    needs: build-libhegel
+    if: ${{ inputs.go }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/download-libhegel
+      - uses: $/.github/actions/install-tools
+        with:
+          tools: just
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache-dependency-path: frontends/go/go.sum
+      - name: Run the test suite
+        run: just --no-deps go::check-test-no-coverage

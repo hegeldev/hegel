@@ -90,6 +90,7 @@ jobs:
             frontend: &frontend
               - *native
               - '.github/actions/download-libhegel/**'
+              - '.github/workflows/frontend-macos.yml'
               - '.github/scripts/release.py'
             libhegel:
               - *native
@@ -115,6 +116,7 @@ jobs:
             cpp:
               - *frontend
               - '.github/workflows/frontend-cpp.yml'
+              - '.github/actions/test-cpp/**'
               - '.github/workflows/cpp-binaries.yml'
               - 'libhegel/**'
               - 'frontends/cpp/**'
@@ -180,6 +182,23 @@ jobs:
           path: target/release/libhegel_c.so
           if-no-files-found: error
           overwrite: true
+
+  macos:
+    needs: changes
+    if: >-
+      needs.changes.outputs.csharp == 'true' ||
+      (github.event_name != 'pull_request' &&
+       (needs.changes.outputs.cpp == 'true' || needs.changes.outputs.java == 'true' ||
+        needs.changes.outputs.ocaml == 'true' || needs.changes.outputs.go == 'true'))
+    permissions:
+      contents: read
+    uses: $/.github/workflows/frontend-macos.yml
+    with:
+      cpp: ${{ github.event_name != 'pull_request' && needs.changes.outputs.cpp == 'true' }}
+      java: ${{ github.event_name != 'pull_request' && needs.changes.outputs.java == 'true' }}
+      csharp: ${{ needs.changes.outputs.csharp == 'true' }}
+      ocaml: ${{ github.event_name != 'pull_request' && needs.changes.outputs.ocaml == 'true' }}
+      go: ${{ github.event_name != 'pull_request' && needs.changes.outputs.go == 'true' }}
 
   # Workspace-wide lints (formatting, clippy, the scripts/check-*.py lints),
   # component lints except C++ and C# (in their own workflows), workflow lint and
@@ -568,15 +587,11 @@ jobs:
   java-test-os:
     needs: changes
     if: needs.changes.outputs.java == 'true'
-    name: java / test (${{ matrix.os }})
-    runs-on: ${{ matrix.os == 'windows-2025' && 'windows-8-core' || matrix.os }}
+    name: java / test (windows-2025)
+    runs-on: windows-8-core
     timeout-minutes: 15
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-2025"]' || '["macos-latest", "windows-2025"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -600,15 +615,11 @@ jobs:
   csharp-test-os:
     needs: changes
     if: needs.changes.outputs.csharp == 'true'
-    name: csharp / test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: csharp / test (windows-2025)
+    runs-on: windows-2025
     timeout-minutes: 15
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-2025]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -617,7 +628,6 @@ jobs:
         with:
           exclude-from-defender: "false"
       - name: Select the installed .NET 10 SDK
-        if: runner.os == 'Windows'
         id: sdk
         shell: pwsh
         run: |
@@ -706,7 +716,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, cpp-binaries, java, java-test-os, csharp, csharp-test-os, ocaml, go, go-test, website, test-minimal-versions, coverage-tests, coverage, nix, cpp-nix, cpp-tsan]
+    needs: [changes, build-libhegel, macos, lint, libhegel, rust, python, typescript, cpp, cpp-binaries, java, java-test-os, csharp, csharp-test-os, ocaml, go, go-test, website, test-minimal-versions, coverage-tests, coverage, nix, cpp-nix, cpp-tsan]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -727,7 +737,7 @@ jobs:
     # job evaluate its condition at all when a dependency was skipped. A push
     # confined to website/ tested nothing it could release.
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event_name == 'push' && github.repository == 'hegeldev/hegel' && needs.changes.outputs.code == 'true' }}
-    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, cpp-binaries, java, java-test-os, csharp, csharp-test-os, ocaml, go, go-test, website, test-minimal-versions, coverage-tests, coverage, nix, cpp-nix, cpp-tsan]
+    needs: [changes, build-libhegel, macos, lint, libhegel, rust, python, typescript, cpp, cpp-binaries, java, java-test-os, csharp, csharp-test-os, ocaml, go, go-test, website, test-minimal-versions, coverage-tests, coverage, nix, cpp-nix, cpp-tsan]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
