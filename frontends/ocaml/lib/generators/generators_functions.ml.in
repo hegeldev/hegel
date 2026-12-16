@@ -66,9 +66,9 @@ let%template make
       then
         Internal.print_line tc (fun () ->
           [ Text (display ^ " ")
-          ; Value (sexp_of_arg arg)
+          ; Value (Internal.run_printer sexp_of_arg arg)
           ; Text " = "
-          ; Value (show_ret ret)
+          ; Value (Internal.run_printer show_ret ret)
           ]);
       ret
     in

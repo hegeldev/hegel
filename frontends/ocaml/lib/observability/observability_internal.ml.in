@@ -48,7 +48,7 @@ let create () =
   }
 ;;
 
-let predicate t location satisfied =
+let record_predicate t location satisfied =
   Locked.protect t.data (fun d ->
     let key = "assume() at " ^ location in
     let yes, no = Option.value ~default:(0, 0) (Hashtbl.find_opt d.predicates key) in

@@ -168,9 +168,9 @@ module Observation : sig
       the integer [42] and the string ["42"] both appear as ["42"].
       {!Hegel.with_printer} changes both [arguments] and [representation].
 
-      Silent draws use the same conversion. If a silent draw has no printer
-      or its printer raises, the argument appears as ["<opaque>"]. Nested
-      draws are part of the outer argument.
+      Silent draws use the same conversion. If a silent draw has no printer,
+      the argument appears as ["<opaque>"]. Nested draws are part of the
+      outer argument.
 
       {3 Test case timing}
 

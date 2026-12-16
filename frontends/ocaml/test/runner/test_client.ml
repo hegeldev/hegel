@@ -132,6 +132,12 @@ let test_register_profile_round_trip () =
         ; print_blob = i mod 2 = 0
         ; report_multiple_failures = true
         ; stop_on_first_failure = i mod 2 = 1
+        ; observability =
+            (match i with
+             | 0 -> Disabled
+             | 1 -> Default
+             | _ -> Path "observations")
+        ; observability_phases = [ Generate; Shrink ]
         ; show_statistics = true
         ; backend = (if i mod 2 = 0 then Settings.Default else Settings.Urandom)
         ; nondeterminism_strictness =
@@ -164,6 +170,11 @@ let test_set_default_profile () =
    binary with [HEGEL_TEST_CONFIG_CHILD] set, which makes the runner call
    [config_child] and exit. *)
 let config_child () =
+  let observed = Settings.from_profile "noblob" in
+  if
+    (not (Poly.equal observed.observability (Settings.Observability.Path "records")))
+    || not (Poly.equal observed.observability_phases Settings.[ Reuse; Shrink ])
+  then failwith "observability settings from hegel.toml";
   let n = (Settings.default ()).test_cases in
   if n <> 7 then failwithf "default: expected 7 test cases from hegel.toml, got %d" n ();
   let n = (Settings.from_profile "nightly").test_cases in
@@ -192,6 +203,8 @@ let test_hegel_toml_config () =
          test_cases = 7\n\n\
          [profiles.noblob]\n\
          print_blob = false\n\
+         observability = \"records\"\n\
+         observability_phases = [\"reuse\", \"shrink\"]\n\
          nondeterminism_strictness = \"warn\"\n";
     let pid =
       Unix.create_process_env
@@ -206,6 +219,29 @@ let test_hegel_toml_config () =
       Alcotest.failf
         "child reading hegel.toml failed: %s"
         (Unix.Exit_or_signal.to_string_hum status))
+;;
+
+let test_observability_env () =
+  let key = "HEGEL_OBSERVABILITY" in
+  let phases = "HEGEL_OBSERVABILITY_PHASES" in
+  let saved = List.map [ key; phases ] ~f:(fun k -> k, Sys.getenv k) in
+  Exn.protect
+    ~finally:(fun () ->
+      List.iter saved ~f:(function
+        | k, None -> Test_helpers.unsetenv k
+        | key, Some data -> Unix.putenv ~key ~data))
+    ~f:(fun () ->
+      Unix.putenv ~key ~data:"true";
+      Unix.putenv ~key:phases ~data:"generate,shrink";
+      let s = Settings.default () in
+      Alcotest.(check bool)
+        "env directory"
+        true
+        (Poly.equal s.observability Settings.Observability.Default);
+      Alcotest.(check bool)
+        "env phases"
+        true
+        (Poly.equal s.observability_phases Settings.[ Generate; Shrink ]))
 ;;
 
 let test_settings_create () =
@@ -376,6 +412,36 @@ let test_render_sexp_breaks_when_narrow () =
 (* ==== Real-engine run tests ==== *)
 
 let int_gen = integers ~min_value:0 ~max_value:100 ()
+
+let test_printer_errors () =
+  let settings =
+    { (Settings.create ~test_cases:1 ()) with
+      verbosity = Verbose
+    ; observability = Disabled
+    ; database = Disabled
+    }
+  in
+  let check name body =
+    let attempts = ref 0 in
+    Alcotest.check_raises name Stdlib.Exit (fun () ->
+      run_hegel_test ~settings (fun tc ->
+        incr attempts;
+        body tc));
+    Alcotest.(check int) "no retries" 1 !attempts
+  in
+  let broken _ = raise Stdlib.Exit in
+  let gen = with_printer broken int_gen in
+  check "draw" (fun tc -> ignore (draw tc gen : int));
+  check "function argument" (fun tc ->
+    let f = draw_silent tc (functions ~sexp_of_arg:broken ~returns:int_gen ()) in
+    ignore (f 0 : int));
+  check "function result" (fun tc ->
+    let f = draw_silent tc (functions ~returns:gen ()) in
+    ignore (f 0 : int));
+  check "state" (fun tc ->
+    let rule = Stateful.Rule.create ~name:"step" ~step:(fun _ () -> ()) () in
+    Stateful.run_internal ~init:() ~rules:[ rule ] ~invariants:[] ~sexp_of_state:broken tc)
+;;
 
 exception Too_big of int
 
@@ -584,6 +650,7 @@ let test_test_location_invalid_utf8 () =
   match
     run_hegel_test
       ~settings:(Hegel.Settings.create ~test_cases:1 ())
+      ~database_key:"valid-key"
       ~test_location:{ sample_location with file = "\xff.ml" }
       (fun _tc -> ())
   with
@@ -619,6 +686,7 @@ let tests =
       test_register_profile_round_trip
   ; Alcotest.test_case "set_default_profile" `Quick test_set_default_profile
   ; Alcotest.test_case "hegel.toml via HEGEL_CONFIG" `Quick test_hegel_toml_config
+  ; Alcotest.test_case "observability environment" `Quick test_observability_env
   ; Alcotest.test_case "Settings.create" `Quick test_settings_create
   ; Alcotest.test_case "health_check_to_string" `Quick test_health_check_to_string
   ; Alcotest.test_case "phase_to_string" `Quick test_phase_to_string
@@ -636,6 +704,7 @@ let tests =
       `Quick
       test_run_quiet_raises_shrunk_failure
   ; Alcotest.test_case "run Usage_error propagates" `Quick test_run_usage_error_propagates
+  ; Alcotest.test_case "printer errors propagate" `Quick test_printer_errors
   ; Alcotest.test_case
       "run Internal_error propagates"
       `Quick

@@ -71,6 +71,7 @@ type owned = owned_state Locked.t
 type test_case KIND(value mod portable contended) =
   { handle : Ffi.test_case
   ; context : Ffi.context
+  ; observation : Observability_internal.t option
   ; wants_output : bool
   ; verbosity : Settings.verbosity
   ; test_aborted : bool Atomic.t
@@ -131,6 +132,7 @@ let clone (tc : test_case) =
   own_clone tc context handle;
   { handle
   ; context
+  ; observation = tc.observation
   ; wants_output = tc.wants_output
   ; verbosity = tc.verbosity
   ; test_aborted = Atomic.make false
@@ -148,6 +150,7 @@ let with_block (tc : test_case) ~indent LOCAL(f) =
   let b =
     { handle
     ; context
+    ; observation = tc.observation
     ; wants_output = tc.wants_output
     ; verbosity = tc.verbosity
     ; test_aborted = Atomic.make false
@@ -465,14 +468,45 @@ let stderr_color code s =
   if stderr_color_enabled () then Printf.sprintf "\027[%sm%s\027[0m" code s else s
 ;;
 
-(** [assume tc condition] rejects the current test case if [condition] is
-    [false]. The [tc] handle is accepted for API symmetry with the other
-    per-test-case primitives; the rejection is client-side (raising
-    {!Assume_rejected}) and does not consult [tc]. *)
-let assume _tc condition = if not condition then raise Assume_rejected
+let assume tc condition =
+  (match tc.observation with
+   | None -> ()
+   | Some obs ->
+     let location =
+       Option.fold
+         ~none:"<unknown>"
+         ~some:(fun (loc : Printexc.location) ->
+           Printf.sprintf "%s:%d" loc.filename loc.line_number)
+         (user_location (Printexc.get_callstack 32))
+     in
+     Observability_internal.record_predicate obs location condition);
+  if not condition then raise Assume_rejected
+;;
+
+let test_case_wants_observation tc = Option.is_some tc.observation
+
+exception Printer_error of exn * Printexc.raw_backtrace
+
+let run_printer sexp_of value =
+  try sexp_of value with
+  | exn -> raise (Printer_error (exn, Printexc.get_raw_backtrace ()))
+;;
+
+let test_case_observe_draw tc name generate sexp_of =
+  incr_draw_depth tc;
+  Fun.protect
+    ~finally:(fun () -> decr_draw_depth tc)
+    (fun () ->
+      Observability_internal.draw
+        (Option.get tc.observation)
+        name
+        generate
+        (run_printer sexp_of))
+;;
+;;
 
 (** [should_print tc] says whether the engine uses what this test case prints
-    (see {!Ffi.test_case_wants_output}): never under [Quiet], on the cases the
+    for observations and reports (see {!Ffi.test_case_wants_output}): on the cases the
     engine stamps for capture under [Normal], and on every test case under
     [Verbose] or [Debug]. *)
 let should_print tc = tc.wants_output
@@ -782,17 +816,22 @@ let unpause_faults tc = Ffi.unpause_faults tc.context tc.handle
     extension. The caller must free the handle. *)
 let build_ffi_settings ctx (settings : Settings.t) ~database_key ~test_location =
   let s = Settings.to_ffi ctx settings ~database_key in
-  Option.iter
-    (fun (loc : test_location) ->
-      Ffi.settings_test_location
-        ctx
-        s
-        ~file:loc.file
-        ~begin_line:loc.begin_line
-        ~class_name:(Filename.remove_extension loc.file)
-        ~function_name:loc.function_name)
-    test_location;
-  s
+  match
+    Option.iter
+      (fun (loc : test_location) ->
+        Ffi.settings_test_location
+          ctx
+          s
+          ~file:loc.file
+          ~begin_line:loc.begin_line
+          ~class_name:(Filename.remove_extension loc.file)
+          ~function_name:loc.function_name)
+      test_location
+  with
+  | () -> s
+  | exception exn ->
+    Ffi.settings_free ctx s;
+    raise exn
 ;;
 
 type interesting_case =
@@ -939,7 +978,12 @@ let run_test
         test_location
   in
   let ctx = Ffi.context_new () in
-  let ffi_settings = build_ffi_settings ctx settings ~database_key ~test_location in
+  let ffi_settings =
+    try build_ffi_settings ctx settings ~database_key ~test_location with
+    | exn ->
+      Ffi.context_free ctx;
+      raise exn
+  in
   let failures = Hashtbl.create 4 in
   let run_case handle =
     let wants_output = Ffi.test_case_wants_output ctx handle in
@@ -947,6 +991,10 @@ let run_test
     let (tc : test_case) =
       { handle
       ; context = ctx
+      ; observation =
+          (if Ffi.test_case_wants_observation ctx handle
+           then Some (Observability_internal.create ())
+           else None)
       ; wants_output
       ; verbosity = settings.verbosity
       ; test_aborted = Atomic.make false
@@ -961,6 +1009,8 @@ let run_test
       | exception Assume_rejected -> Invalid
       | exception Stop_test -> Overrun
       | exception Flaky_strategy -> Invalid
+      (* Replays can skip printing, so a printer failure cannot reliably be shrunk. *)
+      | exception Printer_error (exn, bt) -> Printexc.raise_with_backtrace exn bt
       | exception ((Usage_error _ | Internal_error _) as control) -> raise control
       | exception exn ->
         let backtrace = Printexc.get_raw_backtrace () in
@@ -985,6 +1035,10 @@ let run_test
         , (if wants_output then Some (render_summary exn backtrace) else None)
         , if wants_detail then Some (render_detail exn backtrace) else None )
     in
+    (match tc.observation with
+     | None -> ()
+     | Some obs ->
+       Observability_internal.submit obs ctx handle ~invalid:(status = Ffi.Invalid));
     Ffi.mark_complete ctx handle status ~origin ~summary ~detail;
     (* Keep the exception of the failure the engine reports for each origin
        (its newest stamped one), so the exception raised matches the report. *)
