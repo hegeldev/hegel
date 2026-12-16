@@ -1,6 +1,5 @@
 #include <stdatomic.h>
 #include <stdlib.h>
-#include <time.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -169,17 +168,6 @@ intnat hegel_ocaml_call_handle(intnat fn, intnat ctx, intnat handle) {
 value hegel_ocaml_call_handle_byte(value fn, value ctx, value handle) {
   return Val_long(hegel_ocaml_call_handle(Nativeint_val(fn), Nativeint_val(ctx),
                                           Nativeint_val(handle)));
-}
-
-double hegel_ocaml_monotonic_time(value unit) {
-  (void)unit;
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-}
-
-value hegel_ocaml_monotonic_time_byte(value unit) {
-  return caml_copy_double(hegel_ocaml_monotonic_time(unit));
 }
 
 typedef int (*set_observation_fn)(void *, void *, hegel_string_t);

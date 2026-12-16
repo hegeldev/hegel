@@ -79,10 +79,10 @@ let add_time t key elapsed =
 
 let draw t name generate sexp_of =
   let key = argument_key t name in
-  let started = Ffi.monotonic_time () in
+  let started = Unix.gettimeofday () in
   let value =
     Fun.protect generate ~finally:(fun () ->
-      let elapsed = Ffi.monotonic_time () -. started in
+      let elapsed = max 0. (Unix.gettimeofday () -. started) in
       let timing_key =
         match t.step with
         | None -> key
@@ -112,10 +112,10 @@ let start_step t ~name ~selection =
   let key =
     (if Option.is_some selection then "execute:rule:" else "execute:invariant:") ^ name
   in
-  let started = Ffi.monotonic_time () in
+  let started = Unix.gettimeofday () in
   ( { t with step = Some step }
   , fun () ->
-      let elapsed = Ffi.monotonic_time () -. started in
+      let elapsed = Unix.gettimeofday () -. started in
       let draw_time = Locked.protect step (fun s -> s.draw_time) in
       add_time t key (max 0. (elapsed -. draw_time)) )
 ;;

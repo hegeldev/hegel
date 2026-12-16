@@ -1641,12 +1641,6 @@ external stub_set_observation
   = "hegel_ocaml_set_observation_byte" "hegel_ocaml_set_observation"
 [@@noalloc]
 
-external monotonic_time
-  :  unit
-  -> (float[@unboxed])
-  = "hegel_ocaml_monotonic_time_byte" "hegel_ocaml_monotonic_time"
-[@@noalloc]
-
 external stub_add_observer
   :  nativeint
   -> nativeint
@@ -3275,7 +3269,6 @@ let test_case_set_observation_metadata =
   Obj.magic_portable test_case_set_observation_metadata
 ;;
 
-let monotonic_time = Obj.magic_portable monotonic_time
 let with_observer = Obj.magic_portable with_observer
 let test_case_wants_output = Obj.magic_portable test_case_wants_output
 let test_case_wants_detail = Obj.magic_portable test_case_wants_detail
