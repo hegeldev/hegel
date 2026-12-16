@@ -438,7 +438,7 @@ fn a_directory_that_cannot_be_watched_is_an_error() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn the_first_rollout_ends_the_wait_and_later_ones_queue_a_rerandomize() {
+fn on_older_releases_the_first_touch_ends_the_wait_and_later_ones_queue_a_rerandomize() {
     let output = tempfile::TempDir::new().unwrap();
     let rollouts = tempfile::TempDir::new().unwrap();
     let file = rollouts.path().join(ROLLOUT_FILE);
@@ -508,4 +508,43 @@ fn a_machine_never_waits_behind_a_thread_holding_the_rollouts() {
     assert!(!lifecycle.take_rerandomize());
     drop(held);
     assert!(!lifecycle.take_rerandomize());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn creating_the_first_rollout_file_ends_the_wait() {
+    let output = tempfile::TempDir::new().unwrap();
+    let rollouts = tempfile::TempDir::new().unwrap();
+    touch(&rollouts.path().join(ROLLOUT_FILE));
+    let mut lifecycle = lifecycle_in(
+        Some(output.path().to_str().unwrap()),
+        rollouts.path().to_str().unwrap(),
+    );
+    lifecycle.prepare(true).unwrap();
+    let first = rollouts.path().join(FIRST_ROLLOUT_FILE);
+    let antithesis = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(&first, b"").unwrap();
+    });
+    lifecycle.wait_for_first_rollout().unwrap();
+    antithesis.join().unwrap();
+    assert!(lifecycle.take_rerandomize());
+    assert!(!lifecycle.take_rerandomize());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_existing_first_rollout_file_means_no_wait() {
+    let output = tempfile::TempDir::new().unwrap();
+    let rollouts = tempfile::TempDir::new().unwrap();
+    touch(&rollouts.path().join(FIRST_ROLLOUT_FILE));
+    let mut lifecycle = lifecycle_in(
+        Some(output.path().to_str().unwrap()),
+        rollouts.path().to_str().unwrap(),
+    );
+    lifecycle.prepare(true).unwrap();
+    lifecycle.wait_for_first_rollout().unwrap();
+    assert!(lifecycle.take_rerandomize());
+    touch(&rollouts.path().join(ROLLOUT_FILE));
+    assert!(lifecycle.take_rerandomize());
 }

@@ -298,13 +298,19 @@ fn check_antithesis_output_dir(output_dir: &str) -> Result<(), RunError> {
     Ok(())
 }
 
-/// The directory Antithesis mounts in every container, holding the file
-/// it touches each time it starts a rollout.
+/// The directory Antithesis mounts in every container, holding the files
+/// that report its rollouts.
 const ROLLOUTS_DIR: &str = "/opt/antithesis/rollouts";
 
 /// The file in [`ROLLOUTS_DIR`] that Antithesis touches (opens for
 /// writing and closes) at the start of every rollout.
 const ROLLOUT_FILE: &str = "new";
+
+/// The file in [`ROLLOUTS_DIR`] that Antithesis creates, once, when it has
+/// taken the setup complete snapshot and starts the first rollout. Older
+/// releases do not create it, so the first touch of [`ROLLOUT_FILE`] also
+/// counts.
+const FIRST_ROLLOUT_FILE: &str = "first";
 
 /// The first Antithesis release that provides [`ROLLOUTS_DIR`].
 const ROLLOUTS_MIN_ANTITHESIS_VERSION: &str = "69.2";
@@ -332,9 +338,20 @@ impl Default for Rollouts {
 
 #[derive(Default)]
 struct RolloutState {
-    watch: Option<crate::sys::CloseWriteWatch>,
+    watch: Option<crate::sys::DirWatch>,
     dir: String,
     generation: u64,
+}
+
+/// Whether Antithesis has created [`FIRST_ROLLOUT_FILE`] in `dir`.
+#[cfg(not(target_family = "wasm"))]
+fn first_rollout_started(dir: &str) -> bool {
+    crate::sys::fs::exists(&format!("{dir}/{FIRST_ROLLOUT_FILE}"))
+}
+
+#[cfg(target_family = "wasm")]
+fn first_rollout_started(_dir: &str) -> bool {
+    false
 }
 
 /// The message for a failure to watch, or read the watch on, `dir`.
@@ -347,7 +364,7 @@ impl Rollouts {
     fn arm(&self, dir: &str) -> Result<(), String> {
         let mut state = self.state.lock();
         if state.watch.is_none() {
-            let watch = crate::sys::CloseWriteWatch::new(dir).map_err(watch_failed(dir))?;
+            let watch = crate::sys::DirWatch::new(dir).map_err(watch_failed(dir))?;
             state.watch = Some(watch);
             state.dir = dir.to_string();
         }
@@ -355,7 +372,10 @@ impl Rollouts {
     }
 
     /// Block until the first rollout, unless one has already been seen or
-    /// nothing is watching.
+    /// nothing is watching. Antithesis creating [`FIRST_ROLLOUT_FILE`] ends
+    /// the wait, as does, on older releases, its first touch of
+    /// [`ROLLOUT_FILE`]. When the file already exists, as for a process
+    /// started after the snapshot, there is no wait.
     fn wait_for_first(&self) -> Result<(), String> {
         let mut state = self.state.lock();
         if state.generation > 0 {
@@ -364,7 +384,11 @@ impl Rollouts {
         let Some(watch) = &state.watch else {
             return Ok(());
         };
-        watch.wait(ROLLOUT_FILE).map_err(watch_failed(&state.dir))?;
+        if !first_rollout_started(&state.dir) {
+            watch
+                .wait(&[FIRST_ROLLOUT_FILE, ROLLOUT_FILE])
+                .map_err(watch_failed(&state.dir))?;
+        }
         state.generation += 1;
         Ok(())
     }
@@ -478,7 +502,9 @@ impl Lifecycle {
     }
 
     /// Block until the first rollout starts, when [`Lifecycle::prepare`]
-    /// started watching for one and none has been seen yet.
+    /// started watching for one and none has been seen yet: until
+    /// Antithesis creates `rollouts/first`, or on older releases first
+    /// touches `rollouts/new`. No wait when `first` already exists.
     pub(crate) fn wait_for_first_rollout(&self) -> Result<(), String> {
         self.rollouts.wait_for_first()
     }

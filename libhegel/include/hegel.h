@@ -3347,7 +3347,11 @@ hegel_result_t hegel_state_machine_add_hook(hegel_context_t *ctx,
  - The first call starts watching `/opt/antithesis/rollouts` for
    rollouts.
  - After the last run setup callback, the call reports setup complete to
-   Antithesis and blocks until Antithesis starts the first rollout.
+   Antithesis and blocks until Antithesis starts the first rollout: it
+   creates `/opt/antithesis/rollouts/first` (or, on releases before
+   that file, first touches `/opt/antithesis/rollouts/new`). When `first`
+   already exists, as for a process started after the snapshot, it does
+   not block.
    Release any runtime lock (Python's GIL, OCaml's domain lock) around
    it.
  - Fault injection is paused from the call that hands out the first

@@ -182,34 +182,39 @@ pub(super) fn exists(path: &str) -> bool {
     rustix::fs::stat(path).is_ok()
 }
 
-/// An inotify watch for files in one directory being closed after a write.
+/// An inotify watch for files in one directory being written or appearing.
 #[cfg(target_os = "linux")]
-pub(super) struct CloseWriteWatch {
+pub(super) struct DirWatch {
     fd: rustix::fd::OwnedFd,
 }
 
 #[cfg(target_os = "linux")]
-impl CloseWriteWatch {
-    pub(super) fn new(dir: &str) -> Result<CloseWriteWatch, Error> {
+impl DirWatch {
+    pub(super) fn new(dir: &str) -> Result<DirWatch, Error> {
         use rustix::fs::inotify::{CreateFlags, WatchFlags, add_watch, init};
         let fd = init(CreateFlags::CLOEXEC)?;
-        add_watch(&fd, dir, WatchFlags::CLOSE_WRITE)?;
-        Ok(CloseWriteWatch { fd })
+        let flags = WatchFlags::CLOSE_WRITE | WatchFlags::CREATE | WatchFlags::MOVED_TO;
+        add_watch(&fd, dir, flags)?;
+        Ok(DirWatch { fd })
     }
 
     /// Block until the kernel has events for the watch, then report whether
-    /// any queued event names `name` or reports an overflow.
-    pub(super) fn wait(&self, name: &str) -> Result<bool, Error> {
+    /// any queued event names one of `names` or reports an overflow.
+    pub(super) fn wait(&self, names: &[&str]) -> Result<bool, Error> {
         let mut buf = [core::mem::MaybeUninit::uninit(); 4096];
         let mut reader = rustix::fs::inotify::Reader::new(&self.fd, &mut buf);
         let mut found = false;
         loop {
-            found |= retry_intr(|| reader.next().map(|event| rollout_event(event, name)))?;
+            found |= retry_intr(|| reader.next().map(|event| watched_event(event, names)))?;
             if reader.is_buffer_empty() {
                 break;
             }
         }
-        Ok(self.drain(name)? || found)
+        let mut drained = false;
+        for name in names {
+            drained |= self.drain(name)?;
+        }
+        Ok(drained || found)
     }
 
     /// Whether any queued event names `name` or reports an overflow,
@@ -220,7 +225,9 @@ impl CloseWriteWatch {
         let mut buf = [core::mem::MaybeUninit::uninit(); 4096];
         let mut reader = rustix::fs::inotify::Reader::new(&self.fd, &mut buf);
         let mut found = false;
-        while let Ok(event) = retry_intr(|| reader.next().map(|event| rollout_event(event, name))) {
+        while let Ok(event) =
+            retry_intr(|| reader.next().map(|event| watched_event(event, &[name])))
+        {
             found |= event;
         }
         rustix::io::ioctl_fionbio(&self.fd, false)?;
@@ -228,17 +235,18 @@ impl CloseWriteWatch {
     }
 }
 
-/// Whether `event` is `name` being closed after a write, or the kernel
-/// reporting that its queue overflowed and dropped events, which may have
-/// included one.
+/// Whether `event` is one of `names` being written or appearing, or the
+/// kernel reporting that its queue overflowed and dropped events, which
+/// may have included one.
 #[cfg(target_os = "linux")]
-fn rollout_event(event: rustix::fs::inotify::Event<'_>, name: &str) -> bool {
+fn watched_event(event: rustix::fs::inotify::Event<'_>, names: &[&str]) -> bool {
     use rustix::fs::inotify::ReadFlags;
     let named = event
         .file_name()
-        .is_some_and(|file| file.to_bytes() == name.as_bytes());
+        .is_some_and(|file| names.iter().any(|name| file.to_bytes() == name.as_bytes()));
+    let written = ReadFlags::CLOSE_WRITE | ReadFlags::CREATE | ReadFlags::MOVED_TO;
     event.events().contains(ReadFlags::QUEUE_OVERFLOW)
-        || (named && event.events().contains(ReadFlags::CLOSE_WRITE))
+        || (named && event.events().intersects(written))
 }
 
 /// Nanoseconds on the monotonic clock (`CLOCK_MONOTONIC`).

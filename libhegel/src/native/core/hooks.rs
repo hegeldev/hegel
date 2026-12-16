@@ -91,7 +91,8 @@ impl Hooks {
     /// The run setup callbacks come first, in declaration order. Inside
     /// Antithesis the first call starts watching for rollouts, and once the
     /// run setup callbacks have run it reports setup complete and blocks
-    /// until Antithesis starts the first rollout. The timeline setup
+    /// until Antithesis starts the first rollout (see
+    /// [`Lifecycle::wait_for_first_rollout`]). The timeline setup
     /// callbacks follow, in declaration order, with fault injection paused
     /// from before the first until the call after the last. Without the
     /// rollouts directory, outside Antithesis or under `snouty validate`,

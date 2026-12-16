@@ -137,46 +137,47 @@ pub mod fs {
     }
 }
 
-/// A watch on one directory for its files being closed after a write,
-/// such as by `touch`. Linux only: elsewhere [`CloseWriteWatch::new`]
-/// fails.
-pub struct CloseWriteWatch {
+/// A watch on one directory for its files being written (closed after a
+/// write, such as by `touch`) or appearing (created or moved in). Linux
+/// only: elsewhere [`DirWatch::new`] fails.
+pub struct DirWatch {
     #[cfg(target_os = "linux")]
-    inner: imp::CloseWriteWatch,
+    inner: imp::DirWatch,
 }
 
-impl CloseWriteWatch {
+impl DirWatch {
     /// Watch the directory at `dir`. Events from before this call are not
     /// seen.
     #[cfg(target_os = "linux")]
-    pub fn new(dir: &str) -> Result<CloseWriteWatch, Error> {
-        Ok(CloseWriteWatch {
-            inner: imp::CloseWriteWatch::new(dir)?,
+    pub fn new(dir: &str) -> Result<DirWatch, Error> {
+        Ok(DirWatch {
+            inner: imp::DirWatch::new(dir)?,
         })
     }
 
     /// Watch the directory at `dir`: unsupported off Linux.
     #[cfg(not(target_os = "linux"))]
-    pub fn new(_dir: &str) -> Result<CloseWriteWatch, Error> {
+    pub fn new(_dir: &str) -> Result<DirWatch, Error> {
         Err(Error)
     }
 
-    /// Block until the file `name` in the directory has been closed after a
-    /// write since the last call, or the kernel's event queue overflowed.
+    /// Block until one of the files `names` in the directory has been
+    /// written or has appeared since the last call, or the kernel's event
+    /// queue overflowed. Every queued event is consumed.
     #[cfg(target_os = "linux")]
-    pub fn wait(&self, name: &str) -> Result<(), Error> {
-        while !self.inner.wait(name)? {}
+    pub fn wait(&self, names: &[&str]) -> Result<(), Error> {
+        while !self.inner.wait(names)? {}
         Ok(())
     }
 
     /// Block for a write: unsupported off Linux.
     #[cfg(not(target_os = "linux"))]
-    pub fn wait(&self, _name: &str) -> Result<(), Error> {
+    pub fn wait(&self, _names: &[&str]) -> Result<(), Error> {
         Err(Error)
     }
 
-    /// Whether the file `name` has been closed after a write since the last
-    /// call, or the kernel's event queue overflowed, without blocking.
+    /// Whether the file `name` has been written or has appeared since the
+    /// last call, or the kernel's event queue overflowed, without blocking.
     #[cfg(target_os = "linux")]
     pub fn drain(&self, name: &str) -> Result<bool, Error> {
         self.inner.drain(name)
