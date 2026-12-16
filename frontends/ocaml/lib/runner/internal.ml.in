@@ -503,6 +503,21 @@ let test_case_observe_draw tc name generate sexp_of =
         generate
         (run_printer sexp_of))
 ;;
+
+let non_gc_time = Ffi.non_gc_time
+
+let state_machine_observe_step tc ~name ~selection LOCAL(f) =
+  match tc.observation with
+  | None -> f tc NONTAIL
+  | Some obs ->
+    let observation, finish = Observability_internal.start_step obs ~name ~selection in
+    (match f { tc with observation = Some observation } with
+     | result ->
+       finish ();
+       result
+     | exception exn ->
+       finish ();
+       raise exn)
 ;;
 
 (** [should_print tc] says whether the engine uses what this test case prints

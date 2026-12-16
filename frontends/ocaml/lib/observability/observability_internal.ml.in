@@ -32,11 +32,13 @@ type step =
 
 type t =
   { data : data Locked.t
+  ; gc_start_time : float
   ; step : step Locked.t option
   }
 
 let create () =
-  { data =
+  { gc_start_time = Ffi.gc_cumulative_time ()
+  ; data =
       Locked.create (fun () ->
         { names = Hashtbl.create 8
         ; arguments = []
@@ -79,10 +81,10 @@ let add_time t key elapsed =
 
 let draw t name generate sexp_of =
   let key = argument_key t name in
-  let started = Unix.gettimeofday () in
+  let started = Ffi.non_gc_time () in
   let value =
     Fun.protect generate ~finally:(fun () ->
-      let elapsed = max 0. (Unix.gettimeofday () -. started) in
+      let elapsed = max 0. (Ffi.non_gc_time () -. started) in
       let timing_key =
         match t.step with
         | None -> key
@@ -112,10 +114,10 @@ let start_step t ~name ~selection =
   let key =
     (if Option.is_some selection then "execute:rule:" else "execute:invariant:") ^ name
   in
-  let started = Unix.gettimeofday () in
+  let started = Ffi.non_gc_time () in
   ( { t with step = Some step }
   , fun () ->
-      let elapsed = Unix.gettimeofday () -. started in
+      let elapsed = Ffi.non_gc_time () -. started in
       let draw_time = Locked.protect step (fun s -> s.draw_time) in
       add_time t key (max 0. (elapsed -. draw_time)) )
 ;;
@@ -123,6 +125,10 @@ let start_step t ~name ~selection =
 let argv = Array.to_list Sys.argv
 
 let submit t ctx handle ~invalid =
+  (* TODO: Include GC time from concurrent state-machine workers. This counter
+     covers only the test thread. Merge overlapping GC intervals across domains
+     so each pause counts once. *)
+  add_time t "overall:gc" (Ffi.gc_cumulative_time () -. t.gc_start_time);
   let arguments, metadata =
     Locked.protect t.data (fun d ->
       let timing = Hashtbl.fold (fun k v acc -> (utf8 k, `Float v) :: acc) d.timing [] in

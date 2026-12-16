@@ -177,6 +177,10 @@ module Observation : sig
       Hegel reports time spent running the test body under [execute:test] and
       drawing each argument under [generate:<argname>].
 
+      [overall:gc] records the time the test thread spent in minor collections
+      and major GC slices. Draws, rules and invariants exclude GC time on the
+      thread running them.
+
       For state machines, [generate:rule:<name>] measures time spent selecting a
       rule and drawing its arguments. [execute:rule:<name>] measures time spent
       running the rule, excluding timed draws. [execute:invariant:<name>] measures

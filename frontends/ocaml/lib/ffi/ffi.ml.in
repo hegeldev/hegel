@@ -1641,6 +1641,23 @@ external stub_set_observation
   = "hegel_ocaml_set_observation_byte" "hegel_ocaml_set_observation"
 [@@noalloc]
 
+external stub_install_gc_hooks : unit -> unit = "hegel_ocaml_install_gc_hooks"
+external stub_gc_cumulative_time : unit -> float = "hegel_ocaml_gc_cumulative_time"
+
+let install_gc_hooks = memoize stub_install_gc_hooks
+
+let gc_cumulative_time () =
+  install_gc_hooks ();
+  stub_gc_cumulative_time ()
+;;
+
+(* Retry if a collection finished between sampling the two clocks. *)
+let rec non_gc_time () =
+  let before = gc_cumulative_time () in
+  let now = Unix.gettimeofday () in
+  if before = stub_gc_cumulative_time () then now -. before else non_gc_time ()
+;;
+
 external stub_add_observer
   :  nativeint
   -> nativeint
@@ -3269,6 +3286,8 @@ let test_case_set_observation_metadata =
   Obj.magic_portable test_case_set_observation_metadata
 ;;
 
+let gc_cumulative_time = Obj.magic_portable gc_cumulative_time
+let non_gc_time = Obj.magic_portable non_gc_time
 let with_observer = Obj.magic_portable with_observer
 let test_case_wants_output = Obj.magic_portable test_case_wants_output
 let test_case_wants_detail = Obj.magic_portable test_case_wants_detail

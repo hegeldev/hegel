@@ -4,11 +4,13 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <time.h>
 
 #include <caml/alloc.h>
 #include <caml/callback.h>
 #include <caml/fail.h>
 #include <caml/memory.h>
+#include <caml/misc.h>
 #include <caml/mlvalues.h>
 #include <caml/signals.h>
 
@@ -168,6 +170,71 @@ intnat hegel_ocaml_call_handle(intnat fn, intnat ctx, intnat handle) {
 value hegel_ocaml_call_handle_byte(value fn, value ctx, value handle) {
   return Val_long(hegel_ocaml_call_handle(Nativeint_val(fn), Nativeint_val(ctx),
                                           Nativeint_val(handle)));
+}
+
+/* GC hooks run inside the collector and cannot allocate or enter OCaml.
+   Count nested collections once, on the thread that did the work. */
+static _Thread_local unsigned gc_depth;
+static _Thread_local uint64_t gc_started, gc_elapsed;
+
+static uint64_t gc_clock_ns(void) {
+#ifdef __APPLE__
+  /* CLOCK_MONOTONIC rounds sub-microsecond collections away on macOS. */
+  return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+#endif
+}
+
+static void gc_begin(void) {
+  if (gc_depth++ == 0) gc_started = gc_clock_ns();
+}
+
+static void gc_end(void) {
+  if (gc_depth && --gc_depth == 0) gc_elapsed += gc_clock_ns() - gc_started;
+}
+
+/* Preserve hooks already installed by profilers. Publish the previous hook
+   before another domain can enter our wrapper. */
+#define GC_HOOK(name, action)                                                 \
+  static _Atomic caml_timing_hook previous_##name;                             \
+  static void name(void) {                                                    \
+    action();                                                                 \
+    caml_timing_hook previous = atomic_load(&previous_##name);                 \
+    if (previous) previous();                                                 \
+  }
+
+GC_HOOK(minor_gc_begin, gc_begin)
+GC_HOOK(minor_gc_end, gc_end)
+GC_HOOK(major_slice_begin, gc_begin)
+GC_HOOK(major_slice_end, gc_end)
+#undef GC_HOOK
+
+static void install_gc_hook(_Atomic caml_timing_hook *slot,
+                            _Atomic caml_timing_hook *previous,
+                            caml_timing_hook hook) {
+  caml_timing_hook old = atomic_load(slot);
+  do {
+    atomic_store(previous, old);
+  } while (!atomic_compare_exchange_strong(slot, &old, hook));
+}
+
+value hegel_ocaml_install_gc_hooks(value unit) {
+  (void)unit;
+#define INSTALL(name) install_gc_hook(&caml_##name##_hook, &previous_##name, name)
+  INSTALL(minor_gc_end);
+  INSTALL(major_slice_end);
+  INSTALL(minor_gc_begin);
+  INSTALL(major_slice_begin);
+#undef INSTALL
+  return Val_unit;
+}
+
+value hegel_ocaml_gc_cumulative_time(value unit) {
+  (void)unit;
+  return caml_copy_double((double)gc_elapsed * 1e-9);
 }
 
 typedef int (*set_observation_fn)(void *, void *, hegel_string_t);
