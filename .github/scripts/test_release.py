@@ -955,6 +955,27 @@ class SourceArchiveTest(unittest.TestCase):
     def locked_packages(self, lockfile: str) -> list[str]:
         return re.findall(r'^name = "([^"]+)"$', lockfile, re.MULTILINE)
 
+    def test_cpp_binaries_are_required_only_since_the_first_binary_release(self) -> None:
+        self.assertEqual(release.binary_assets(self.root, "frontends/cpp/0.17.2", self.out), [])
+        tag = "frontends/cpp/0.17.3"
+        self.write("frontends/cpp/scripts/binary-archive.sh", "build\n")
+        self.commit("Release " + tag)
+        self.git("tag", tag)
+        self.out.mkdir(exist_ok=True)
+        assets = []
+        for arch in ("amd64", "arm64"):
+            with self.assertRaisesRegex(FileNotFoundError, arch):
+                release.binary_assets(self.root, tag, self.out)
+            archive = self.out / f"hegel-cpp-0.17.3-linux-{arch}.tar.gz"
+            archive.write_bytes(arch.encode())
+            checksum = self.out / f"{archive.name}.sha256"
+            checksum.write_text(f"{hashlib.sha256(arch.encode()).hexdigest()}  {archive.name}\n")
+            assets.extend([archive, checksum])
+        self.assertEqual(release.binary_assets(self.root, tag, self.out), assets)
+        assets[0].write_bytes(b"corrupted")
+        with self.assertRaisesRegex(ValueError, "amd64"):
+            release.binary_assets(self.root, tag, self.out)
+
     def test_the_archive_holds_the_frontend_and_the_engine_it_builds(self) -> None:
         result = self.build("frontends/cpp/0.17.2")
         self.assertEqual(Path(result["archive"]).name, "hegel-cpp-0.17.2.tar.gz")

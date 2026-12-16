@@ -831,6 +831,26 @@ def latest_frontend_tags(root: Path) -> list[str]:
     return [frontend.tag(tagged_version(root, frontend)) for frontend in FRONTENDS]
 
 
+def binary_assets(root: Path, tag: str, output_dir: Path) -> list[Path]:
+    """Require both Linux builds for C++ tags that ship binary archives."""
+    component, version = component_of_tag(tag)
+    if component != CPP or not subprocess.check_output(
+        ["git", "ls-tree", tag, "frontends/cpp/scripts/binary-archive.sh"], cwd=root
+    ):
+        return []
+    assets = []
+    for arch in ("amd64", "arm64"):
+        archive = output_dir / f"{CPP.source_archive_stem(version)}-linux-{arch}.tar.gz"
+        checksum = output_dir / f"{archive.name}.sha256"
+        if not archive.is_file() or not checksum.is_file():
+            raise FileNotFoundError(f"Missing {archive.name} or its checksum. Rerun the C++ release jobs.")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        if checksum.read_text() != f"{digest}  {archive.name}\n":
+            raise ValueError(f"Invalid checksum for {archive.name}")
+        assets.extend([archive, checksum])
+    return assets
+
+
 def publish_source_archive(tag: str, output_dir: Path) -> None:
     """Attach the source archive of the frontend release `tag` names to the
     GitHub release on that tag, creating the release if there is none.
@@ -849,6 +869,7 @@ def publish_source_archive(tag: str, output_dir: Path) -> None:
     if view.returncode == 0 and view.stdout.strip() == "false":
         print(f"The release of {tag} is already published.")
         return
+    binaries = binary_assets(ROOT, tag, output_dir)
     files = build_source_release(ROOT, tag, output_dir)
     if view.returncode != 0:
         subprocess.run(
@@ -863,7 +884,7 @@ def publish_source_archive(tag: str, output_dir: Path) -> None:
             cwd=ROOT,
         )
     subprocess.run(
-        ["gh", "release", "upload", tag, files["archive"], files["checksum"], "--clobber"],
+        ["gh", "release", "upload", tag, files["archive"], files["checksum"], *binaries, "--clobber"],
         check=True,
         cwd=ROOT,
     )

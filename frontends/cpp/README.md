@@ -14,6 +14,45 @@ Hegel is a property-based testing library for C++. Hegel is based on [Hypothesis
 
 ## Installation
 
+### Prebuilt packages for Linux
+
+Choose the `linux-amd64` (x86-64) or `linux-arm64` (AArch64) archive and its
+`.sha256` file from the same [C++ release](https://github.com/hegeldev/hegel/releases).
+The supported build and runtime environment is Ubuntu 24.04 with GCC 13,
+the default C++11 ABI of libstdc++6 (GCC 14 runtime), glibc 2.39 and CMake 3.28.
+Each archive lists the tool and library versions in `build-versions.txt`.
+It includes the static C++ library, reflect-cpp, the matching
+shared engine, headers, CMake files and examples.
+
+In a directory containing just the two downloaded files, verify the checksum
+before extracting.
+
+```sh
+sha256sum --check hegel-cpp-*-linux-*.tar.gz.sha256 &&
+  tar -xzf hegel-cpp-*-linux-*.tar.gz
+mkdir -p "$HOME/opt"
+mv hegel-cpp-*-linux-*/ "$HOME/opt/hegel"
+export CMAKE_PREFIX_PATH="$HOME/opt/hegel"
+cmake -S "$CMAKE_PREFIX_PATH/examples/basic" -B build -DCMAKE_CXX_COMPILER=g++-13
+cmake --build build
+./build/example
+```
+
+To use Hegel in your own C++20 project, add these lines to `CMakeLists.txt`
+after `add_executable`. Replace `your_target` with the name of your executable.
+
+```cmake
+find_package(hegel REQUIRED)
+target_link_libraries(your_target PRIVATE hegel::hegel)
+```
+
+Set `CMAKE_PREFIX_PATH` to the extracted Hegel directory before configuring
+your project. By default, CMake records the path to Hegel's shared engine
+in the executable so it can find the engine at runtime. If you move Hegel,
+update `CMAKE_PREFIX_PATH` and rebuild in a new build directory.
+
+### Build from source
+
 Hegel builds with a C++20 compiler, and a project using it needs C++20 too, unless the library is configured with `-DHEGEL_REFLECTION=OFF`: that drops `hegel::generators::default_generator`, and a C++17 project can then use it.
 
 To install with CMake, add this to your `CMakeLists.txt` (CMake 3.14+ required):
@@ -29,8 +68,10 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(hegel)
 
-target_link_libraries(your_target PRIVATE hegel)
+target_link_libraries(your_target PRIVATE hegel::hegel)
 ```
+
+Older source releases that do not define `hegel::hegel` use `hegel` instead.
 
 The repository also holds the hegel.dev website, whose images and generated
 API references are stored in Git LFS. `GIT_CONFIG lfs.fetchexclude=website`
@@ -41,9 +82,10 @@ To fetch a release without git, use its source archive, which holds only the
 library and libhegel. The declaration is otherwise the same:
 
 ```cmake
+set(HEGEL_VERSION 0.18.7)
 FetchContent_Declare(
     hegel
-    URL https://github.com/hegeldev/hegel/releases/download/frontends/cpp/0.17.4/hegel-cpp-0.17.4.tar.gz
+    URL https://github.com/hegeldev/hegel/releases/download/frontends/cpp/${HEGEL_VERSION}/hegel-cpp-${HEGEL_VERSION}.tar.gz
     SOURCE_SUBDIR frontends/cpp
 )
 ```

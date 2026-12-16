@@ -102,6 +102,7 @@ add_library(hegel
     src/test_case.cpp
     src/engine.cpp
 )
+add_library(hegel::hegel ALIAS hegel)
 target_include_directories(hegel PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
