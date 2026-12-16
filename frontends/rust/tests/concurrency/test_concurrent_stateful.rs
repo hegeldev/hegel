@@ -661,9 +661,7 @@ struct Exhaust;
 impl Exhaust {
     #[rule]
     fn exhaust(&self, tc: TestCase) {
-        loop {
-            let _: i64 = tc.draw_silent(gs::integers());
-        }
+        tc.draw_silent(gs::vecs(gs::booleans()).min_size(600_000));
     }
 }
 

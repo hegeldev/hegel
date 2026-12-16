@@ -40,7 +40,7 @@ jobs:
           tools: just uv
       - name: Run Python tests with coverage
         env:
-          PYTEST_ADDOPTS: --durations=10
+          PYTEST_ADDOPTS: --durations=10 -o faulthandler_timeout=120
         run: just python::check-coverage logical
 
   # Build the documentation as Read the Docs does, with warnings as errors.

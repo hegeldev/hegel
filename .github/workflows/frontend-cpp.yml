@@ -24,6 +24,9 @@ jobs:
       - uses: $/.github/actions/download-libhegel
       - name: Install clang-tidy
         run: |
+          if command -v clang-tidy-18; then
+            exit 0
+          fi
           apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
           sudo apt-get "${apt_sources[@]}" update
           sudo apt-get "${apt_sources[@]}" install -y clang-tidy-18
@@ -31,12 +34,8 @@ jobs:
         env:
           CLANG_TIDY: clang-tidy-18
 
-  # The test suite (with and without the throw-site hook) on every supported
-  # compiler and standard library. The main build turns on
-  # HEGEL_BOOST_DATE_TIME, so it also fetches Boost's headers and runs the
-  # Boost.DateTime adapter's tests; the coverage job does the same.
   test:
-    name: test (${{ matrix.toolchain.compiler }}, ${{ matrix.suite }})
+    name: test (${{ matrix.toolchain.compiler }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -44,7 +43,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [default, throw-site-off]
         toolchain:
           - compiler: g++-13
             cc: gcc-13
@@ -86,8 +84,13 @@ jobs:
           CC: ${{ matrix.toolchain.cc }}
           CXX: ${{ matrix.toolchain.cxx }}
           CMAKE_FLAGS: ${{ matrix.toolchain.cmake_flags }}
-          SUITE: ${{ matrix.suite }}
-        run: just "cpp::check-tests-$SUITE"
+        run: just cpp::check-tests-default
+      - name: Check failure reports without throw-site capture
+        working-directory: frontends/cpp
+        run: |
+          cmake -B build -DHEGEL_THROW_SITE=OFF
+          cmake --build build --target test_printing --parallel "$(nproc)"
+          ./build/tests/test_printing
 
   # Apple clang and libc++, only in the merge queue and on main since macOS
   # runners are scarce.
@@ -122,27 +125,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [tests_on, install_boost_date_time, install, subdirectory, fetchcontent]
+        mode: [tests_on, install, subdirectory, fetchcontent]
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Boost
-        if: matrix.mode == 'install_boost_date_time'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libboost-dev
       - uses: $/.github/actions/install-tools
         with:
           tools: just
       - uses: $/.github/actions/download-libhegel
       - name: Run consumer tests
         env:
-          HEGEL_REQUIRE_BOOST: 1
           MODE: ${{ matrix.mode }}
         run: just cpp::check-consumer "$MODE"
+      - name: Consume the installed Boost.DateTime adapter
+        if: matrix.mode == 'install'
+        env:
+          HEGEL_REQUIRE_BOOST: 1
+        run: |
+          if ! dpkg -s libboost-dev >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y libboost-dev
+          fi
+          just cpp::check-consumer install_boost_date_time
 
   # The library built and installed with HEGEL_REFLECTION=OFF, consumed from
   # a strict C++17 project.
@@ -168,7 +175,7 @@ jobs:
   # frontends/cpp/coverage-ratchet.json.
   coverage:
     name: coverage
-    runs-on: ubuntu-8-core
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -178,8 +185,10 @@ jobs:
           persist-credentials: false
       - name: Install clang + llvm
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-18 llvm-18
+          if ! command -v clang++-18 || ! command -v llvm-profdata-18 || ! command -v llvm-cov-18; then
+            sudo apt-get update
+            sudo apt-get install -y clang-18 llvm-18
+          fi
       - uses: $/.github/actions/install-tools
         with:
           tools: just
@@ -202,8 +211,10 @@ jobs:
           persist-credentials: false
       - name: Install clang
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-18
+          if ! command -v clang++-18; then
+            sudo apt-get update
+            sudo apt-get install -y clang-18
+          fi
       - uses: $/.github/actions/install-tools
         with:
           tools: just

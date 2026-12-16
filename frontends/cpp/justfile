@@ -39,8 +39,10 @@ build-libhegel-tsan:
 
 # The main build and the coverage build include the Boost.DateTime adapter
 # and its tests (HEGEL_BOOST_DATE_TIME, off unless a consumer asks for it).
-build:
+configure:
     cmake {{engine}} -B build -DHEGEL_BOOST_DATE_TIME=ON ${CMAKE_FLAGS:-}
+
+build: configure
     cmake --build build -j{{ jobs }}
 
 check-tests: check-tests-default check-tests-throw-site-off
@@ -100,9 +102,10 @@ check-format:
 # A clang-tidy that is not Apple's (Homebrew's, say) does not know where
 # the macOS SDK keeps the system headers, and an older one cannot parse
 # the SDK's libc++ either, so it gets the SDK and its own libc++.
-check-tidy: build
+check-tidy: configure
     #!/usr/bin/env bash
     set -euo pipefail
+    cmake --build build --target hegel -j{{ jobs }}
     tidy='{{ clang_tidy }}'
     extra_args=()
     if [ "$(uname -s)" = Darwin ] && command -v xcrun >/dev/null 2>&1; then

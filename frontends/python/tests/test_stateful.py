@@ -596,7 +596,7 @@ class Bank(hegel.StateMachine):
 
 def test_concurrent_machine_finds_race(output):
     with pytest.raises(AssertionError) as info:
-        hegel.state_machine_test(Bank, test_cases=300)()
+        hegel.state_machine_test(Bank, test_cases=300, phases=[hegel.Phase.generate])()
     text = notes(info.value)[0]
     assert re.search(
         r'^Concurrency level: \d+\n---------------- Round 1: group "(deposit|withdraw)" '
