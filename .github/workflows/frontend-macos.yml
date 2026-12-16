@@ -33,9 +33,12 @@ jobs:
       - uses: $/.github/actions/setup-rust
         with:
           tools: ""
-      - run: cargo build --locked --release -p hegeltest-c
+      - name: Build a relocatable libhegel
         env:
           CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+        run: |
+          cargo rustc --locked --release -p hegeltest-c --lib -- -C link-arg=-Wl,-install_name,@rpath/libhegel_c.dylib
+          otool -D target/release/libhegel_c.dylib | grep -Fx '@rpath/libhegel_c.dylib'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: libhegel-darwin-arm64
