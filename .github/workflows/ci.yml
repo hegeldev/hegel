@@ -512,6 +512,30 @@ jobs:
       - name: Test
         run: just java::test
 
+  # Both suites on the other platforms the packages bundle an engine for.
+  csharp-test-os:
+    needs: changes
+    if: needs.changes.outputs.csharp == 'true'
+    name: csharp / test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-2025]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Test
+        run: just csharp::test
+
   cpp-tsan:
     name: cpp / sanitizers (thread)
     needs: changes
@@ -584,7 +608,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, java-test-os, csharp, ocaml, go, website, test-minimal-versions, coverage, nix, cpp-nix, cpp-tsan]
+    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, java-test-os, csharp, csharp-test-os, ocaml, go, website, test-minimal-versions, coverage, nix, cpp-nix, cpp-tsan]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -605,7 +629,7 @@ jobs:
     # job evaluate its condition at all when a dependency was skipped. A push
     # confined to website/ tested nothing it could release.
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event_name == 'push' && github.repository == 'hegeldev/hegel' && needs.changes.outputs.code == 'true' }}
-    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, java-test-os, csharp, ocaml, go, website, test-minimal-versions, coverage, nix, cpp-nix, cpp-tsan]
+    needs: [changes, build-libhegel, lint, libhegel, rust, python, typescript, cpp, java, java-test-os, csharp, csharp-test-os, ocaml, go, website, test-minimal-versions, coverage, nix, cpp-nix, cpp-tsan]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
