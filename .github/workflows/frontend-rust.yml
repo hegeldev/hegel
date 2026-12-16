@@ -35,12 +35,7 @@ jobs:
         with:
           toolchain: ${{ matrix.rust }}
           tools: just cargo-nextest
-      - &test-profile
-        name: Compile the Rust frontend without optimization and keep the engine optimized
-        shell: bash
-        run: |
-          mkdir -p .cargo
-          echo 'profile.test.package.hegeltest.opt-level = 0' >> .cargo/config.toml
+          optimize-engine-only: "true"
       - name: Run tests
         env:
           RUST_BACKTRACE: "1"
@@ -69,7 +64,7 @@ jobs:
         with:
           toolchain: ${{ matrix.rust }}
           tools: just cargo-nextest
-      - *test-profile
+          optimize-engine-only: "true"
       - name: Run tests
         env:
           RUST_BACKTRACE: "1"

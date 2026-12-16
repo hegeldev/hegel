@@ -14,6 +14,9 @@ inputs:
   targets:
     description: space-separated extra targets, e.g. wasm32-unknown-unknown
     default: ""
+  optimize-engine-only:
+    description: Build the Rust test suites with only hegeltest-c optimized
+    default: "false"
   tools:
     description: space-separated tools for ./.github/actions/install-tools
     default: just
@@ -38,6 +41,14 @@ runs:
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         save-if: ${{ github.ref == 'refs/heads/main' }}
+    - if: inputs.optimize-engine-only == 'true'
+      shell: bash
+      run: |
+        mkdir -p .cargo
+        cat >> .cargo/config.toml <<'EOF'
+        profile.dev.opt-level = 0
+        profile.dev.package.hegeltest-c.opt-level = 1
+        EOF
     - uses: ./.github/actions/install-tools
       with:
         tools: ${{ inputs.tools }}

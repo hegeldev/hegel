@@ -175,8 +175,12 @@ jobs:
         with:
           tools: just
       - uses: ./.github/actions/download-libhegel
-      - name: Free disk space
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+      - name: Check space for the OxCaml cache
+        run: |
+          df -h "$HOME"
+          if (( $(df -B1 --output=avail "$HOME" | tail -1) < 16 * 1024**3 )); then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          fi
       - name: Install opam
         run: |
           OPAM_VERSION="2.2.1"
@@ -209,6 +213,7 @@ jobs:
       - name: Set up OxCaml
         if: steps.cache-opam.outputs.cache-hit != 'true'
         run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
           # Cache may be partially restored via restore-keys (a different key
           # prefix matched); guard each step so it's idempotent.
           if [ ! -d "$HOME/.opam" ]; then
