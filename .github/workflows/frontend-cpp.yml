@@ -116,9 +116,13 @@ jobs:
   # needs an installed Boost; HEGEL_REQUIRE_BOOST fails that mode instead of
   # skipping it when there is none), and with its own tests switched on.
   consumer:
-    name: consumer
-    runs-on: ubuntu-8-core
+    name: consumer (${{ matrix.mode }})
+    runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [tests_on, install_boost_date_time, install, subdirectory, fetchcontent]
     permissions:
       contents: read
     steps:
@@ -126,6 +130,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Boost
+        if: matrix.mode == 'install_boost_date_time'
         run: |
           sudo apt-get update
           sudo apt-get install -y libboost-dev
@@ -136,7 +141,8 @@ jobs:
       - name: Run consumer tests
         env:
           HEGEL_REQUIRE_BOOST: 1
-        run: just cpp::check-consumer-all
+          MODE: ${{ matrix.mode }}
+        run: just cpp::check-consumer "$MODE"
 
   # The library built and installed with HEGEL_REFLECTION=OFF, consumed from
   # a strict C++17 project.
