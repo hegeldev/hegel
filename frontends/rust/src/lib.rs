@@ -307,6 +307,7 @@ pub mod explicit_test_case;
 pub mod extras;
 pub(crate) mod ffi;
 pub mod generators;
+pub mod observability;
 pub mod pretty;
 #[doc(hidden)]
 pub mod run_lifecycle;
