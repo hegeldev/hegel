@@ -13,4 +13,4 @@ set(SQLITECPP_RUN_CPPCHECK OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(SQLiteCpp)
 
 add_executable(sqlite_bank bank.cpp)
-target_link_libraries(sqlite_bank PRIVATE hegel SQLiteCpp)
+target_link_libraries(sqlite_bank PRIVATE hegel::hegel SQLiteCpp)
