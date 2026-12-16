@@ -61,7 +61,7 @@ pub(crate) fn start_rollout_after_setup_complete(
 fn hooks(names: &[&str]) -> Hooks {
     let mut hooks = Hooks::new();
     for name in names {
-        hooks.add(name).unwrap();
+        hooks.add(name, "callback").unwrap();
     }
     hooks
 }
@@ -93,11 +93,12 @@ fn no_hooks_are_finished_before_they_start() {
 
 #[test]
 fn an_unknown_hook_name_is_rejected_with_the_known_names() {
-    let Err(EngineError::InvalidArgument(message)) = Hooks::new().add("antithesis:run:setpu")
+    let mut hooks = hooks(&[RUN_SETUP]);
+    let Err(EngineError::InvalidArgument(message)) = hooks.add("antithesis:run:setpu", "connect")
     else {
         panic!("an unknown hook name was accepted");
     };
-    assert!(message.contains("\"antithesis:run:setpu\""));
+    assert!(message.contains("\"antithesis:run:setpu\" for callback 1 (connect)"));
     assert!(message.contains("antithesis:run:setup, antithesis:timeline:setup"));
 }
 
@@ -106,7 +107,7 @@ fn hooks_cannot_be_added_once_they_have_begun_to_run() {
     let mut hooks = hooks(&[RUN_SETUP]);
     hooks.next(&outside_antithesis()).unwrap();
     assert!(matches!(
-        hooks.add(RUN_SETUP),
+        hooks.add(RUN_SETUP, "late"),
         Err(EngineError::InvalidArgument(_))
     ));
 }
@@ -175,6 +176,24 @@ fn timeline_setup_hooks_need_rollouts_inside_antithesis() {
         panic!("timeline setup hooks ran without rollouts");
     };
     assert!(message.starts_with("Hegel's antithesis:timeline:setup hooks require Antithesis"));
+}
+
+#[test]
+fn hooks_that_fail_to_start_stay_failed() {
+    let output = tempfile::TempDir::new().unwrap();
+    let lifecycle = lifecycle(
+        Some(output.path()),
+        None,
+        Path::new("/no/such/rollouts/dir/for/hegel/tests"),
+    );
+    let mut hooks = hooks(&[TIMELINE_SETUP]);
+    assert!(hooks.next(&lifecycle).is_err());
+    let Err(EngineError::InvalidArgument(message)) = hooks.next(&lifecycle) else {
+        panic!("failed hooks handed out a callback");
+    };
+    assert!(message.contains("failed to start"));
+    assert!(hooks.add(RUN_SETUP, "late").is_err());
+    assert!(!hooks.finished());
 }
 
 #[test]

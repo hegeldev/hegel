@@ -372,9 +372,11 @@ impl Rollouts {
     /// A number that changes whenever a rollout has started since the last
     /// call. It is not a count of rollouts: the kernel merges identical
     /// queued events, so rollouts that start between two calls advance it
-    /// once.
-    fn generation(&self) -> u64 {
-        let mut state = self.state.lock();
+    /// once. `None` while another thread holds the state, such as one
+    /// blocked waiting for the first rollout, so that a machine never waits
+    /// behind it; any rollout stays queued for a later call.
+    fn generation(&self) -> Option<u64> {
+        let mut state = self.state.try_lock()?;
         let rolled_out = state
             .watch
             .as_ref()
@@ -382,7 +384,7 @@ impl Rollouts {
         if rolled_out {
             state.generation += 1;
         }
-        state.generation
+        Some(state.generation)
     }
 }
 
@@ -475,7 +477,9 @@ impl Lifecycle {
     /// Whether a rollout has started since the last call, so the machine
     /// should re-randomize. The first call reports any rollout seen so far.
     pub(crate) fn take_rerandomize(&mut self) -> bool {
-        let generation = self.rollouts.generation();
+        let Some(generation) = self.rollouts.generation() else {
+            return false;
+        };
         let changed = generation != self.generation_seen;
         self.generation_seen = generation;
         changed

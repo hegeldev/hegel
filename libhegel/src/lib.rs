@@ -5218,7 +5218,7 @@ pub unsafe extern "C" fn hegel_state_machine_add_invariant(
 /// The callback's index — the value `hegel_state_machine_next_hook` later
 /// hands out for it — is the number of hooks declared before it, so hooks
 /// are numbered in declaration order from 0 across both kinds. `name` is a
-/// UTF-8 name for the callback, used in diagnostics.
+/// UTF-8 name for the callback, used in error messages.
 ///
 /// Returns `HEGEL_OK`; `HEGEL_E_INVALID_ARG` if `hook` is not one of the
 /// hook names, `hook` or `name` is null or not UTF-8, or the machine's
@@ -5245,11 +5245,12 @@ pub unsafe extern "C" fn hegel_state_machine_add_hook(
         Ok(hook) => hook,
         Err(rc) => return rc,
     };
-    if let Err(rc) = unsafe { required_utf8_arg(ctx, FN, "name", name) } {
-        return rc;
-    }
+    let name = match unsafe { required_utf8_arg(ctx, FN, "name", name) } {
+        Ok(name) => name,
+        Err(rc) => return rc,
+    };
     let mut machine = state_machine.machine.lock();
-    match tc.stream.state_machine_add_hook(&mut machine, &hook) {
+    match tc.stream.state_machine_add_hook(&mut machine, &hook, &name) {
         Ok(()) => HEGEL_OK,
         Err(e) => translate_ds_error(ctx, e),
     }
@@ -5390,8 +5391,8 @@ pub const HEGEL_STATE_MACHINE_DONE: i64 = i64::MIN;
 /// from `hegel_state_machine_next_rule`. Each round redraws, with
 /// probability 1/50, the level, the active workers, every
 /// worker's swarm parameters, and the test case's value distribution. On
-/// the first round after Antithesis starts a new rollout, which a machine
-/// with hooks watches for, it always redraws.
+/// the first round after Antithesis starts a new rollout, it always
+/// redraws, once a machine with hooks in the process watches for rollouts.
 ///
 /// Call this on the root test-case handle (the handle used for
 /// hegel_new_state_machine) at every join point — after each worker's

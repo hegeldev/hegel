@@ -767,7 +767,9 @@ pub mod hooks {
     /// drawn for it. Inside [Antithesis](https://antithesis.com/), Hegel
     /// reports setup complete once these callbacks have run, so they run
     /// before Antithesis snapshots the system, and their effects are shared
-    /// by every timeline.
+    /// by every timeline. Every machine runs its own callbacks, so only the
+    /// first machine with hooks in a process runs them before the snapshot;
+    /// later ones run them inside the timeline.
     pub const ANTITHESIS_RUN_SETUP: &str = "antithesis:run:setup";
 
     /// Timeline setup: inside Antithesis, runs once Antithesis has started

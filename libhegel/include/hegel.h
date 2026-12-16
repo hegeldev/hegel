@@ -3320,7 +3320,7 @@ hegel_result_t hegel_state_machine_add_invariant(hegel_context_t *ctx,
  The callback's index — the value `hegel_state_machine_next_hook` later
  hands out for it — is the number of hooks declared before it, so hooks
  are numbered in declaration order from 0 across both kinds. `name` is a
- UTF-8 name for the callback, used in diagnostics.
+ UTF-8 name for the callback, used in error messages.
 
  Returns `HEGEL_OK`; `HEGEL_E_INVALID_ARG` if `hook` is not one of the
  hook names, `hook` or `name` is null or not UTF-8, or the machine's
@@ -3412,8 +3412,8 @@ hegel_result_t hegel_state_machine_start(hegel_context_t *ctx,
  from `hegel_state_machine_next_rule`. Each round redraws, with
  probability 1/50, the level, the active workers, every
  worker's swarm parameters, and the test case's value distribution. On
- the first round after Antithesis starts a new rollout, which a machine
- with hooks watches for, it always redraws.
+ the first round after Antithesis starts a new rollout, it always
+ redraws, once a machine with hooks in the process watches for rollouts.
 
  Call this on the root test-case handle (the handle used for
  hegel_new_state_machine) at every join point — after each worker's

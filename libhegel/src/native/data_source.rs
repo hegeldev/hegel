@@ -463,9 +463,10 @@ impl DataSource for NativeDataSource {
     fn state_machine_add_hook(
         &self,
         machine: &mut NativeStateMachine,
+        hook: &str,
         name: &str,
     ) -> Result<(), DataSourceError> {
-        self.with_ntc(|_| machine.add_hook(name))
+        self.with_ntc(|_| machine.add_hook(hook, name))
     }
 
     fn state_machine_next_hook(

@@ -1,4 +1,5 @@
 use alloc::format;
+use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use super::choices::EngineError;
@@ -26,6 +27,8 @@ enum Phase {
     TimelineSetup(usize),
     /// Every callback handed out.
     Done,
+    /// Starting the hooks failed, so none will run.
+    Failed,
 }
 
 /// A state machine's hook callbacks, and the Antithesis lifecycle steps
@@ -48,24 +51,27 @@ impl Hooks {
         }
     }
 
-    /// Declare a callback for the hook `name` (one of [`HOOK_NAMES`]): its
-    /// index is the number of callbacks declared before it.
+    /// Declare the callback `name` for the hook `hook` (one of
+    /// [`HOOK_NAMES`]): its index is the number of callbacks declared
+    /// before it. `name` is for error messages.
     ///
     /// Errors with `InvalidArgument` for an unknown hook name, or once
     /// [`Self::next`] has run.
-    pub(crate) fn add(&mut self, name: &str) -> Result<(), EngineError> {
+    pub(crate) fn add(&mut self, hook: &str, name: &str) -> Result<(), EngineError> {
+        let index = (self.run_setup.len() + self.timeline_setup.len()) as i64;
         if self.phase != Phase::Declaring {
             return Err(EngineError::InvalidArgument(format!(
-                "state machine hook {name:?} added after the machine's hooks began to run"
+                "state machine hook callback {index} ({name}) added after the machine's hooks \
+                 began to run"
             )));
         }
-        let index = (self.run_setup.len() + self.timeline_setup.len()) as i64;
-        match name {
+        match hook {
             RUN_SETUP => self.run_setup.push(index),
             TIMELINE_SETUP => self.timeline_setup.push(index),
             _ => {
                 return Err(EngineError::InvalidArgument(format!(
-                    "unknown state machine hook {name:?}; the hooks are {}",
+                    "unknown state machine hook {hook:?} for callback {index} ({name}); the \
+                     hooks are {}",
                     HOOK_NAMES.join(", ")
                 )));
             }
@@ -90,12 +96,22 @@ impl Hooks {
     /// rollout. The timeline setup callbacks follow, in declaration order,
     /// with fault injection paused from before the first until the call
     /// after the last. Outside Antithesis the callbacks run back to back.
+    ///
+    /// Every machine runs its own callbacks, since each has its own model.
+    /// Only the first machine in a process runs its run setup callbacks
+    /// before the snapshot: a later one runs them inside the timeline, and
+    /// Antithesis ignores the setup complete it reports again.
+    ///
+    /// When starting the hooks fails, they move to a failed state: every
+    /// later call fails, no callback can be added, and the machine cannot
+    /// start.
     pub(crate) fn next(&mut self, lifecycle: &Lifecycle) -> Result<Option<i64>, EngineError> {
         let fail = EngineError::InvalidArgument;
         loop {
             match self.phase {
                 Phase::Declaring if self.finished() => self.phase = Phase::Done,
                 Phase::Declaring => {
+                    self.phase = Phase::Failed;
                     lifecycle
                         .prepare(!self.timeline_setup.is_empty())
                         .map_err(fail)?;
@@ -124,6 +140,11 @@ impl Hooks {
                     self.phase = Phase::Done;
                 }
                 Phase::Done => return Ok(None),
+                Phase::Failed => {
+                    return Err(fail(
+                        "state machine hooks requested after they failed to start".to_string(),
+                    ));
+                }
             }
         }
     }

@@ -1383,7 +1383,7 @@ mod hooks {
         sm.set_lifecycle(lifecycle);
         sm.add_rule(1.0, &[0]).unwrap();
         for hook in hooks {
-            sm.add_hook(hook).unwrap();
+            sm.add_hook(hook, "callback").unwrap();
         }
         sm
     }
@@ -1408,7 +1408,7 @@ mod hooks {
             Err(EngineError::InvalidArgument(_))
         ));
         assert!(matches!(
-            sm.add_hook("antithesis:run:setup"),
+            sm.add_hook("antithesis:run:setup", "late"),
             Err(EngineError::InvalidArgument(_))
         ));
     }
@@ -1419,7 +1419,7 @@ mod hooks {
         let mut ntc = NativeTestCase::new_random(EngineRng::seeded(0)).unwrap();
         sm.start(&mut ntc).unwrap();
         assert!(matches!(
-            sm.add_hook("antithesis:run:setup"),
+            sm.add_hook("antithesis:run:setup", "late"),
             Err(EngineError::InvalidArgument(_))
         ));
     }

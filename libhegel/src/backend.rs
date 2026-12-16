@@ -327,14 +327,15 @@ pub trait DataSource: Send + Sync {
         always_check: bool,
     ) -> Result<(), DataSourceError>;
 
-    /// Declare a callback for the machine's hook `name`, one of
+    /// Declare the callback `name` for the machine's hook `hook`, one of
     /// `antithesis:run:setup` and `antithesis:timeline:setup`: its index is
     /// the number of hooks declared before it. Errors with
-    /// `InvalidArgument` for an unknown name, or once the machine's hooks
+    /// `InvalidArgument` for an unknown hook, or once the machine's hooks
     /// have begun to run.
     fn state_machine_add_hook(
         &self,
         machine: &mut NativeStateMachine,
+        hook: &str,
         name: &str,
     ) -> Result<(), DataSourceError>;
 

@@ -332,15 +332,16 @@ impl NativeStateMachine {
         self.lifecycle = lifecycle;
     }
 
-    /// Declare a callback for the hook `name`; see [`super::hooks::Hooks::add`].
+    /// Declare the callback `name` for the hook `hook`; see
+    /// [`super::hooks::Hooks::add`].
     /// [`Self::next_hook`] hands the callbacks out.
-    pub fn add_hook(&mut self, name: &str) -> Result<(), EngineError> {
+    pub fn add_hook(&mut self, hook: &str, name: &str) -> Result<(), EngineError> {
         if self.started {
             return Err(EngineError::InvalidArgument(format!(
-                "state machine hook {name:?} added after the machine was started"
+                "state machine hook callback {name:?} added after the machine was started"
             )));
         }
-        self.hooks.add(name)
+        self.hooks.add(hook, name)
     }
 
     /// The index of the next declared callback to run, or `None` once every

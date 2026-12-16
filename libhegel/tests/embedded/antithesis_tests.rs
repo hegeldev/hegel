@@ -498,3 +498,13 @@ fn the_lifecycle_pauses_and_unpauses_through_the_fault_control_program() {
         "--pause\n--unpause\n"
     );
 }
+
+#[test]
+fn a_machine_never_waits_behind_a_thread_holding_the_rollouts() {
+    let rollouts = Arc::new(Rollouts::default());
+    let mut lifecycle = Lifecycle::from_env(|_: &str| None, "/unused", Arc::clone(&rollouts));
+    let held = rollouts.state.lock();
+    assert!(!lifecycle.take_rerandomize());
+    drop(held);
+    assert!(!lifecycle.take_rerandomize());
+}
