@@ -378,6 +378,7 @@ fn the_lifecycle_does_nothing_outside_antithesis() {
     assert!(!lifecycle.take_rerandomize());
 }
 
+#[cfg(unix)]
 #[test]
 fn timeline_hooks_need_the_rollouts_directory_inside_antithesis() {
     let output = tempfile::TempDir::new().unwrap();
@@ -393,6 +394,7 @@ fn timeline_hooks_need_the_rollouts_directory_inside_antithesis() {
     assert!(message.contains(ROLLOUTS_MIN_ANTITHESIS_VERSION));
 }
 
+#[cfg(unix)]
 #[test]
 fn without_timeline_hooks_a_missing_rollouts_directory_watches_nothing() {
     let output = tempfile::TempDir::new().unwrap();
@@ -405,6 +407,7 @@ fn without_timeline_hooks_a_missing_rollouts_directory_watches_nothing() {
     assert!(!lifecycle.take_rerandomize());
 }
 
+#[cfg(unix)]
 #[test]
 fn setup_complete_appends_the_lifecycle_event_to_the_sdk_file() {
     let output = tempfile::TempDir::new().unwrap();
@@ -416,6 +419,7 @@ fn setup_complete_appends_the_lifecycle_event_to_the_sdk_file() {
     assert_eq!(lines, [event.clone(), event]);
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unwritable_sdk_file_fails_setup_complete() {
     let lifecycle = lifecycle_in(Some("/no/such/output/dir/for/hegel/tests"), "/unused");
