@@ -175,7 +175,7 @@ jobs:
   # frontends/cpp/coverage-ratchet.json.
   coverage:
     name: coverage
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-8-core
     timeout-minutes: 15
     permissions:
       contents: read
