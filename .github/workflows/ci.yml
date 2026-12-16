@@ -612,7 +612,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/.github/actions/setup-rust
+        with:
+          exclude-from-defender: "false"
+      - name: Select the installed .NET 10 SDK
+        if: runner.os == 'Windows'
+        id: sdk
+        shell: pwsh
+        run: |
+          '{"sdk":{"version":"10.0.100","rollForward":"latestFeature","allowPrerelease":false}}' | Set-Content global.json
+          if (dotnet --list-sdks | Select-String '^10\.0\.\d+ ') {
+            "installed=true" >> $env:GITHUB_OUTPUT
+          }
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: steps.sdk.outputs.installed != 'true'
         with:
           dotnet-version: "10.0.x"
       - name: Test

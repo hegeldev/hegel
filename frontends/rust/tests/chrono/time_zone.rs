@@ -348,10 +348,9 @@ fn test_chrono_tz_zone_source_agrees_with_chrono_tz(tc: hegel::TestCase) {
     assert_eq!(offset.abbreviation, expected.to_string());
 }
 
-#[test]
-fn test_chrono_tz_zone_source_loads_every_zone() {
+fn check_zone_partition(partition: usize) {
     let source = chrono_gs::zone_source();
-    for tz in chrono_tz::TZ_VARIANTS {
+    for tz in chrono_tz::TZ_VARIANTS.iter().skip(partition).step_by(4) {
         let offset = source
             .offset_at(tz.name(), Instant::new(1_700_000_000, 0))
             .unwrap();
@@ -368,6 +367,26 @@ fn test_chrono_tz_zone_source_loads_every_zone() {
             )
         );
     }
+}
+
+#[test]
+fn test_chrono_tz_zone_source_loads_every_zone_0() {
+    check_zone_partition(0);
+}
+
+#[test]
+fn test_chrono_tz_zone_source_loads_every_zone_1() {
+    check_zone_partition(1);
+}
+
+#[test]
+fn test_chrono_tz_zone_source_loads_every_zone_2() {
+    check_zone_partition(2);
+}
+
+#[test]
+fn test_chrono_tz_zone_source_loads_every_zone_3() {
+    check_zone_partition(3);
 }
 
 #[test]
