@@ -79,14 +79,14 @@ runs:
       run: just --version
       shell: bash
     - if: steps.parse.outputs.uv == 'true'
-      uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
     # Ubuntu's packaged doxygen is 1.9.8, which has a parallel-dot race that
     # spuriously reports "problems opening map file" and trips WARN_AS_ERROR.
     # Fixed in 1.10+, so the upstream Linux binary is pinned instead.
     - if: steps.parse.outputs.doxygen == 'true'
       env:
-        DOXYGEN_VERSION: 1.15.0
-        DOXYGEN_SHA256: 0ec2e5b2c3cd82b7106d19cb42d8466450730b8cb7a9e85af712be38bf4523a1
+        DOXYGEN_VERSION: 1.18.0
+        DOXYGEN_SHA256: 14fa81bdc34171edb5f1f02b1d60e74802f0439b77fa44e592565d517d72df90
       run: |
         set -euo pipefail
         sudo apt-get update && sudo apt-get install -y graphviz
@@ -102,8 +102,8 @@ runs:
     # release's cargo-nextest-<version>-x86_64-unknown-linux-gnu.sha256.
     - if: steps.parse.outputs.cargo-nextest == 'true' && runner.os == 'Linux' && runner.arch == 'X64'
       env:
-        NEXTEST_VERSION: 0.9.148
-        NEXTEST_SHA256: 223ba936714cc861a9cdedad5a8eb664dfdd69d6fbdf6cea6aa8184f523290dc
+        NEXTEST_VERSION: 0.9.154
+        NEXTEST_SHA256: 4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31
       run: |
         set -euo pipefail
         archive="cargo-nextest-${NEXTEST_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
@@ -117,8 +117,8 @@ runs:
       shell: bash
     - if: steps.parse.outputs.cargo-nextest == 'true' && runner.os == 'Windows' && runner.arch == 'X64'
       env:
-        NEXTEST_VERSION: 0.9.148
-        NEXTEST_SHA256: 7a931b4a9123fe5e641dd0f2b73d897f64bcf77bb06f080db17cb434b7eac782
+        NEXTEST_VERSION: 0.9.154
+        NEXTEST_SHA256: 5e12f72b603894c6e0a2b2b8c4421e1a3009633ff6ef49be8c85be61f43a9e83
       run: | # zizmor: ignore[github-env]
         $ErrorActionPreference = 'Stop'
         $archive = "cargo-nextest-${env:NEXTEST_VERSION}-x86_64-pc-windows-msvc.zip"
