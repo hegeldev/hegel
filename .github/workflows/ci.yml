@@ -188,7 +188,7 @@ jobs:
     name: lint
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-8-core
     # A miss of the OxCaml ocamlformat cache builds the OxCaml compiler.
     timeout-minutes: 90
     permissions:
@@ -387,7 +387,7 @@ jobs:
     name: test-minimal-versions
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-8-core
     timeout-minutes: 30
     permissions:
       contents: read
@@ -614,7 +614,7 @@ jobs:
     name: cpp / sanitizers (thread)
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-8-core
     timeout-minutes: 40
     permissions:
       contents: read
