@@ -158,8 +158,8 @@
 //! Inside [Antithesis](https://antithesis.com/), Hegel reports setup
 //! complete once the run setup callbacks have run, and runs the timeline
 //! setup callbacks once Antithesis starts the first rollout, with fault
-//! injection paused while they run. Outside Antithesis they run back
-//! to back.
+//! injection paused while they run. Outside Antithesis, where there is
+//! one timeline, they run back to back.
 //!
 //! ```rust
 //! use std::sync::atomic::{AtomicU64, Ordering};
@@ -167,7 +167,7 @@
 //! use hegel::generators as gs;
 //!
 //! struct Service {
-//!     seed: u64,
+//!     replica: u8,
 //!     requests: AtomicU64,
 //! }
 //!
@@ -179,8 +179,8 @@
 //!     }
 //!
 //!     #[hook("antithesis:timeline:setup")]
-//!     fn reseed(&mut self, tc: TestCase) {
-//!         self.seed = tc.draw(gs::integers::<u64>());
+//!     fn pick_replica(&mut self, tc: TestCase) {
+//!         self.replica = tc.draw(gs::integers::<u8>().max_value(2));
 //!     }
 //!
 //!     #[rule]
@@ -191,7 +191,7 @@
 //!
 //! #[hegel::test]
 //! fn test_service(tc: TestCase) {
-//!     let service = Service { seed: 0, requests: AtomicU64::new(0) };
+//!     let service = Service { replica: 0, requests: AtomicU64::new(0) };
 //!     hegel::stateful::machine(service).run_concurrent(tc);
 //! }
 //! ```
@@ -774,10 +774,10 @@ pub mod hooks {
 
     /// Timeline setup: inside Antithesis, runs once Antithesis has started
     /// the first rollout, so every timeline runs these callbacks afresh,
-    /// with fault injection paused. Re-randomize anything that should
-    /// differ between timelines here, such as a random generator's seed or
-    /// a client's configuration. Outside Antithesis these callbacks run
-    /// right after the run setup callbacks.
+    /// with fault injection paused. Draw anything that should differ
+    /// between timelines here, such as a client's configuration or which
+    /// nodes it targets. Outside Antithesis, where there is one timeline,
+    /// these callbacks run right after the run setup callbacks.
     pub const ANTITHESIS_TIMELINE_SETUP: &str = "antithesis:timeline:setup";
 }
 

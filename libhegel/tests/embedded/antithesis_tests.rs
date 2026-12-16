@@ -380,18 +380,19 @@ fn the_lifecycle_does_nothing_outside_antithesis() {
 
 #[cfg(unix)]
 #[test]
-fn timeline_hooks_need_the_rollouts_directory_inside_antithesis() {
+fn without_the_rollouts_directory_timeline_hooks_warn_and_watch_nothing() {
     let output = tempfile::TempDir::new().unwrap();
-    let lifecycle = lifecycle_in(
+    let mut lifecycle = lifecycle_in(
         Some(output.path().to_str().unwrap()),
         "/no/such/rollouts/dir/for/hegel/tests",
     );
-    let message = lifecycle.prepare(true).unwrap_err();
-    assert!(message.starts_with(
-        "Hegel's antithesis:timeline:setup hooks require Antithesis version 70 or newer"
-    ));
-    assert!(message.contains("/no/such/rollouts/dir/for/hegel/tests"));
-    assert!(message.contains(ROLLOUTS_MIN_ANTITHESIS_VERSION));
+    lifecycle.prepare(true).unwrap();
+    lifecycle.wait_for_first_rollout().unwrap();
+    assert!(!lifecycle.take_rerandomize());
+    let warning = lifecycle.missing_rollouts_warning();
+    assert!(warning.contains("/no/such/rollouts/dir/for/hegel/tests"));
+    assert!(warning.contains("version 69.2"));
+    assert!(warning.contains("snouty validate"));
 }
 
 #[cfg(unix)]

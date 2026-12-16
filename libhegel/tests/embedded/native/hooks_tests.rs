@@ -164,40 +164,22 @@ fn a_failing_fault_control_program_fails_the_hooks() {
 }
 
 #[test]
-fn timeline_setup_hooks_need_rollouts_inside_antithesis() {
+fn without_rollouts_timeline_setup_runs_once_right_after_setup_complete() {
     let output = tempfile::TempDir::new().unwrap();
     let lifecycle = lifecycle(
         Some(output.path()),
         None,
         Path::new("/no/such/rollouts/dir/for/hegel/tests"),
     );
-    let Err(EngineError::InvalidArgument(message)) = hooks(&[TIMELINE_SETUP]).next(&lifecycle)
-    else {
-        panic!("timeline setup hooks ran without rollouts");
-    };
-    assert!(message.starts_with("Hegel's antithesis:timeline:setup hooks require Antithesis"));
+    let mut hooks = hooks(&[TIMELINE_SETUP, RUN_SETUP]);
+    assert_eq!(hooks.next(&lifecycle).unwrap(), Some(1));
+    assert_eq!(hooks.next(&lifecycle).unwrap(), Some(0));
+    assert!(read_or_empty(&output.path().join("sdk.jsonl")).contains("antithesis_setup"));
+    assert_eq!(hooks.next(&lifecycle).unwrap(), None);
 }
 
 #[test]
-fn hooks_that_fail_to_start_stay_failed() {
-    let output = tempfile::TempDir::new().unwrap();
-    let lifecycle = lifecycle(
-        Some(output.path()),
-        None,
-        Path::new("/no/such/rollouts/dir/for/hegel/tests"),
-    );
-    let mut hooks = hooks(&[TIMELINE_SETUP]);
-    assert!(hooks.next(&lifecycle).is_err());
-    let Err(EngineError::InvalidArgument(message)) = hooks.next(&lifecycle) else {
-        panic!("failed hooks handed out a callback");
-    };
-    assert!(message.contains("failed to start"));
-    assert!(hooks.add(RUN_SETUP, "late").is_err());
-    assert!(!hooks.finished());
-}
-
-#[test]
-fn an_unwritable_sdk_file_fails_the_hooks() {
+fn a_failed_step_is_final() {
     let rollouts = tempfile::TempDir::new().unwrap();
     let lifecycle = lifecycle(
         Some(Path::new("/no/such/output/dir/for/hegel/tests")),
@@ -210,6 +192,12 @@ fn an_unwritable_sdk_file_fails_the_hooks() {
         hooks.next(&lifecycle),
         Err(EngineError::InvalidArgument(_))
     ));
+    let Err(EngineError::InvalidArgument(message)) = hooks.next(&lifecycle) else {
+        panic!("failed hooks handed out a callback");
+    };
+    assert!(message.contains("one of their steps failed"));
+    assert!(hooks.add(RUN_SETUP, "late").is_err());
+    assert!(!hooks.finished());
 }
 
 #[cfg(target_os = "linux")]

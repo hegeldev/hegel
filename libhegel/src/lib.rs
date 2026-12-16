@@ -5267,10 +5267,8 @@ pub unsafe extern "C" fn hegel_state_machine_add_hook(
 /// `antithesis:timeline:setup` callbacks, each kind in declaration order.
 /// The engine owns everything between them. Inside Antithesis:
 ///
-/// - The first call fails with `HEGEL_E_INVALID_ARG` when timeline setup
-///   callbacks are declared but this version of Antithesis does not provide
-///   `/opt/antithesis/rollouts`. Otherwise it starts watching that
-///   directory for rollouts.
+/// - The first call starts watching `/opt/antithesis/rollouts` for
+///   rollouts.
 /// - After the last run setup callback, the call reports setup complete to
 ///   Antithesis and blocks until Antithesis starts the first rollout.
 ///   Release any runtime lock (Python's GIL, OCaml's domain lock) around
@@ -5279,8 +5277,11 @@ pub unsafe extern "C" fn hegel_state_machine_add_hook(
 ///   timeline setup callback until the call after the last, or until the
 ///   machine is freed if a callback fails.
 ///
-/// Outside Antithesis the callbacks are handed out back to back. Draws
-/// nothing.
+/// Without `/opt/antithesis/rollouts`, outside Antithesis or under
+/// `snouty validate`, there is one timeline: the callbacks are handed out
+/// back to back, with a warning inside Antithesis when timeline setup
+/// callbacks are declared (Antithesis provides the directory from version
+/// 69.2). Any error is final: later calls fail too. Draws nothing.
 ///
 /// Returns `HEGEL_OK`; `HEGEL_E_INVALID_ARG` if `out_hook_index` is null,
 /// the machine has started, or an Antithesis step fails

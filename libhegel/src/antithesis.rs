@@ -307,7 +307,7 @@ const ROLLOUTS_DIR: &str = "/opt/antithesis/rollouts";
 const ROLLOUT_FILE: &str = "new";
 
 /// The first Antithesis release that provides [`ROLLOUTS_DIR`].
-const ROLLOUTS_MIN_ANTITHESIS_VERSION: &str = "70";
+const ROLLOUTS_MIN_ANTITHESIS_VERSION: &str = "69.2";
 
 /// The lifecycle event telling Antithesis that run setup is over, so it
 /// may snapshot the system and start timelines from it.
@@ -426,25 +426,34 @@ impl Lifecycle {
     }
 
     /// Get ready to run hooks: inside Antithesis, start watching for
-    /// rollouts, or fail when `timeline_hooks` need rollouts this version
-    /// of Antithesis does not provide. Nothing happens outside Antithesis.
+    /// rollouts. Without the rollouts directory, as outside Antithesis or
+    /// under `snouty validate`, there is a single timeline: nothing is
+    /// watched, and the timeline setup hooks run right after the run setup
+    /// hooks. Inside Antithesis that gets a warning when `timeline_hooks`
+    /// are declared, since every timeline then shares their effects.
     pub(crate) fn prepare(&self, timeline_hooks: bool) -> Result<(), String> {
         if self.output_dir.is_none() {
             return Ok(());
         }
         if !self.rollouts_available() {
             if timeline_hooks {
-                return Err(format!(
-                    "Hegel's antithesis:timeline:setup hooks require Antithesis version \
-                     {ROLLOUTS_MIN_ANTITHESIS_VERSION} or newer, which provides {}. Upgrade \
-                     Antithesis, or remove the antithesis:timeline:setup hooks to run the \
-                     state machine without per-timeline setup.",
-                    self.rollouts_dir
-                ));
+                crate::sys::stderr_line(&self.missing_rollouts_warning());
             }
             return Ok(());
         }
         self.rollouts.arm(&self.rollouts_dir)
+    }
+
+    /// The warning for timeline setup hooks inside an Antithesis without
+    /// the rollouts directory.
+    fn missing_rollouts_warning(&self) -> String {
+        format!(
+            "warning: {} does not exist, so Hegel runs the antithesis:timeline:setup hooks \
+             once, before Antithesis starts any timeline, and every timeline shares their \
+             effects. Antithesis provides it from version {ROLLOUTS_MIN_ANTITHESIS_VERSION}; \
+             `snouty validate` does not provide it.",
+            self.rollouts_dir
+        )
     }
 
     #[cfg(not(target_family = "wasm"))]

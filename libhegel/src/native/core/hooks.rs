@@ -27,7 +27,7 @@ enum Phase {
     TimelineSetup(usize),
     /// Every callback handed out.
     Done,
-    /// Starting the hooks failed, so none will run.
+    /// A step failed, so no more callbacks will run.
     Failed,
 }
 
@@ -89,29 +89,35 @@ impl Hooks {
     /// run.
     ///
     /// The run setup callbacks come first, in declaration order. Inside
-    /// Antithesis the first call starts watching for rollouts (and fails
-    /// when timeline setup callbacks are declared but this Antithesis does
-    /// not provide rollouts), and once the run setup callbacks have run it
-    /// reports setup complete and blocks until Antithesis starts the first
-    /// rollout. The timeline setup callbacks follow, in declaration order,
-    /// with fault injection paused from before the first until the call
-    /// after the last. Outside Antithesis the callbacks run back to back.
+    /// Antithesis the first call starts watching for rollouts, and once the
+    /// run setup callbacks have run it reports setup complete and blocks
+    /// until Antithesis starts the first rollout. The timeline setup
+    /// callbacks follow, in declaration order, with fault injection paused
+    /// from before the first until the call after the last. Without the
+    /// rollouts directory, outside Antithesis or under `snouty validate`,
+    /// there is one timeline, and the callbacks run back to back.
     ///
     /// Every machine runs its own callbacks, since each has its own model.
     /// Only the first machine in a process runs its run setup callbacks
     /// before the snapshot: a later one runs them inside the timeline, and
     /// Antithesis ignores the setup complete it reports again.
     ///
-    /// When starting the hooks fails, they move to a failed state: every
-    /// later call fails, no callback can be added, and the machine cannot
-    /// start.
+    /// Any error is final: every later call fails, no callback can be
+    /// added, and the machine cannot start.
     pub(crate) fn next(&mut self, lifecycle: &Lifecycle) -> Result<Option<i64>, EngineError> {
+        let next = self.advance(lifecycle);
+        if next.is_err() {
+            self.phase = Phase::Failed;
+        }
+        next
+    }
+
+    fn advance(&mut self, lifecycle: &Lifecycle) -> Result<Option<i64>, EngineError> {
         let fail = EngineError::InvalidArgument;
         loop {
             match self.phase {
                 Phase::Declaring if self.finished() => self.phase = Phase::Done,
                 Phase::Declaring => {
-                    self.phase = Phase::Failed;
                     lifecycle
                         .prepare(!self.timeline_setup.is_empty())
                         .map_err(fail)?;
@@ -142,7 +148,7 @@ impl Hooks {
                 Phase::Done => return Ok(None),
                 Phase::Failed => {
                     return Err(fail(
-                        "state machine hooks requested after they failed to start".to_string(),
+                        "state machine hooks requested after one of their steps failed".to_string(),
                     ));
                 }
             }
