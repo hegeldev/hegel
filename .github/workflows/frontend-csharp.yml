@@ -65,7 +65,7 @@ jobs:
   # Both suites on the other platforms the packages bundle an engine for.
   test-os:
     name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'windows-2025' && 'windows-8-core' || matrix.os }}
     timeout-minutes: 15
     permissions:
       contents: read

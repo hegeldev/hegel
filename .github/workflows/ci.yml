@@ -487,7 +487,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.java == 'true'
     name: java / test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'windows-2025' && 'windows-8-core' || matrix.os }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -541,7 +541,7 @@ jobs:
     name: cpp / nix
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-8-core
     timeout-minutes: 20
     permissions:
       contents: read

@@ -114,7 +114,7 @@ jobs:
   # skipping it when there is none), and with its own tests switched on.
   consumer:
     name: consumer
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-8-core
     timeout-minutes: 15
     permissions:
       contents: read
@@ -159,7 +159,7 @@ jobs:
   # frontends/cpp/coverage-ratchet.json.
   coverage:
     name: coverage
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-8-core
     timeout-minutes: 15
     permissions:
       contents: read
@@ -183,7 +183,7 @@ jobs:
 
   sanitizers:
     name: sanitizers (address,undefined)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-8-core
     timeout-minutes: 40
     permissions:
       contents: read

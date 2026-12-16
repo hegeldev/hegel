@@ -11,7 +11,9 @@ permissions: {}
 jobs:
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
-    runs-on: ${{ matrix.os }}
+    runs-on: >-
+      ${{ matrix.os == 'windows-latest' && contains(fromJSON('["3.11","3.12","3.13"]'), matrix.python)
+          && 'windows-8-core' || matrix.os }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -37,7 +39,9 @@ jobs:
         with:
           tools: just uv
       - name: Run Python tests with coverage
-        run: just python::check-coverage
+        env:
+          PYTEST_ADDOPTS: --durations=10
+        run: just python::check-coverage logical
 
   # Build the documentation as Read the Docs does, with warnings as errors.
   docs:
