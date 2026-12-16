@@ -120,13 +120,13 @@ jobs:
   # needs an installed Boost; HEGEL_REQUIRE_BOOST fails that mode instead of
   # skipping it when there is none), and with its own tests switched on.
   consumer:
-    name: consumer (${{ matrix.mode }})
+    name: consumer (${{ matrix.mode == 'subdirectory' && 'subdirectory, fetchcontent, C++17' || matrix.mode }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        mode: [tests_on, install, subdirectory, fetchcontent]
+        mode: [tests_on, install, subdirectory]
     permissions:
       contents: read
     steps:
@@ -151,24 +151,11 @@ jobs:
             sudo apt-get install -y libboost-dev
           fi
           just cpp::check-consumer install_boost_date_time
-
-  # The library built and installed with HEGEL_REFLECTION=OFF, consumed from
-  # a strict C++17 project.
-  cxx17:
-    name: cxx17
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/install-tools
-        with:
-          tools: just
-      - uses: $/.github/actions/download-libhegel
+      - name: Consume the library via FetchContent
+        if: matrix.mode == 'subdirectory'
+        run: just cpp::check-consumer fetchcontent
       - name: Build and run the C++17 consumer (HEGEL_REFLECTION=OFF)
+        if: matrix.mode == 'subdirectory'
         run: just cpp::check-cxx17
 
   # Every non-excluded line of src/ and include/hegel/ must be covered, and
