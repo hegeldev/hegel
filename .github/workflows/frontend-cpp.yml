@@ -37,6 +37,10 @@ jobs:
   test:
     name: test (${{ matrix.toolchain.compiler }})
     runs-on: ${{ matrix.toolchain.runner || 'ubuntu-24.04' }}
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 300M
+      CCACHE_SLOPPINESS: pch_defines,time_macros
     timeout-minutes: 60
     permissions:
       contents: read
@@ -62,7 +66,7 @@ jobs:
             cc: clang-18
             cxx: clang++-18
             packages: clang-18 libc++-18-dev libc++abi-18-dev libunwind-18-dev
-            cmake_flags: -DCMAKE_CXX_FLAGS="-stdlib=libc++"
+            cxxflags: -stdlib=libc++
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,19 +83,62 @@ jobs:
       - uses: $/.github/actions/install-tools
         with:
           tools: just
+      - name: Install ccache
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=ccache-4.14.4-linux-x86_64-glibc.tar.xz
+          curl -fsSL --retry 5 -o "$archive" "https://github.com/ccache/ccache/releases/download/v4.14.4/$archive"
+          echo "dbc51b98cf6813a9c46b410d1859a010043a20e161f762e483079f87af6f34ba  $archive" | sha256sum -c -
+          tar -xJf "$archive" --strip-components=1 "${archive%.tar.xz}/ccache"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: sources
+        with:
+          path: &cpp-sources |
+            frontends/cpp/build/_deps/reflectcpp-src
+            frontends/cpp/build/_deps/googletest-src
+            frontends/cpp/build/_deps/approvaltests-src
+            !frontends/cpp/build/_deps/*-src/**/.git
+          key: cpp-sources-${{ hashFiles('frontends/cpp/CMakeLists.txt', 'frontends/cpp/tests/CMakeLists.txt') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: objects
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: cpp-objects-${{ matrix.toolchain.compiler }}-${{ hashFiles('frontends/cpp/include/**', 'frontends/cpp/src/**', 'frontends/cpp/tests/**', 'libhegel/include/**') }}
+          restore-keys: cpp-objects-${{ matrix.toolchain.compiler }}-
       - uses: $/.github/actions/download-libhegel
       - name: Run tests
         env:
           CC: ${{ matrix.toolchain.cc }}
           CXX: ${{ matrix.toolchain.cxx }}
-          CMAKE_FLAGS: ${{ matrix.toolchain.cmake_flags }}
-        run: just cpp::check-tests-default
+          CMAKE_CXX_COMPILER_LAUNCHER: ${{ runner.temp }}/ccache
+          CXXFLAGS: ${{ matrix.toolchain.cxxflags }} ${{ startsWith(matrix.toolchain.cc, 'clang') && '-Xclang -fno-pch-timestamp' || '-fpch-preprocess' }}
+          SOURCES_CACHED: ${{ steps.sources.outputs.cache-hit }}
+        run: |
+          if [[ "$SOURCES_CACHED" == true ]]; then
+            for dep in reflectcpp googletest approvaltests; do
+              export CMAKE_FLAGS="${CMAKE_FLAGS:-} -DFETCHCONTENT_SOURCE_DIR_${dep^^}=$PWD/frontends/cpp/build/_deps/$dep-src"
+            done
+          fi
+          "$RUNNER_TEMP/ccache" --zero-stats
+          just cpp::check-tests-default
       - name: Check failure reports without throw-site capture
         working-directory: frontends/cpp
         run: |
           cmake -B build -DHEGEL_THROW_SITE=OFF
           cmake --build build --target test_printing --parallel "$(nproc)"
           ./build/tests/test_printing
+      - name: Report compiler cache usage
+        run: '"$RUNNER_TEMP/ccache" --show-stats'
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.toolchain.compiler == 'g++-13' && steps.sources.outputs.cache-hit != 'true'
+        with:
+          path: *cpp-sources
+          key: ${{ steps.sources.outputs.cache-primary-key }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.objects.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || !steps.objects.outputs.cache-matched-key)
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.objects.outputs.cache-primary-key }}
 
   # Apple clang and libc++, only in the merge queue and on main since macOS
   # runners are scarce.

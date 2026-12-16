@@ -592,6 +592,8 @@ jobs:
           key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('frontends/java/**/pom.xml') }}
           restore-keys: maven-${{ runner.os }}-${{ github.job }}-
       - name: Test
+        env:
+          MAVEN_ARGS: -T 2
         run: just java::test
 
   # Both suites on the other platforms the packages bundle an engine for.
