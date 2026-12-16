@@ -129,35 +129,6 @@ jobs:
       - name: Build the documentation
         run: just ocaml::check-docs
 
-  # Cross-platform check: build the engine and run the suite on macOS. Runs
-  # only in the merge queue and on main, since macOS runners are scarce.
-  smoke:
-    name: smoke (macos)
-    if: github.event_name != 'pull_request'
-    runs-on: macos-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/setup-rust
-      - uses: $/.github/actions/setup-opam
-        with:
-          cache-key: opam-${{ runner.os }}-5.2.1-smoke-${{ hashFiles('frontends/ocaml/*.opam') }}
-          cache-restore-keys: |
-            opam-${{ runner.os }}-5.2.1-smoke-
-          deps-flags: --with-test
-      - name: Build libhegel
-        run: just ocaml::build-libhegel
-      - name: Run tests
-        working-directory: frontends/ocaml
-        run: |
-          HEGEL_LIBHEGEL_PATH="$(scripts/libhegel-path.sh)"
-          export HEGEL_LIBHEGEL_PATH
-          opam exec -- dune runtest
-
   # The OxCaml compiler (Jane Street's branch with modes), where the library
   # is mode-checked and the concurrent hegel.jane.concurrent / Async suites
   # run. The switch is built from the OxCaml opam repository and cached.

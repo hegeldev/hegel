@@ -8,6 +8,7 @@ use crate::common::utils::FindAny;
 use hegel::HealthCheck;
 use hegel::generators::{self as gs, Generator};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -49,9 +50,24 @@ fn finds_map_with_empty_key_holding_a_list(seed: u64, budget: u64) -> bool {
 
 #[test]
 fn test_deferred_json_reaches_a_map_with_an_empty_key_holding_a_list() {
-    let found = (0..20u64)
-        .filter(|&seed| finds_map_with_empty_key_holding_a_list(seed, 1000))
-        .count();
+    let next_seed = AtomicU64::new(0);
+    let found = AtomicU64::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while found.load(Relaxed) < 15 {
+                    let seed = next_seed.fetch_add(1, Relaxed);
+                    if seed >= 20 {
+                        break;
+                    }
+                    if finds_map_with_empty_key_holding_a_list(seed, 1000) {
+                        found.fetch_add(1, Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    let found = found.into_inner();
     assert!(
         found >= 15,
         "found in {found} of 20 seeded searches of 1000 cases"

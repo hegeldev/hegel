@@ -62,30 +62,10 @@ jobs:
         if: failure()
         run: just csharp::uncovered
 
-  # The API references (DocFX and fsdocs), with warnings as errors.
-  docs:
-    name: docs
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/install-tools
-        with:
-          tools: just
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: "10.0.x"
-      - name: Build the API references
-        run: just csharp::check-docs
-
   # A packaging dry run with the in-tree engine, so a broken .nuspec or a
   # missing package file fails the PR rather than the release.
   pack:
-    name: pack
+    name: pack and docs
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -108,6 +88,8 @@ jobs:
           for package in frontends/csharp/dist/*.nupkg; do
             unzip -l "$package"
           done
+      - name: Build the API references
+        run: just csharp::check-docs
 
   # The frontend built from the source archive its release attaches to
   # GitHub (scripts/check-source-archive.py), with nothing of the checkout.

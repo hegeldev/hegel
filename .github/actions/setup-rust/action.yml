@@ -17,6 +17,9 @@ inputs:
   optimize-engine-only:
     description: Build the Rust test suites with only hegeltest-c optimized
     default: "false"
+  exclude-from-defender:
+    description: Exclude the workspace from real-time scanning on Windows
+    default: "true"
   tools:
     description: space-separated tools for ./.github/actions/install-tools
     default: just
@@ -49,7 +52,8 @@ runs:
         profile.dev.opt-level = 0
         profile.dev.package.hegeltest-c.opt-level = 1
         EOF
-    - uses: $/.github/actions/install-tools
+    - if: inputs.tools != ''
+      uses: $/.github/actions/install-tools
       with:
         tools: ${{ inputs.tools }}
     # Windows Defender real-time scanning of every .obj/.exe/.pdb cargo
@@ -59,7 +63,7 @@ runs:
     # Defender provider is occasionally unavailable on runners — never fail
     # the job over it.
     - name: Exclude workspace from Windows Defender
-      if: runner.os == 'Windows'
+      if: runner.os == 'Windows' && inputs.exclude-from-defender == 'true'
       shell: pwsh
       continue-on-error: true
       run: Add-MpPreference -ExclusionPath "${{ github.workspace }}"
