@@ -1440,6 +1440,43 @@ impl CTestCase {
         rc_to_unit(rc)
     }
 
+    /// Declare a callback for the machine's hook `hook`, named `name` for
+    /// diagnostics: its index is the number of hooks declared before it.
+    pub(crate) fn state_machine_add_hook(
+        &self,
+        state_machine: &StateMachineHandle,
+        hook: &str,
+        name: &str,
+    ) -> Result<(), hegel_result_t> {
+        let rc = with_context(|ctx| unsafe {
+            hegel_c::hegel_state_machine_add_hook(
+                ctx,
+                self.raw,
+                state_machine.raw,
+                view(hook.as_bytes()),
+                view(name.as_bytes()),
+            )
+        });
+        rc_to_unit(rc)
+    }
+
+    /// The index of the machine's next hook callback to run, or `None` once
+    /// every one has run (`HEGEL_STATE_MACHINE_DONE`). May block inside
+    /// Antithesis until the first rollout.
+    pub(crate) fn state_machine_next_hook(
+        &self,
+        state_machine: &StateMachineHandle,
+    ) -> Result<Option<i64>, hegel_result_t> {
+        let mut index: i64 = 0;
+        let rc = with_context(|ctx| unsafe {
+            hegel_c::hegel_state_machine_next_hook(ctx, self.raw, state_machine.raw, &mut index)
+        });
+        rc_to_value(
+            rc,
+            (index != hegel_c::HEGEL_STATE_MACHINE_DONE).then_some(index),
+        )
+    }
+
     /// Seal the machine's rules and invariants, returning `max_concurrency`:
     /// the number of workers to run.
     pub(crate) fn state_machine_start(

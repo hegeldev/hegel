@@ -38,13 +38,13 @@ use hegel_c::{
     hegel_settings_new, hegel_settings_set_backend, hegel_settings_set_database,
     hegel_settings_set_database_key, hegel_settings_set_phases,
     hegel_settings_set_report_multiple_failures, hegel_settings_set_suppress_health_check,
-    hegel_settings_set_test_location, hegel_start_span, hegel_state_machine_add_invariant,
-    hegel_state_machine_add_rule, hegel_state_machine_free, hegel_state_machine_next_group,
-    hegel_state_machine_next_rule, hegel_state_machine_rule_rejected,
-    hegel_state_machine_should_check_invariant, hegel_state_machine_start, hegel_status_t,
-    hegel_stop_span, hegel_string_t, hegel_target, hegel_test_case_clone, hegel_test_case_free,
-    hegel_test_case_from_blob, hegel_test_case_wants_output, hegel_tzdb_version,
-    hegel_unpause_faults, hegel_version,
+    hegel_settings_set_test_location, hegel_start_span, hegel_state_machine_add_hook,
+    hegel_state_machine_add_invariant, hegel_state_machine_add_rule, hegel_state_machine_free,
+    hegel_state_machine_next_group, hegel_state_machine_next_hook, hegel_state_machine_next_rule,
+    hegel_state_machine_rule_rejected, hegel_state_machine_should_check_invariant,
+    hegel_state_machine_start, hegel_status_t, hegel_stop_span, hegel_string_t, hegel_target,
+    hegel_test_case_clone, hegel_test_case_free, hegel_test_case_from_blob,
+    hegel_test_case_wants_output, hegel_tzdb_version, hegel_unpause_faults, hegel_version,
 };
 use std::ffi::{CString, c_void};
 use std::os::raw::c_char;
@@ -4938,5 +4938,151 @@ unsafe fn nullable_bytes(value: Option<&hegel_string_t>) -> &[u8] {
     match value {
         Some(s) => unsafe { bytes(s) },
         None => &[],
+    }
+}
+
+#[test]
+fn state_machine_hook_paths() {
+    let bad_utf8 = [0xffu8];
+    let ctx = hegel_context_new();
+    unsafe {
+        let null_tc: *mut HegelTestCase = ptr::null_mut();
+        let null_machine: *mut HegelStateMachine = ptr::null_mut();
+        let run_setup = CString::new("antithesis:run:setup").unwrap();
+        let timeline_setup = CString::new("antithesis:timeline:setup").unwrap();
+        let name = CString::new("connect").unwrap();
+        let rule = CString::new("a").unwrap();
+        let rule_groups: [i64; 1] = [0];
+        let mut index = 0i64;
+        let mut out_concurrency = 0i64;
+        assert_eq!(
+            hegel_state_machine_add_hook(
+                ctx,
+                null_tc,
+                null_machine,
+                test_string(&run_setup),
+                test_string(&name)
+            ),
+            HEGEL_E_INVALID_HANDLE
+        );
+        assert_eq!(
+            hegel_state_machine_next_hook(ctx, null_tc, null_machine, &mut index),
+            HEGEL_E_INVALID_HANDLE
+        );
+
+        let s = make_settings(ctx);
+        ok(hegel_settings_set_database(ctx, s, &"".into()));
+        ok(hegel_c::hegel_settings_set_test_cases(ctx, s, 1));
+        let run = start(ctx, s);
+        let tc = next_case(ctx, run);
+        assert!(!tc.is_null());
+
+        assert_eq!(
+            hegel_state_machine_add_hook(
+                ctx,
+                tc,
+                null_machine,
+                test_string(&run_setup),
+                test_string(&name)
+            ),
+            HEGEL_E_INVALID_HANDLE
+        );
+        assert!(last_error(ctx).contains("state machine handle is null"));
+        assert_eq!(
+            hegel_state_machine_next_hook(ctx, tc, null_machine, &mut index),
+            HEGEL_E_INVALID_HANDLE
+        );
+        assert!(last_error(ctx).contains("state machine handle is null"));
+
+        let mut machine: *mut HegelStateMachine = ptr::null_mut();
+        ok(hegel_new_state_machine(ctx, tc, 1, 1, 5, &mut machine));
+        ok(hegel_state_machine_add_rule(
+            ctx,
+            tc,
+            machine,
+            test_string(&rule),
+            1.0,
+            rule_groups.as_ptr(),
+            1,
+        ));
+        let invalid = hegel_string_t {
+            data: bad_utf8.as_ptr().cast(),
+            len: 1,
+        };
+        assert_eq!(
+            hegel_state_machine_add_hook(ctx, tc, machine, invalid, test_string(&name)),
+            HEGEL_E_INVALID_ARG
+        );
+        assert!(last_error(ctx).contains("hook"));
+        assert_eq!(
+            hegel_state_machine_add_hook(ctx, tc, machine, test_string(&run_setup), invalid),
+            HEGEL_E_INVALID_ARG
+        );
+        assert!(last_error(ctx).contains("name"));
+        assert_eq!(
+            hegel_state_machine_add_hook(ctx, tc, machine, test_string(&name), test_string(&name)),
+            HEGEL_E_INVALID_ARG
+        );
+        assert!(last_error(ctx).contains("unknown state machine hook"));
+        ok(hegel_state_machine_add_hook(
+            ctx,
+            tc,
+            machine,
+            test_string(&timeline_setup),
+            test_string(&name),
+        ));
+        ok(hegel_state_machine_add_hook(
+            ctx,
+            tc,
+            machine,
+            test_string(&run_setup),
+            test_string(&name),
+        ));
+
+        assert_eq!(
+            hegel_state_machine_start(ctx, tc, machine, &mut out_concurrency),
+            HEGEL_E_INVALID_ARG
+        );
+        assert!(last_error(ctx).contains("before its hooks ran"));
+        assert_eq!(
+            hegel_state_machine_next_hook(ctx, tc, machine, ptr::null_mut()),
+            HEGEL_E_INVALID_ARG
+        );
+        assert!(last_error(ctx).contains("out parameter is null"));
+        let mut order = Vec::new();
+        loop {
+            ok(hegel_state_machine_next_hook(ctx, tc, machine, &mut index));
+            if index == hegel_c::HEGEL_STATE_MACHINE_DONE {
+                break;
+            }
+            order.push(index);
+        }
+        assert_eq!(order, [1, 0]);
+        ok(hegel_state_machine_start(
+            ctx,
+            tc,
+            machine,
+            &mut out_concurrency,
+        ));
+        assert_eq!(
+            hegel_state_machine_next_hook(ctx, tc, machine, &mut index),
+            HEGEL_E_INVALID_ARG
+        );
+        assert!(last_error(ctx).contains("after the machine was started"));
+        ok(hegel_state_machine_free(ctx, machine));
+
+        ok(hegel_mark_complete(
+            ctx,
+            tc,
+            hegel_status_t::HEGEL_STATUS_VALID as u32,
+            ptr::null(),
+            ptr::null(),
+            ptr::null(),
+        ));
+        ok(hegel_test_case_free(ctx, tc));
+        assert!(next_case(ctx, run).is_null());
+        ok(hegel_run_free(ctx, run));
+        ok(hegel_settings_free(ctx, s));
+        ok(hegel_context_free(ctx));
     }
 }

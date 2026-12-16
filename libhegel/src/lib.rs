@@ -5204,6 +5204,117 @@ pub unsafe extern "C" fn hegel_state_machine_add_invariant(
     }
 }
 
+/// Declare a callback for one of a state machine's hooks, before the
+/// machine's hooks begin to run. `hook` names the hook:
+///
+/// - `antithesis:run:setup` callbacks run first. Inside Antithesis, Hegel
+///   then reports setup complete, so they run once, before Antithesis
+///   snapshots the system.
+/// - `antithesis:timeline:setup` callbacks run once Antithesis has started
+///   the first rollout, so every timeline runs them afresh, each with
+///   fault injection paused. Re-randomize anything that should differ
+///   between timelines here.
+///
+/// The callback's index — the value `hegel_state_machine_next_hook` later
+/// hands out for it — is the number of hooks declared before it, so hooks
+/// are numbered in declaration order from 0 across both kinds. `name` is a
+/// UTF-8 name for the callback, used in diagnostics.
+///
+/// Returns `HEGEL_OK`; `HEGEL_E_INVALID_ARG` if `hook` is not one of the
+/// hook names, `hook` or `name` is null or not UTF-8, or the machine's
+/// hooks have begun to run or it has started.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hegel_state_machine_add_hook(
+    ctx: *mut HegelContext,
+    tc: *mut HegelTestCase,
+    state_machine: *mut HegelStateMachine,
+    hook: hegel_string_t,
+    name: hegel_string_t,
+) -> hegel_result_t {
+    const FN: &str = "hegel_state_machine_add_hook";
+    clear_last_error(ctx);
+    let (tc, _guard) = match unsafe { tc_guard(ctx, FN, tc) } {
+        Ok(t) => t,
+        Err(rc) => return rc,
+    };
+    let state_machine = match unsafe { state_machine_ref(ctx, FN, state_machine) } {
+        Ok(m) => m,
+        Err(rc) => return rc,
+    };
+    let hook = match unsafe { required_utf8_arg(ctx, FN, "hook", hook) } {
+        Ok(hook) => hook,
+        Err(rc) => return rc,
+    };
+    if let Err(rc) = unsafe { required_utf8_arg(ctx, FN, "name", name) } {
+        return rc;
+    }
+    let mut machine = state_machine.machine.lock();
+    match tc.stream.state_machine_add_hook(&mut machine, &hook) {
+        Ok(()) => HEGEL_OK,
+        Err(e) => translate_ds_error(ctx, e),
+    }
+}
+
+/// Write the index of the state machine's next hook callback to run into
+/// `*out_hook_index`, or `HEGEL_STATE_MACHINE_DONE` once every declared
+/// callback has run. Call it on the root test-case handle after declaring
+/// the machine, running each callback it hands out, until it reports
+/// `HEGEL_STATE_MACHINE_DONE`; then call `hegel_state_machine_start`. A
+/// machine with hooks cannot start before that.
+///
+/// The `antithesis:run:setup` callbacks come first, then the
+/// `antithesis:timeline:setup` callbacks, each kind in declaration order.
+/// The engine owns everything between them. Inside Antithesis:
+///
+/// - The first call fails with `HEGEL_E_INVALID_ARG` when timeline setup
+///   callbacks are declared but this version of Antithesis does not provide
+///   `/opt/antithesis/rollouts`. Otherwise it starts watching that
+///   directory for rollouts.
+/// - After the last run setup callback, the call reports setup complete to
+///   Antithesis and blocks until Antithesis starts the first rollout.
+///   Release any runtime lock (Python's GIL, OCaml's domain lock) around
+///   it.
+/// - Fault injection is paused from the call that hands out a timeline
+///   setup callback until the next call, or until the machine is freed if
+///   the callback fails.
+///
+/// Outside Antithesis the callbacks are handed out back to back. Draws
+/// nothing.
+///
+/// Returns `HEGEL_OK`; `HEGEL_E_INVALID_ARG` if `out_hook_index` is null,
+/// the machine has started, or an Antithesis step fails
+/// (`hegel_context_last_error` says which).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hegel_state_machine_next_hook(
+    ctx: *mut HegelContext,
+    tc: *mut HegelTestCase,
+    state_machine: *mut HegelStateMachine,
+    out_hook_index: *mut i64,
+) -> hegel_result_t {
+    const FN: &str = "hegel_state_machine_next_hook";
+    clear_last_error(ctx);
+    let (tc, _guard) = match unsafe { tc_guard(ctx, FN, tc) } {
+        Ok(t) => t,
+        Err(rc) => return rc,
+    };
+    let state_machine = match unsafe { state_machine_ref(ctx, FN, state_machine) } {
+        Ok(m) => m,
+        Err(rc) => return rc,
+    };
+    if out_hook_index.is_null() {
+        set_last_error(ctx, &format!("{FN}: out parameter is null"));
+        return HEGEL_E_INVALID_ARG;
+    }
+    let mut machine = state_machine.machine.lock();
+    match tc.stream.state_machine_next_hook(&mut machine) {
+        Ok(index) => {
+            unsafe { *out_hook_index = index.unwrap_or(HEGEL_STATE_MACHINE_DONE) };
+            HEGEL_OK
+        }
+        Err(e) => translate_ds_error(ctx, e),
+    }
+}
+
 /// Seal a state machine's declared rules and invariants and draw its
 /// concurrency level, writing `max_concurrency` into `*out_concurrency`: the
 /// caller must run exactly that many workers, indexed `0 .. concurrency`,
@@ -5216,7 +5327,9 @@ pub unsafe extern "C" fn hegel_state_machine_add_invariant(
 /// requested.
 ///
 /// Returns `HEGEL_OK`; `HEGEL_E_INVALID_ARG` if no rule was declared,
-/// the machine was already started, or `out_concurrency` is null; or
+/// the machine was already started, `out_concurrency` is null, or the
+/// machine declares hooks and `hegel_state_machine_next_hook` has not yet
+/// reported that every one has run; or
 /// `HEGEL_E_STOP_TEST` when the engine's choice budget is exhausted (the
 /// caller should abort the body and call `hegel_mark_complete` with
 /// `HEGEL_STATUS_OVERRUN`).
@@ -5255,7 +5368,8 @@ pub unsafe extern "C" fn hegel_state_machine_start(
 /// when the calling worker's round budget is exhausted (stop running rules
 /// and wait for the next group / join point), and to `*out_group_id` by
 /// `hegel_state_machine_next_group` when the whole state machine is done
-/// (run no further rounds).
+/// (run no further rounds), and to `*out_hook_index` by
+/// `hegel_state_machine_next_hook` once every hook has run.
 pub const HEGEL_STATE_MACHINE_DONE: i64 = i64::MIN;
 
 /// Start the machine's next round: make the per-round stop decision (a
@@ -5275,7 +5389,9 @@ pub const HEGEL_STATE_MACHINE_DONE: i64 = i64::MIN;
 /// handed rules this round, and the rest get `HEGEL_STATE_MACHINE_DONE`
 /// from `hegel_state_machine_next_rule`. Each round redraws, with
 /// probability 1/50, the level, the active workers, every
-/// worker's swarm parameters, and the test case's value distribution.
+/// worker's swarm parameters, and the test case's value distribution. On
+/// the first round after Antithesis starts a new rollout, which a machine
+/// with hooks watches for, the probability is 1/2.
 ///
 /// Call this on the root test-case handle (the handle used for
 /// hegel_new_state_machine) at every join point — after each worker's

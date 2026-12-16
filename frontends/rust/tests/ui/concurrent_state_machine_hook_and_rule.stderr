@@ -1,0 +1,5 @@
+error: a #[hook] method cannot also be a #[rule] or an #[invariant]
+ --> tests/ui/concurrent_state_machine_hook_and_rule.rs:9:5
+  |
+9 |     fn act(&self, _: hegel::TestCase) {}
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

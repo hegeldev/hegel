@@ -1,0 +1,5 @@
+error: #[hook] is only supported in a #[hegel::concurrent_state_machine]
+ --> tests/ui/state_machine_hook.rs:7:5
+  |
+7 |     #[hook("antithesis:run:setup")]
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -182,6 +182,64 @@ pub(super) fn exists(path: &str) -> bool {
     rustix::fs::stat(path).is_ok()
 }
 
+/// An inotify watch for files in one directory being closed after a write.
+#[cfg(target_os = "linux")]
+pub(super) struct CloseWriteWatch {
+    fd: rustix::fd::OwnedFd,
+}
+
+#[cfg(target_os = "linux")]
+impl CloseWriteWatch {
+    pub(super) fn new(dir: &str) -> Result<CloseWriteWatch, Error> {
+        use rustix::fs::inotify::{CreateFlags, WatchFlags, add_watch, init};
+        let fd = init(CreateFlags::CLOEXEC)?;
+        add_watch(&fd, dir, WatchFlags::CLOSE_WRITE)?;
+        Ok(CloseWriteWatch { fd })
+    }
+
+    /// Block until the kernel has events for the watch, then count those
+    /// naming `name` among everything queued.
+    pub(super) fn wait(&self, name: &str) -> Result<u64, Error> {
+        let mut buf = [core::mem::MaybeUninit::uninit(); 4096];
+        let mut reader = rustix::fs::inotify::Reader::new(&self.fd, &mut buf);
+        let mut count = 0;
+        loop {
+            count += retry_intr(|| reader.next().map(|event| close_write_named(event, name)))?;
+            if reader.is_buffer_empty() {
+                break;
+            }
+        }
+        Ok(count + self.drain(name)?)
+    }
+
+    /// Count the queued events naming `name`, without blocking: the drain
+    /// ends at the first read that returns nothing.
+    pub(super) fn drain(&self, name: &str) -> Result<u64, Error> {
+        rustix::io::ioctl_fionbio(&self.fd, true)?;
+        let mut buf = [core::mem::MaybeUninit::uninit(); 4096];
+        let mut reader = rustix::fs::inotify::Reader::new(&self.fd, &mut buf);
+        let mut count = 0;
+        while let Ok(n) = retry_intr(|| reader.next().map(|event| close_write_named(event, name))) {
+            count += n;
+        }
+        rustix::io::ioctl_fionbio(&self.fd, false)?;
+        Ok(count)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn close_write_named(event: rustix::fs::inotify::Event<'_>, name: &str) -> u64 {
+    let named = event
+        .file_name()
+        .is_some_and(|file| file.to_bytes() == name.as_bytes());
+    u64::from(
+        named
+            && event
+                .events()
+                .contains(rustix::fs::inotify::ReadFlags::CLOSE_WRITE),
+    )
+}
+
 /// Nanoseconds on the monotonic clock (`CLOCK_MONOTONIC`).
 pub(super) fn monotonic_nanos() -> Option<u64> {
     let ts = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);

@@ -611,6 +611,16 @@ pub use hegel_macros::state_machine;
 /// [`Machine::run_concurrent`](crate::stateful::Machine::run_concurrent) for the full
 /// execution model.
 ///
+/// Methods annotated `#[hook("antithesis:run:setup")]` or
+/// `#[hook("antithesis:timeline:setup")]` become callbacks for those
+/// [`hooks`](crate::stateful::hooks), run on the main thread before the
+/// machine starts. They take `&mut self` (or `&self`) and may draw. Every
+/// run setup callback runs first, then every timeline setup callback, each
+/// in declaration order. Inside [Antithesis](https://antithesis.com/), Hegel
+/// reports setup complete after the run setup callbacks, then waits for
+/// the first rollout before running the timeline setup callbacks, with
+/// fault injection paused while each one runs.
+///
 /// ```no_run
 /// use std::sync::Mutex;
 /// use hegel::TestCase;

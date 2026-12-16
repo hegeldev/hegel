@@ -327,6 +327,27 @@ pub trait DataSource: Send + Sync {
         always_check: bool,
     ) -> Result<(), DataSourceError>;
 
+    /// Declare a callback for the machine's hook `name`, one of
+    /// `antithesis:run:setup` and `antithesis:timeline:setup`: its index is
+    /// the number of hooks declared before it. Errors with
+    /// `InvalidArgument` for an unknown name, or once the machine's hooks
+    /// have begun to run.
+    fn state_machine_add_hook(
+        &self,
+        machine: &mut NativeStateMachine,
+        name: &str,
+    ) -> Result<(), DataSourceError>;
+
+    /// The index of the machine's next hook callback to run, or `None` once
+    /// all have run and the machine may start. Inside Antithesis this also
+    /// reports setup complete after the run setup hooks and blocks until
+    /// the first rollout, and pauses faults around each timeline setup
+    /// hook. Draws nothing.
+    fn state_machine_next_hook(
+        &self,
+        machine: &mut NativeStateMachine,
+    ) -> Result<Option<i64>, DataSourceError>;
+
     /// Seal the machine's rules and invariants and draw its concurrency
     /// level in `[min_concurrency, max_concurrency]` from this stream,
     /// weighted toward the maximum (concurrency bugs need concurrency);

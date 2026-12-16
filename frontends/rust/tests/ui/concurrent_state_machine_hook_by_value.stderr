@@ -1,0 +1,5 @@
+error: #[hook] methods must take `&self` or `&mut self`
+ --> tests/ui/concurrent_state_machine_hook_by_value.rs:8:5
+  |
+8 |     fn setup(self, _: hegel::TestCase) {}
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

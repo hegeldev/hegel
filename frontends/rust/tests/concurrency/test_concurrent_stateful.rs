@@ -1551,3 +1551,148 @@ fn a_non_positive_concurrent_rule_weight_is_a_usage_error() {
         "rule weights must be finite and positive, but rule 0 \\(bad\\) has weight 0",
     );
 }
+
+struct Hooked {
+    log: Arc<Mutex<Vec<String>>>,
+    seed: i64,
+}
+
+impl Hooked {
+    fn record(&self, entry: impl Into<String>) {
+        self.log.lock().unwrap().push(entry.into());
+    }
+}
+
+#[hegel::concurrent_state_machine]
+impl Hooked {
+    #[hook("antithesis:timeline:setup")]
+    fn reseed(&mut self, tc: TestCase) {
+        self.seed = tc.draw(gs::integers::<i64>().min_value(1));
+        self.record("reseed");
+    }
+
+    #[hook("antithesis:run:setup")]
+    fn connect(&mut self, _: TestCase) {
+        self.record("connect");
+    }
+
+    #[hook("antithesis:timeline:setup")]
+    fn configure(&mut self, _: TestCase) {
+        self.record("configure");
+    }
+
+    #[hook("antithesis:run:setup")]
+    fn migrate(&mut self, _: TestCase) {
+        self.record("migrate");
+    }
+
+    #[rule]
+    fn step(&self, _: TestCase) {
+        assert!(self.seed > 0);
+    }
+
+    #[invariant(always_run)]
+    fn seeded(&self, _: TestCase) {
+        assert!(self.seed > 0);
+        self.record("invariant");
+    }
+}
+
+#[test]
+fn hooks_run_in_order_before_the_initial_invariants() {
+    let logs: Arc<Mutex<Vec<Vec<String>>>> = Arc::new(Mutex::new(Vec::new()));
+    let logs_in = Arc::clone(&logs);
+    Hegel::new(move |tc: TestCase| {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        machine(Hooked {
+            log: Arc::clone(&log),
+            seed: 0,
+        })
+        .run_concurrent(tc);
+        logs_in.lock().unwrap().push(log.lock().unwrap().clone());
+    })
+    .settings(Settings::new().test_cases(10).database(None))
+    .run();
+    let logs = logs.lock().unwrap();
+    assert!(!logs.is_empty());
+    for log in logs.iter() {
+        assert_eq!(
+            log[..5],
+            ["connect", "migrate", "reseed", "configure", "invariant"]
+        );
+    }
+}
+
+struct FailingHook;
+
+#[hegel::concurrent_state_machine]
+impl FailingHook {
+    #[hook("antithesis:run:setup")]
+    fn connect(&mut self, tc: TestCase) {
+        let port: i64 = tc.draw(gs::integers());
+        panic!("cannot connect to port {port}");
+    }
+
+    #[rule]
+    fn step(&self, _: TestCase) {}
+}
+
+#[test]
+fn a_failing_hook_fails_the_test_case_and_names_the_hook() {
+    let (lines, result) = capture_hegel_output(|| {
+        Hegel::new(|tc| machine(FailingHook).run_concurrent(tc))
+            .settings(Settings::new().database(None))
+            .run();
+    });
+    let payload = result.expect_err("a failing hook must fail the run");
+    assert_matches_regex(&panic_message(&payload), "cannot connect to port");
+    let text = lines.join("\n");
+    assert!(
+        text.contains("Hook antithesis:run:setup connect {"),
+        "the report must note the hook:\n{text}"
+    );
+    assert!(
+        text.contains("Hook antithesis:run:setup connect failed:"),
+        "the report must name the failing hook:\n{text}"
+    );
+    assert_matches_regex(&text, r"let port = ");
+}
+
+struct UnknownHook;
+
+impl hegel::stateful::ConcurrentStateMachine for UnknownHook {
+    fn rules(&self) -> Vec<hegel::stateful::ConcurrentRule<Self>> {
+        vec![hegel::stateful::ConcurrentRule::new(
+            "step",
+            &[hegel::stateful::ANONYMOUS_GROUP],
+            1.0,
+            |_: &Self, _| {},
+        )]
+    }
+
+    fn invariants(&self) -> Vec<hegel::stateful::ConcurrentInvariant<Self>> {
+        Vec::new()
+    }
+
+    fn hooks(&self) -> Vec<hegel::stateful::ConcurrentHook<Self>> {
+        vec![hegel::stateful::ConcurrentHook::new(
+            "antithesis:run:teardown",
+            "teardown",
+            |_: &mut Self, _| {},
+        )]
+    }
+}
+
+#[test]
+fn the_engine_rejects_an_unknown_hook() {
+    let (_, result) = capture_hegel_output(|| {
+        Hegel::new(|tc| machine(UnknownHook).run_concurrent(tc))
+            .settings(Settings::new().database(None).verbosity(Verbosity::Quiet))
+            .run();
+    });
+    let payload = result.expect_err("an unknown hook cannot run");
+    assert_matches_regex(
+        &panic_message(&payload),
+        "unknown state machine hook \"antithesis:run:teardown\"",
+    );
+}

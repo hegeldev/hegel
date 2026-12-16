@@ -137,6 +137,60 @@ pub mod fs {
     }
 }
 
+/// A watch on one directory for its files being closed after a write,
+/// such as by `touch`. Linux only: elsewhere [`CloseWriteWatch::new`]
+/// fails.
+pub struct CloseWriteWatch {
+    #[cfg(target_os = "linux")]
+    inner: imp::CloseWriteWatch,
+}
+
+impl CloseWriteWatch {
+    /// Watch the directory at `dir`. Events from before this call are not
+    /// seen.
+    #[cfg(target_os = "linux")]
+    pub fn new(dir: &str) -> Result<CloseWriteWatch, Error> {
+        Ok(CloseWriteWatch {
+            inner: imp::CloseWriteWatch::new(dir)?,
+        })
+    }
+
+    /// Watch the directory at `dir`: unsupported off Linux.
+    #[cfg(not(target_os = "linux"))]
+    pub fn new(_dir: &str) -> Result<CloseWriteWatch, Error> {
+        Err(Error)
+    }
+
+    /// Block until the file `name` in the directory has been closed after a
+    /// write at least once since the last call, and return how many times.
+    pub fn wait(&self, name: &str) -> Result<u64, Error> {
+        #[cfg(target_os = "linux")]
+        loop {
+            let count = self.inner.wait(name)?;
+            if count > 0 {
+                return Ok(count);
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = name;
+            Err(Error)
+        }
+    }
+
+    /// How many times the file `name` has been closed after a write since
+    /// the last call, without blocking.
+    pub fn drain(&self, name: &str) -> Result<u64, Error> {
+        #[cfg(target_os = "linux")]
+        return self.inner.drain(name);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = name;
+            Err(Error)
+        }
+    }
+}
+
 /// A point on the OS monotonic clock, used for deadlines and elapsed-time
 /// accounting.
 ///

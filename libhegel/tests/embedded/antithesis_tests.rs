@@ -348,3 +348,151 @@ fn fault_control_really_runs_the_program() {
         "--pause\n--unpause\n"
     );
 }
+
+fn lifecycle_in(output_dir: Option<&str>, rollouts_dir: &str) -> Lifecycle {
+    let output_dir = output_dir.map(str::to_string);
+    let env = move |name: &str| {
+        (name == OUTPUT_DIR_VAR)
+            .then(|| output_dir.clone())
+            .flatten()
+    };
+    Lifecycle::from_env(env, rollouts_dir, Arc::new(Rollouts::default()))
+}
+
+/// Open `path` for writing and close it, as Antithesis's touch does.
+fn touch(path: &std::path::Path) {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+}
+
+#[test]
+fn the_lifecycle_does_nothing_outside_antithesis() {
+    let lifecycle = lifecycle_in(None, "/no/such/rollouts/dir/for/hegel/tests");
+    lifecycle.prepare(true).unwrap();
+    lifecycle.setup_complete().unwrap();
+    lifecycle.wait_for_first_rollout().unwrap();
+    assert_eq!(lifecycle.rollouts_seen(), 0);
+}
+
+#[test]
+fn timeline_hooks_need_the_rollouts_directory_inside_antithesis() {
+    let output = tempfile::TempDir::new().unwrap();
+    let lifecycle = lifecycle_in(
+        Some(output.path().to_str().unwrap()),
+        "/no/such/rollouts/dir/for/hegel/tests",
+    );
+    let message = lifecycle.prepare(true).unwrap_err();
+    assert!(message.starts_with("This version of Hegel requires a newer version of Antithesis"));
+    assert!(message.contains("/no/such/rollouts/dir/for/hegel/tests"));
+    assert!(message.contains(ROLLOUTS_MIN_ANTITHESIS_VERSION));
+}
+
+#[test]
+fn without_timeline_hooks_a_missing_rollouts_directory_watches_nothing() {
+    let output = tempfile::TempDir::new().unwrap();
+    let lifecycle = lifecycle_in(
+        Some(output.path().to_str().unwrap()),
+        "/no/such/rollouts/dir/for/hegel/tests",
+    );
+    lifecycle.prepare(false).unwrap();
+    lifecycle.wait_for_first_rollout().unwrap();
+    assert_eq!(lifecycle.rollouts_seen(), 0);
+}
+
+#[test]
+fn setup_complete_appends_the_lifecycle_event_to_the_sdk_file() {
+    let output = tempfile::TempDir::new().unwrap();
+    let lifecycle = lifecycle_in(Some(output.path().to_str().unwrap()), "/unused");
+    lifecycle.setup_complete().unwrap();
+    lifecycle.setup_complete().unwrap();
+    let lines = parse_lines(&std::fs::read_to_string(output.path().join(SDK_FILE)).unwrap());
+    let event = serde_json::json!({"antithesis_setup": {"status": "complete", "details": null}});
+    assert_eq!(lines, [event.clone(), event]);
+}
+
+#[test]
+fn an_unwritable_sdk_file_fails_setup_complete() {
+    let lifecycle = lifecycle_in(Some("/no/such/output/dir/for/hegel/tests"), "/unused");
+    let message = lifecycle.setup_complete().unwrap_err();
+    assert!(message.contains("/no/such/output/dir/for/hegel/tests/sdk.jsonl"));
+}
+
+#[test]
+fn a_directory_that_cannot_be_watched_is_an_error() {
+    let message = Rollouts::default()
+        .arm("/no/such/rollouts/dir/for/hegel/tests")
+        .unwrap_err();
+    assert!(message.contains("/no/such/rollouts/dir/for/hegel/tests"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_first_rollout_ends_the_wait_and_later_ones_are_counted() {
+    let output = tempfile::TempDir::new().unwrap();
+    let rollouts = tempfile::TempDir::new().unwrap();
+    let file = rollouts.path().join(ROLLOUT_FILE);
+    touch(&file);
+    let lifecycle = lifecycle_in(
+        Some(output.path().to_str().unwrap()),
+        rollouts.path().to_str().unwrap(),
+    );
+    lifecycle.prepare(true).unwrap();
+    lifecycle.prepare(true).unwrap();
+    assert_eq!(lifecycle.rollouts_seen(), 0);
+
+    let toucher = {
+        let file = file.clone();
+        std::thread::spawn(move || {
+            std::fs::read(&file).unwrap();
+            touch(&file.with_file_name("other"));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            touch(&file);
+        })
+    };
+    lifecycle.wait_for_first_rollout().unwrap();
+    toucher.join().unwrap();
+    assert_eq!(lifecycle.rollouts_seen(), 1);
+
+    lifecycle.wait_for_first_rollout().unwrap();
+    std::fs::read(&file).unwrap();
+    assert_eq!(
+        lifecycle.rollouts_seen(),
+        1,
+        "reading the file is not a rollout"
+    );
+    touch(&file);
+    assert_eq!(lifecycle.rollouts_seen(), 2);
+    touch(&file);
+    touch(&file);
+    assert_eq!(
+        lifecycle.rollouts_seen(),
+        3,
+        "the kernel merges identical events queued back to back"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_lifecycle_pauses_and_unpauses_through_the_fault_control_program() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let program = dir.path().join("fault-control");
+    let log = dir.path().join("log");
+    let script = format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> {}", log.display());
+    let write = "printf '%s\\n' \"$2\" > \"$1\" && chmod 755 \"$1\"";
+    let args = ["-c", write, "sh", program.to_str().unwrap(), &script];
+    assert_eq!(crate::sys::process::run("/bin/sh", &args).unwrap(), 0);
+    let lifecycle = Lifecycle::from_env(
+        env_with_fault_control(program.to_str().unwrap()),
+        "/unused",
+        Arc::new(Rollouts::default()),
+    );
+    lifecycle.pause_faults().unwrap();
+    lifecycle.unpause_faults().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "--pause\n--unpause\n"
+    );
+}

@@ -1,0 +1,5 @@
+error: #[hook] takes the hook's name, like #[hook("antithesis:run:setup")]
+ --> tests/ui/concurrent_state_machine_hook_without_name.rs:7:5
+  |
+7 |     #[hook]
+  |     ^^^^^^^
