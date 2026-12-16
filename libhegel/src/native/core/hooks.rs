@@ -37,8 +37,6 @@ pub(crate) struct Hooks {
     /// The declaration indices of the timeline setup callbacks, in order.
     timeline_setup: Vec<i64>,
     phase: Phase,
-    /// Whether fault injection is paused for the timeline setup callbacks.
-    faults_paused: bool,
 }
 
 impl Hooks {
@@ -47,7 +45,6 @@ impl Hooks {
             run_setup: Vec::new(),
             timeline_setup: Vec::new(),
             phase: Phase::Declaring,
-            faults_paused: false,
         }
     }
 
@@ -113,7 +110,6 @@ impl Hooks {
                     lifecycle.wait_for_first_rollout().map_err(fail)?;
                     if !self.timeline_setup.is_empty() {
                         lifecycle.pause_faults().map_err(fail)?;
-                        self.faults_paused = true;
                     }
                     self.phase = Phase::TimelineSetup(0);
                 }
@@ -122,8 +118,7 @@ impl Hooks {
                     return Ok(Some(self.timeline_setup[next]));
                 }
                 Phase::TimelineSetup(_) => {
-                    if self.faults_paused {
-                        self.faults_paused = false;
+                    if self.faults_paused() {
                         lifecycle.unpause_faults().map_err(fail)?;
                     }
                     self.phase = Phase::Done;
@@ -136,10 +131,16 @@ impl Hooks {
     /// Resume fault injection if a timeline setup callback was abandoned
     /// with faults paused, such as one that failed.
     pub(crate) fn abandon(&mut self, lifecycle: &Lifecycle) {
-        if self.faults_paused {
-            self.faults_paused = false;
+        if self.faults_paused() {
+            self.phase = Phase::Done;
             let _ = lifecycle.unpause_faults();
         }
+    }
+
+    /// Whether fault injection is paused: throughout the timeline setup
+    /// phase, when there are timeline setup callbacks.
+    fn faults_paused(&self) -> bool {
+        matches!(self.phase, Phase::TimelineSetup(_)) && !self.timeline_setup.is_empty()
     }
 }
 
