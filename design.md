@@ -31,7 +31,7 @@ Expose the equivalents of Python's `observability` and `observability_phases` se
 | `observability_phases` | Generate and Target | Select which search cases produce individual observations |
 | `show_statistics` | False | Print the run statistics |
 
-An OCaml variant for the file destination could follow the existing database setting conventions. Distinguish disabled output, the default directory and a custom directory.
+ OCaml will follow the database setting with variants for disabled output, the default directory and a literal path. Pass keyword paths such as `"true"` to libhegel as `"./true"`.
 
 Bind the existing C functions.
 

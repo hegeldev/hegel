@@ -182,6 +182,9 @@
       | [CI], [GITHUB_ACTIONS], ...       | environment detection | The [ci] profile.                                                              |
       | [HEGEL_TEST_CASES]                | settings              | [test_cases]: a positive integer.                                              |
       | [HEGEL_DATABASE]                  | settings              | [database]: [disabled], or a path.                                             |
+      | [HEGEL_OBSERVABILITY]             | settings              | [observability] accepts [default], [true], [1], [disabled], [false], [0], or a path. |
+      | [HEGEL_OBSERVABILITY_PHASES]      | settings              | [observability_phases] as a comma-separated list of phases. |
+      | [HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES] | engine | [1] includes choice nodes and spans. |
       | [HEGEL_STATISTICS]                | settings              | [show_statistics]: any value except [0] enables it.                            |
       | [HEGEL_SEED]                      | settings              | [seed]: an integer, or [none].                                                 |
       | [HEGEL_DERANDOMIZE]               | settings              | [derandomize]: [true], [1], [yes], [false], [0], or [no].                      |
@@ -226,6 +229,15 @@ type database =
   | Disabled (** No database. *)
   | Path of string (** A string representing the database path. *)
 
+(** Directory for JSON Lines observation files. [Default] writes to
+    [.hegel/observed/] and [Path] always names a literal directory. *)
+module Observability : sig
+  type t =
+    | Disabled
+    | Default
+    | Path of string
+end
+
 (** The source of randomness. In [hegel.toml]: [default] or [urandom]. *)
 type backend =
   | Default
@@ -256,6 +268,8 @@ type phase =
   | Shrink (** shrink discovered counterexamples *)
 
 (**/**)
+
+val all_phases : phase list
 
 (** [phase_to_string p] returns the lowercase name for [p]. *)
 val phase_to_string : phase -> string
@@ -305,6 +319,12 @@ type t =
   (** Stop at the first failure found and report it. When [false], the run
         uses its whole [test_cases] budget before reporting. [true] in the
         [base] profile. *)
+  ; observability : Observability.t
+  (** Write observations to files. [Disabled] by default. Callbacks work
+      independently of this setting. See {!Hegel.Observation}. *)
+  ; observability_phases : phase list
+  (** Record individual cases from these phases, by default [[Generate; Target]].
+      Reproduced minimal failures are always included. *)
   ; show_statistics : bool
   (** Print an end-of-run statistics block aggregating [event] /
         [event_value] observations. [false] by default. *)

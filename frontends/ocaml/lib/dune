@@ -7,6 +7,7 @@
   cmdliner
   hegel_ffi
   ipaddr
+  yojson
   sexplib0
   threads.posix
   unix
@@ -27,6 +28,8 @@
    (-> compat/immutable_array.array.ml)))
  (private_modules
   io
+  observability
+  observability_internal
   immutable_array
   locked
   hegel_version

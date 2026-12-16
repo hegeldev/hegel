@@ -1,3 +1,6 @@
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <time.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -168,6 +171,147 @@ value hegel_ocaml_call_handle_byte(value fn, value ctx, value handle) {
                                           Nativeint_val(handle)));
 }
 
+double hegel_ocaml_monotonic_time(value unit) {
+  (void)unit;
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+value hegel_ocaml_monotonic_time_byte(value unit) {
+  return caml_copy_double(hegel_ocaml_monotonic_time(unit));
+}
+
+typedef int (*set_observation_fn)(void *, void *, hegel_string_t);
+
+intnat hegel_ocaml_set_observation(intnat fn, intnat ctx, intnat tc, value json) {
+  hegel_string_t s = {String_val(json), caml_string_length(json)};
+  return ((set_observation_fn)fn)(PTR(ctx), PTR(tc), s);
+}
+
+value hegel_ocaml_set_observation_byte(value fn, value ctx, value tc, value json) {
+  return Val_long(hegel_ocaml_set_observation(Nativeint_val(fn), Nativeint_val(ctx),
+                                              Nativeint_val(tc), json));
+}
+
+typedef void (*observer_fn)(void *, hegel_string_t, uint64_t);
+typedef int (*add_observer_fn)(void *, observer_fn, void *, bool, void (*)(void *));
+typedef int (*remove_observer_fn)(void *, observer_fn, void *);
+
+typedef struct listener {
+  value callback;
+  atomic_size_t refs;
+  struct listener *next;
+} listener;
+
+typedef struct delivery {
+  struct delivery *next;
+  listener *owner;
+  uint64_t thread;
+  size_t len;
+  char data[];
+} delivery;
+
+/* Observation delivery on the calling thread
+
+   hegel_ocaml_next_test_case
+     | Release the OCaml runtime lock
+     | hegel_next_test_case
+     |   `- enqueue_observation copies borrowed JSON into this thread's FIFO
+     | Reacquire the OCaml runtime lock
+     | hegel_ocaml_drain_observers
+     |   |- Copy each record into an OCaml string and invoke its callback
+     |   `- Remove the GC roots of retired listeners and free them
+     `- Return the next case
+
+   The OCaml wrapper also drains after hegel_run_free, which can deliver
+   a completed case when the caller stops the run early.
+
+   Another thread can remove an all-thread listener while a delivery is
+   still queued here. The registration holds one reference and each queued
+   delivery holds another. This keeps the callback rooted until the last
+   delivery has copied it into a local GC root. */
+static _Thread_local delivery *head, *tail;
+static _Thread_local listener *retired;
+static _Thread_local bool queue_oom;
+
+static void release_observer(void *data) {
+  listener *l = data;
+  if (atomic_fetch_sub(&l->refs, 1) == 1) {
+    l->next = retired;
+    retired = l;
+  }
+}
+
+static void enqueue_observation(void *data, hegel_string_t record, uint64_t thread) {
+  delivery *d = malloc(sizeof(*d) + record.len);
+  if (d == NULL) {
+    queue_oom = true;
+    return;
+  }
+  d->next = NULL;
+  d->owner = data;
+  atomic_fetch_add(&d->owner->refs, 1);
+  d->thread = thread;
+  d->len = record.len;
+  memcpy(d->data, record.data, record.len);
+  if (tail) tail->next = d;
+  else head = d;
+  tail = d;
+}
+
+value hegel_ocaml_drain_observers(value unit) {
+  CAMLparam1(unit);
+  CAMLlocal3(callback, line, thread);
+  while (head) {
+    delivery *d = head;
+    head = d->next;
+    if (!head) tail = NULL;
+    line = caml_alloc_initialized_string(d->len, d->data);
+    thread = caml_copy_int64(d->thread);
+    callback = d->owner->callback;
+    release_observer(d->owner);
+    free(d);
+    (void)caml_callback2_exn(callback, thread, line);
+  }
+  while (retired) {
+    listener *l = retired;
+    retired = l->next;
+    caml_remove_generational_global_root(&l->callback);
+    free(l);
+  }
+  if (queue_oom) {
+    queue_oom = false;
+    caml_raise_out_of_memory();
+  }
+  CAMLreturn(Val_unit);
+}
+
+value hegel_ocaml_add_observer(value fn, value ctx, value all, value callback) {
+  CAMLparam4(fn, ctx, all, callback);
+  listener *l = malloc(sizeof(*l));
+  if (!l) caml_raise_out_of_memory();
+  atomic_init(&l->refs, 1);
+  l->callback = callback;
+  caml_register_generational_global_root(&l->callback);
+  int rc = ((add_observer_fn)Nativeint_val(fn))(PTR(Nativeint_val(ctx)),
+      enqueue_observation, l, Bool_val(all), release_observer);
+  if (rc != 0) {
+    release_observer(l);
+    hegel_ocaml_drain_observers(Val_unit);
+    raise_status(rc);
+  }
+  CAMLreturn(caml_copy_nativeint((intnat)l));
+}
+
+value hegel_ocaml_remove_observer(value fn, value ctx, value token) {
+  CAMLparam3(fn, ctx, token);
+  int rc = ((remove_observer_fn)Nativeint_val(fn))(PTR(Nativeint_val(ctx)),
+      enqueue_observation, PTR(Nativeint_val(token)));
+  hegel_ocaml_drain_observers(Val_unit);
+  CAMLreturn(Val_int(rc));
+}
+
 /* hegel_next_test_case runs the engine on the calling thread and can take a
    while, so the OCaml runtime lock is released for its duration to let other
    OCaml threads run. */
@@ -176,6 +320,7 @@ intnat hegel_ocaml_next_test_case(intnat fn, intnat ctx, intnat run) {
   caml_enter_blocking_section();
   int rc = ((next_test_case_fn)fn)(PTR(ctx), PTR(run), &out);
   caml_leave_blocking_section();
+  if (head || retired || queue_oom) hegel_ocaml_drain_observers(Val_unit);
   return rc != 0 ? rc : (intnat)out;
 }
 
