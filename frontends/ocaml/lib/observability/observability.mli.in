@@ -5,10 +5,8 @@
 
 #ifdef OXCAML
 #define MODE(m) @ m
-#define NONPORTABLE @@ nonportable
 #else
 #define MODE(m)
-#define NONPORTABLE
 #endif
 module Observation : sig
   (** Test cases and run statistics received by {!Hegel.observe}.
@@ -124,7 +122,8 @@ module Observation : sig
 
       The callback receives observations from the current thread. With
       {!Hegel.observe_all_threads}, it receives the thread ID and the observation
-      on the producing thread.
+      on the producing thread. Callbacks on different threads can run at
+      the same time. Protect any shared state they update.
 
       {1 Data Format}
 
@@ -389,16 +388,15 @@ end
 
 (** [observe ~f run] calls [f] on each observation produced by [run ()]
     on this thread. *)
-val observe
-  :  f:(Observation.t -> unit)
-  -> (unit -> 'a)
-  -> 'a
-  NONPORTABLE
+val observe : f:(Observation.t -> unit) -> (unit -> 'a) -> 'a
 
-(** Like {!observe}, for all threads. [f] also receives the producing
-    thread's identifier. *)
+(** Like {!observe}, for all threads. [f] runs on the producing thread and
+    receives its identifier. Calls to [f] can overlap.
+
+    When [run] returns or raises, Hegel stops accepting new observations for
+    [f]. Other threads can still call [f] for observations already queued.
+    Join those threads before closing any resources [f] uses. *)
 val observe_all_threads
   :  f:(int64 -> Observation.t -> unit) MODE(portable)
   -> (unit -> 'a)
   -> 'a
-  NONPORTABLE
