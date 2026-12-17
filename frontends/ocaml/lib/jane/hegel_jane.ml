@@ -115,6 +115,8 @@ let times
 
 let%template hash_tables keys values ?min_size ?max_size () =
   (G.make_hash_tables [@mode m])
+    ~to_pairs:(fun table ->
+      List.sort (Hashtbl.to_alist table) ~compare:(fun (a, _) (b, _) -> Poly.compare a b))
     ~of_pairs:Hashtbl.Poly.of_alist_exn
     ~sexp_of_t:Hashtbl.Poly.sexp_of_t
     keys

@@ -418,10 +418,17 @@ module Public : sig
     -> (('a * 'b) list, printable) generator MODE(m)
   [@@mode m = (nonportable, portable)]
 
-  (** [make_hash_tables ~of_pairs ~sexp_of_t keys values ?min_size ?max_size ()]
-    builds a hash-table generator over any table type ['t]. *)
+  (** [make_hash_tables ?to_pairs ~of_pairs ~sexp_of_t keys values ?min_size ?max_size ()]
+      builds a generator for tables of type ['t]. [of_pairs] builds a table
+      from the generated entries.
+
+      By default, observations derive the argument from [sexp_of_t]. Supply
+      [to_pairs] to record a JSON object with typed values. Observed draws
+      then print the list of pairs in the order returned by [to_pairs].
+      Use the same order as [sexp_of_t] for consistent output. *)
   val%template make_hash_tables
-    :  of_pairs:(('a * 'b) list -> 't) MODE(m)
+    :  ?to_pairs:('t -> ('a * 'b) list) MODE(m)
+    -> of_pairs:(('a * 'b) list -> 't) MODE(m)
     -> sexp_of_t:
          (('a -> Sexplib0.Sexp.t) -> ('b -> Sexplib0.Sexp.t) -> 't -> Sexplib0.Sexp.t)
        MODE(m)

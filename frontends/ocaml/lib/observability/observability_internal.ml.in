@@ -105,7 +105,7 @@ let add_time t key elapsed =
     Hashtbl.replace d.timing key (total +. elapsed))
 ;;
 
-let draw t name LOCAL(generate) LOCAL(sexp_of) =
+let draw t name LOCAL(generate) LOCAL(render) =
   let key = argument_key t name in
   let started = Ffi.non_gc_time () in
   let value =
@@ -121,8 +121,7 @@ let draw t name LOCAL(generate) LOCAL(sexp_of) =
       in
       add_time t timing_key elapsed)
   in
-  let sexp = sexp_of value in
-  let argument = json_of_sexp sexp in
+  let sexp, argument = render value in
   Locked.protect t.data (fun d -> d.arguments <- (key, argument) :: d.arguments);
   value, sexp
 ;;

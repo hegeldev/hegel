@@ -64,14 +64,10 @@ let test_choice_metadata () =
     ] ->
     Alcotest.(check int) "largest OCaml integer" max_int integer;
     check_integer_constraints constraints;
-    check
-      "integer argument"
-      (List.assoc "draw_1" case.arguments = String (string_of_int integer));
-    check
-      "boolean"
-      (List.assoc "draw_2" case.arguments = String (string_of_bool boolean_value));
+    check "integer argument" (List.assoc "draw_1" case.arguments = Int integer);
+    check "boolean" (List.assoc "draw_2" case.arguments = Bool boolean_value);
     Alcotest.(check (float 0.)) "float" 1.5 float_value;
-    check "float argument" (List.assoc "draw_3" case.arguments = String "1.5");
+    check "float argument" (List.assoc "draw_3" case.arguments = Float 1.5);
     let byte = String.make 1 (Char.chr drawn_byte) in
     let argument = if String.is_valid_utf_8 byte then byte else String.escaped byte in
     check "byte argument" (List.assoc "draw_4" case.arguments = String argument);

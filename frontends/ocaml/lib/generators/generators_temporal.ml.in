@@ -964,19 +964,18 @@ let zones ?names ?allow_links ?allow_legacy ?allow_unknown ?allow_opaque ?source
     zone_query ?names ?allow_links ?allow_legacy ?allow_unknown ?allow_opaque ?source ()
   in
   let spec = cell ~free:Ffi.timezone_spec_free in
-  Printable
-    { core =
-        Leaf
-          { draw =
-              (fun tc ->
-                Internal.with_draw tc (fun ctx handle ->
-                  with_zones spec ctx query (fun spec ->
-                    Ffi.generate_timezone ctx handle spec)))
-          ; label = leaf_label "zones"
-          ; zones = Some query
-          }
-    ; sexp_of = Internal.raw_text
-    }
+  let core =
+    Leaf
+      { draw =
+          (fun tc ->
+            Internal.with_draw tc (fun ctx handle ->
+              with_zones spec ctx query (fun spec ->
+                Ffi.generate_timezone ctx handle spec)))
+      ; label = leaf_label "zones"
+      ; zones = Some query
+      }
+  in
+  (printable [@mode portable]) core Internal.raw_text
 ;;
 
 type zoned_bounds =
@@ -1097,18 +1096,17 @@ let%template zoned_datetimes
      | core, source ->
        let source = source_in_effect source in
        let label = Labels.combine [ leaf_label "zoned_datetimes"; label_of_core core ] in
-       Printable
-         { core =
-             Composite
-               { label
-               ; generate_fn =
-                   (fun tc ->
-                     let name = do_draw core tc in
-                     Internal.with_draw tc (fun ctx handle ->
-                       draw_zoned_in ctx handle ~zoned ~source name options))
-               }
-         ; sexp_of = Zoned_datetime.sexp_of_t
-         })
+       let core =
+         Composite
+           { label
+           ; generate_fn =
+               (fun tc ->
+                 let name = do_draw core tc in
+                 Internal.with_draw tc (fun ctx handle ->
+                   draw_zoned_in ctx handle ~zoned ~source name options))
+           }
+       in
+       (printable [@mode m]) core Zoned_datetime.sexp_of_t)
 [@@mode m = (nonportable, portable)]
 ;;
 

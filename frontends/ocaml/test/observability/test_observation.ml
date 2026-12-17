@@ -32,6 +32,7 @@ let contains = Test_helpers.contains_substring
 let check message condition = Alcotest.(check bool) message true condition
 let always_one = integers ~min_value:1 ~max_value:1 ()
 let always_true = booleans ~p:1. ()
+let letter = text ~min_size:1 ~max_size:1 ~alphabet:"a" ()
 let draw_location = { Lexing.dummy_pos with pos_fname = "example.ml"; pos_lnum = 7 }
 let draw_integer tc = ignore (draw_silent tc (integers ()) : int)
 
@@ -109,7 +110,7 @@ let test_run_identity () =
 let check_generated_case case =
   let number =
     match List.assoc "number" case.arguments with
-    | String value -> int_of_string value
+    | Int value -> value
     | _ -> Alcotest.fail "expected an integer argument"
   in
   let expected =
@@ -117,7 +118,7 @@ let check_generated_case case =
   in
   check "status follows the generated number" (case.status = expected);
   check_draws case (if number = 0 then [ "number" ] else [ "number"; "pair" ]);
-  if number <> 0 then check_argument case "pair" (List [ String "1"; String "true" ]);
+  if number <> 0 then check_argument case "pair" (List [ Int 1; Bool true ]);
   check
     "target score"
     (List.assoc "target:score" case.features = Some (float_of_int (number mod 5)))
@@ -164,7 +165,7 @@ let test_unnamed_draws () =
     (fun case ->
        check_draws case [ "draw_1"; "draw_2"; "draw_silent"; "draw_silent_2" ];
        check_argument case "draw_silent" (String "<opaque>");
-       check_argument case "draw_silent_2" (String "true"))
+       check_argument case "draw_silent_2" (Bool true))
     observed_cases
 ;;
 
@@ -176,8 +177,8 @@ let test_label_collisions () =
       ignore (draw ~label:"value" tc always_one : int))
   in
   check_draws case [ "value"; "value_2"; "value_3" ];
-  check_argument case "value_2" (String "true");
-  check_argument case "value_3" (String "1")
+  check_argument case "value_2" (Bool true);
+  check_argument case "value_3" (Int 1)
 ;;
 
 let test_argument_encoding generator expected () =
@@ -194,9 +195,53 @@ let test_optional_argument () =
     |> cases_only
     |> List.map (fun case -> List.assoc "maybe" case.arguments)
   in
+  check "only None and Some 1" (List.sort_uniq compare values = [ Null; Int 1 ])
+;;
+
+let test_optional_fallback_argument () =
+  let values =
+    observe_run
+      ~settings:{ (settings ()) with test_cases = 20 }
+      (fun tc -> ignore (draw ~label:"maybe" tc (optional letter) : string option))
+    |> cases_only
+    |> List.map (fun case -> List.assoc "maybe" case.arguments)
+  in
+  check "only None and Some a" (List.sort_uniq compare values = [ Null; String "a" ])
+;;
+
+let test_nan_argument () =
+  let values =
+    observe_run
+      ~settings:
+        { (settings ()) with test_cases = 5; suppress_health_check = [ Filter_too_much ] }
+      (fun tc ->
+         ignore (draw ~label:"value" tc (filter Float.is_nan (floats ())) : float))
+    |> cases_only
+    |> List.filter_map (fun case -> List.assoc_opt "value" case.arguments)
+  in
+  check "some NaN drawn" (values <> []);
+  check "NaN is a string" (List.for_all (( = ) (String "nan")) values)
+;;
+
+let test_tuple_encoder_positions () =
+  let encode generator =
+    List.assoc
+      "value"
+      (observe_case (fun tc -> ignore (draw ~label:"value" tc generator))).arguments
+  in
+  let a = String "a"
+  and one = Int 1 in
+  check "second of three" (encode (tuples3 letter always_one letter) = List [ a; one; a ]);
+  check "third of three" (encode (tuples3 letter letter always_one) = List [ a; a; one ]);
   check
-    "only None and Some 1"
-    (List.sort_uniq compare values = [ List []; List [ String "1" ] ])
+    "first of four"
+    (encode (tuples4 always_one letter letter letter) = List [ one; a; a; a ]);
+  check
+    "second of four"
+    (encode (tuples4 letter always_one letter letter) = List [ a; one; a; a ]);
+  check
+    "third of four"
+    (encode (tuples4 letter letter always_one letter) = List [ a; a; one; a ])
 ;;
 
 let test_composite_argument () =
@@ -417,6 +462,65 @@ let test_nested_silent_draws () =
   check_draws case [ "draw_silent"; "draw_silent_2" ];
   check_argument case "draw_silent" (String "true");
   check_argument case "draw_silent_2" (String "a b")
+;;
+
+let test_observed_representation_matches () =
+  let shown =
+    with_printer (fun n -> Sexplib0.Sexp.Atom ("n" ^ string_of_int n)) small_integer
+  in
+  let value =
+    tuples4
+      (lists (optional shown) ~max_size:3 ())
+      (assoc_lists letter (tuples2 small_integer always_true) ~max_size:2 ())
+      (one_of [ small_integer; shown ])
+      (tuples3 (hash_tables small_integer letter ~max_size:2 ()) (floats ()) shown)
+  in
+  let settings = { (settings ()) with test_cases = 5; verbosity = Verbose } in
+  let output ~observed =
+    Test_helpers.with_captured_stderr (fun () ->
+      let run () =
+        run ~settings (fun tc -> ignore (draw ~loc:draw_location ~label:"value" tc value))
+      in
+      if observed then observe ~f:ignore run else run ())
+  in
+  let unobserved = output ~observed:false in
+  check "draws printed" (contains unobserved "value @ example.ml:7 = ");
+  Alcotest.(check string) "same output" unobserved (output ~observed:true)
+;;
+
+let test_mixed_printer_calls () =
+  let calls = ref 0 in
+  let print _ =
+    incr calls;
+    Sexplib0.Sexp.Atom ("call" ^ string_of_int !calls)
+  in
+  let pair = tuples2 always_one (with_printer print always_one) in
+  let pairs = lists ~min_size:2 ~max_size:2 pair () in
+  let case =
+    observe_case (fun tc -> ignore (draw ~loc:draw_location ~label:"pairs" tc pairs))
+  in
+  Alcotest.(check int) "once per element" 2 !calls;
+  Alcotest.(check string)
+    "printed pairs"
+    "pairs @ example.ml:7 = ((1 call1) (1 call2))"
+    case.representation;
+  check_argument
+    case
+    "pairs"
+    (List [ List [ Int 1; String "call1" ]; List [ Int 1; String "call2" ] ])
+;;
+
+let test_table_key_printer_calls () =
+  let calls = ref 0 in
+  let print _ =
+    incr calls;
+    Sexplib0.Sexp.List [ Atom "key" ]
+  in
+  let keys = with_printer print always_one in
+  let table = hash_tables ~min_size:1 ~max_size:1 keys always_true () in
+  let case = observe_case (fun tc -> ignore (draw_silent tc table)) in
+  Alcotest.(check int) "once per key" 1 !calls;
+  check_argument case "draw_silent" (Object [ "(key)", Bool true ])
 ;;
 
 let test_printer_exception_propagates () =
@@ -767,17 +871,17 @@ let test_per_case_assumption_counts () =
   let settings = { (settings ()) with test_cases = 3 } in
   let cases = cases_only (observe_run ~settings body) in
   let at number =
-    List.find (fun case -> case.arguments = [ "number", String number ]) cases
+    List.find (fun case -> case.arguments = [ "number", Int number ]) cases
   in
   let first = assumption_counts !first_site
   and second = assumption_counts !second_site in
-  check_assumptions (at "0") (Some !first_site) (first ~satisfied:2 ~unsatisfied:1);
+  check_assumptions (at 0) (Some !first_site) (first ~satisfied:2 ~unsatisfied:1);
   let passed_first = first ~satisfied:3 ~unsatisfied:0 in
   check_assumptions
-    (at "1")
+    (at 1)
     (Some !second_site)
     (passed_first @ second ~satisfied:0 ~unsatisfied:1);
-  check_assumptions (at "2") None (passed_first @ second ~satisfied:1 ~unsatisfied:0)
+  check_assumptions (at 2) None (passed_first @ second ~satisfied:1 ~unsatisfied:0)
 ;;
 
 let failing_property tc =
@@ -814,7 +918,7 @@ let test_filtered_phase_timings () =
   check "failed" (final.status = Failed);
   Alcotest.(check string) "origin" "minimal failing test case" final.how_generated;
   check_draws final [ "number" ];
-  check_argument final "number" (String "10");
+  check_argument final "number" (Int 10);
   let summary_contains = contains summary.content in
   check "generate" (summary_contains "during generate phase");
   check "shrink" (summary_contains "during shrink phase");
@@ -831,8 +935,8 @@ let test_minimal_failure () =
   let final, _, attempts = observe_failing_run ~property:fail_on_nonzero () in
   check "failed" (final.status = Failed && final.metadata.phase = None);
   check_draws final [ "first"; "second" ];
-  check_argument final "first" (String "1");
-  check_argument final "second" (String "0");
+  check_argument final "first" (Int 1);
+  check_argument final "second" (Int 0);
   Alcotest.(check string)
     "minimal example"
     "first @ example.ml:7 = 1\nsecond @ example.ml:7 = 0"
@@ -852,7 +956,7 @@ let test_notes_during_shrinking () =
        then (
          let number =
            match case.arguments with
-           | [ ("number", String number) ] -> number
+           | [ ("number", Int number) ] -> string_of_int number
            | _ -> Alcotest.fail "missing number"
          in
          Alcotest.(check (list string))
@@ -884,7 +988,7 @@ let test_failure_reproduction_blobs () =
        in
        Alcotest.check_raises "reproduced failure" Exit (fun () ->
          run_hegel_test ~settings:(settings ()) ~failure_blobs:[ blob ] replay);
-       check_argument case "number" (String (string_of_int (Option.get !replayed))))
+       check_argument case "number" (Int (Option.get !replayed)))
     (final :: failures)
 ;;
 
@@ -923,7 +1027,7 @@ let test_accepted_shrink () =
   let accepted case = (Option.get case.metadata.shrink).accepted = Some true in
   match List.find_opt accepted shrinks_newest_first with
   | Some case ->
-    check "minimal arguments" (case.arguments = [ "number", String "10" ]);
+    check "minimal arguments" (case.arguments = [ "number", Int 10 ]);
     check "minimal notes" (case.metadata.notes = [ "first"; "noted 10" ]);
     check "last accepted arguments" (case.arguments = final.arguments);
     check "last accepted notes" (case.metadata.notes = final.metadata.notes)
@@ -975,7 +1079,7 @@ let observe_state_machine () =
 
 let check_step case index (rule, amount) =
   let key = if index = 0 then "amount" else "amount_" ^ string_of_int (index + 1) in
-  check_argument case key (String (string_of_int amount));
+  check_argument case key (Int amount);
   let heading = Printf.sprintf "Step %d: %s" (index + 1) rule in
   if rule = "increment"
   then Printf.sprintf "%s\n  amount @ example.ml:7 = %d" heading amount
@@ -1084,7 +1188,17 @@ let test_delivery_on_run_free () =
 ;;
 
 let tests =
-  let pair = List [ String "1"; String "true" ] in
+  let to_pairs table = List.of_seq (Hashtbl.to_seq table) in
+  let custom_table =
+    make_hash_tables
+      ~of_pairs:(fun pairs -> Hashtbl.of_seq (List.to_seq pairs))
+      ~sexp_of_t:(fun key value table ->
+        let open Sexplib0.Sexp_conv in
+        sexp_of_list (sexp_of_pair key value) (to_pairs table))
+      ~min_size:1
+      ~max_size:1
+  in
+  let pair = List [ Int 1; Bool true ] in
   let custom_text =
     text ~max_size:0 () |> with_printer (fun _ -> Sexplib0.Sexp.Atom "custom")
   in
@@ -1098,14 +1212,67 @@ let tests =
     ; ( "list argument"
       , test_argument_encoding
           (lists ~min_size:2 ~max_size:2 always_one ())
-          (List [ String "1"; String "1" ]) )
+          (List [ Int 1; Int 1 ]) )
     ; "tuple argument", test_argument_encoding (tuples2 always_one always_true) pair
     ; ( "table argument"
       , test_argument_encoding
           (hash_tables ~min_size:1 ~max_size:1 always_one always_true ())
-          (List [ pair ]) )
+          (Object [ "1", Bool true ]) )
+    ; ( "list elements without an encoder use their printer"
+      , test_argument_encoding
+          (lists ~min_size:1 ~max_size:1 letter ())
+          (List [ String "a" ]) )
+    ; ( "tuple components without encoders use their printers"
+      , test_argument_encoding (tuples2 letter letter) (List [ String "a"; String "a" ]) )
+    ; ( "triple argument"
+      , test_argument_encoding
+          (tuples3 always_one letter always_true)
+          (List [ Int 1; String "a"; Bool true ]) )
+    ; ( "triple of printed components"
+      , test_argument_encoding
+          (tuples3 letter letter letter)
+          (List [ String "a"; String "a"; String "a" ]) )
+    ; ( "quadruple argument"
+      , test_argument_encoding
+          (tuples4 letter letter letter always_one)
+          (List [ String "a"; String "a"; String "a"; Int 1 ]) )
+    ; ( "quadruple of printed components"
+      , test_argument_encoding
+          (tuples4 letter letter letter letter)
+          (List [ String "a"; String "a"; String "a"; String "a" ]) )
+    ; ( "association list argument"
+      , test_argument_encoding
+          (assoc_lists ~min_size:1 ~max_size:1 letter always_one ())
+          (List [ List [ String "a"; Int 1 ] ]) )
+    ; ( "association list of printed pairs"
+      , test_argument_encoding
+          (assoc_lists ~min_size:1 ~max_size:1 letter letter ())
+          (List [ List [ String "a"; String "a" ] ]) )
+    ; ( "string-keyed table argument"
+      , test_argument_encoding
+          (hash_tables ~min_size:1 ~max_size:1 letter always_one ())
+          (Object [ "a", Int 1 ]) )
+    ; ( "custom table defaults to its printer"
+      , test_argument_encoding
+          (custom_table always_one always_true ())
+          (List [ List [ String "1"; String "true" ] ]) )
+    ; ( "custom table with to_pairs preserves typed values"
+      , test_argument_encoding
+          (custom_table ~to_pairs always_one always_true ())
+          (Object [ "1", Bool true ]) )
+    ; "one_of argument", test_argument_encoding (one_of [ always_one ]) (Int 1)
+    ; ( "one_of of printed branches"
+      , test_argument_encoding (one_of [ letter ]) (String "a") )
+    ; ( "positive infinity"
+      , test_argument_encoding
+          (floats ~min_value:infinity ~max_value:infinity ~allow_infinity:true ())
+          (String "inf") )
+    ; ( "negative infinity"
+      , test_argument_encoding
+          (floats ~min_value:neg_infinity ~max_value:neg_infinity ~allow_infinity:true ())
+          (String "-inf") )
     ; ( "float argument"
-      , test_argument_encoding (floats ~min_value:1.5 ~max_value:1.5 ()) (String "1.5") )
+      , test_argument_encoding (floats ~min_value:1.5 ~max_value:1.5 ()) (Float 1.5) )
     ; ( "zone argument"
       , test_argument_encoding (Temporal.zones ~names:[ "UTC" ] ()) (String "UTC") )
     ; ( "text argument uses the custom printer"
@@ -1116,7 +1283,11 @@ let tests =
              Sexplib0.Sexp_conv.(sexp_of_list sexp_of_float)
              (just [ nan; infinity; neg_infinity ]))
           (List [ String "NAN"; String "INF"; String "-INF" ]) )
-    ; "optional arguments distinguish None and Some", test_optional_argument
+    ; "optional arguments are null or the value", test_optional_argument
+    ; "NaN arguments are strings", test_nan_argument
+    ; "any typed tuple component gives the tuple an encoder", test_tuple_encoder_positions
+    ; ( "optional values without an encoder use their printer"
+      , test_optional_fallback_argument )
     ; "composite draws record only the outer value", test_composite_argument
     ; "nested functions keep their draw names", test_nested_function_name
     ; "only invalid UTF-8 bytes are escaped", test_invalid_utf8_argument
@@ -1128,6 +1299,9 @@ let tests =
     ; "GC inside a finalizer counts once", test_gc_inside_finalizer
     ; "GC timing recovers after a finalizer raises", test_gc_after_raising_finalizer
     ; "nested silent draws record the outer value", test_nested_silent_draws
+    ; "observed draws print the same representation", test_observed_representation_matches
+    ; "mixed tuples print each component once", test_mixed_printer_calls
+    ; "table keys are printed once", test_table_key_printer_calls
     ; "printer exceptions propagate", test_printer_exception_propagates
     ; "silent printer only runs when observed", test_silent_draw_printer_calls
     ; "nested observers are removed on exit", test_nested_observer_cleanup

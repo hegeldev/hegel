@@ -15,6 +15,8 @@ let optional encode = function
 
 let rec argument = function
   | String value -> string value
+  | Int value -> `Int value
+  | Bool value -> `Bool value
   | List values -> `List (List.map argument values)
   | _ -> Alcotest.fail "unexpected argument in mixed run"
 ;;

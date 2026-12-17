@@ -102,8 +102,8 @@ module Observation : sig
       let () =
         let numbers = ref [] in
         let collect = function
-          | Observation.Test_case { arguments = [ "number", String number ]; _ } ->
-            numbers := int_of_string number :: !numbers
+          | Observation.Test_case { arguments = [ "number", Int number ]; _ } ->
+            numbers := number :: !numbers
           | Test_case _ | Info _ -> ()
         in
         observe ~f:collect check_round_trip;
@@ -193,10 +193,16 @@ module Observation : sig
         | [run_start]      | [number]                      | The Unix timestamp at which we started running this test function, so that later analysis can group test cases by run.                                                                                    |
       }
 
-      Hegel derives [arguments] from each generator's S-expression printer.
-      Atoms become JSON strings and lists become JSON arrays. For example,
-      the integer [42] and the string ["42"] both appear as ["42"].
-      {!Hegel.with_printer} changes both [arguments] and [representation].
+      Integers, floats and booleans appear as JSON numbers and booleans. A NaN
+      or infinite float appears as ["nan"], ["inf"] or ["-inf"]. Lists, tuples
+      and association lists become JSON arrays, and [None] becomes [null].
+      The standard and Jane Street [hash_tables] generators produce JSON
+      objects. String keys are used directly and other keys use their printed
+      form. Other generators use their S-expression printer. Atoms become JSON
+      strings and lists become JSON arrays. This applies to each element of
+      a collection separately.
+      {!Hegel.with_printer} replaces the encoding with its printer, so it
+      changes both [arguments] and [representation].
 
       Silent draws use the same conversion. If a silent draw has no printer,
       the argument appears as ["<opaque>"]. Nested draws are part of the

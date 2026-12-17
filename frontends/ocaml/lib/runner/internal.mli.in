@@ -38,13 +38,13 @@ type test_location =
 
 val is_high_verbosity : test_case -> bool
 val test_case_wants_observation : test_case -> bool
-val run_printer : ('a -> Sexplib0.Sexp.t) -> 'a -> Sexplib0.Sexp.t
+val run_printer : ('a -> Sexplib0.Sexp.t) MODE(local) -> 'a -> Sexplib0.Sexp.t
 
 val test_case_observe_draw
   :  test_case
   -> string
   -> (unit -> 'a) MODE(local)
-  -> ('a -> Sexplib0.Sexp.t)
+  -> ('a -> Sexplib0.Sexp.t * Yojson.Safe.t) MODE(local)
   -> 'a * Sexplib0.Sexp.t
 
 val non_gc_time : unit -> float

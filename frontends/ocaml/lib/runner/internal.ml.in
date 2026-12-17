@@ -501,18 +501,23 @@ let test_case_wants_observation tc = Option.is_some tc.observation
 
 exception Printer_error of exn * Printexc.raw_backtrace
 
-let run_printer sexp_of value =
-  try sexp_of value with
+let run_printer LOCAL(print) value =
+  try print value with
   | exn -> raise (Printer_error (exn, Printexc.get_raw_backtrace ()))
 ;;
 
-let test_case_observe_draw tc name LOCAL(generate) sexp_of =
+let test_case_observe_draw
+  tc
+  name
+  LOCAL(generate)
+  LOCAL(render)
+  =
   incr_draw_depth tc;
   Fun.protect
     ~finally:(fun () -> decr_draw_depth tc)
     (fun () ->
       Observability_internal.draw (Option.get tc.observation) name generate (fun value ->
-        run_printer sexp_of value)
+        run_printer render value)
       NONTAIL) NONTAIL
 ;;
 

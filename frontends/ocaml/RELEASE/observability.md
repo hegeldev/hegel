@@ -21,6 +21,10 @@ Set `observability = Default` or `HEGEL_OBSERVABILITY=default` to write these
 records and run statistics to JSON Lines files in `.hegel/observed/`. To write
 to another directory, set `HEGEL_OBSERVABILITY` to its path.
 
+Pass `~to_pairs` to `Hegel.make_hash_tables` to record custom tables as JSON
+objects with typed values. Existing calls still use the table's S-expression
+printer.
+
 By default, Hegel records the generate and target phases. Add `Shrink` to
 `observability_phases` or set `HEGEL_OBSERVABILITY_PHASES=generate,target,shrink`
 to include shrink attempts. Each reproduced minimal failure gets its own
