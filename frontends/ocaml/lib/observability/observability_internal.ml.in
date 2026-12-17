@@ -1,11 +1,13 @@
 module Ffi = Hegel_ffi.Ffi
 
 #ifdef OXCAML
+#define LOCAL(x) (x @ local)
 let encode : Yojson.Safe.t -> string =
   Obj.magic_portable (fun x -> Yojson.Safe.to_string x)
 ;;
 
 #else
+#define LOCAL(x) x
 let encode = Yojson.Safe.to_string
 #endif
 
@@ -88,7 +90,7 @@ let add_time t key elapsed =
     Hashtbl.replace d.timing key (total +. elapsed))
 ;;
 
-let draw t name generate sexp_of =
+let draw t name LOCAL(generate) LOCAL(sexp_of) =
   let key = argument_key t name in
   let started = Ffi.non_gc_time () in
   let value =

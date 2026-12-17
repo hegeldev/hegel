@@ -513,16 +513,14 @@ let run_printer sexp_of value =
   | exn -> raise (Printer_error (exn, Printexc.get_raw_backtrace ()))
 ;;
 
-let test_case_observe_draw tc name generate sexp_of =
+let test_case_observe_draw tc name LOCAL(generate) sexp_of =
   incr_draw_depth tc;
   Fun.protect
     ~finally:(fun () -> decr_draw_depth tc)
     (fun () ->
-      Observability_internal.draw
-        (Option.get tc.observation)
-        name
-        generate
-        (run_printer sexp_of))
+      Observability_internal.draw (Option.get tc.observation) name generate (fun value ->
+        run_printer sexp_of value)
+      NONTAIL) NONTAIL
 ;;
 
 let non_gc_time = Ffi.non_gc_time

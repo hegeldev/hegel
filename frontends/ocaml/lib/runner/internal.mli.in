@@ -48,7 +48,7 @@ val run_printer : ('a -> Sexplib0.Sexp.t) -> 'a -> Sexplib0.Sexp.t
 val test_case_observe_draw
   :  test_case
   -> string
-  -> (unit -> 'a)
+  -> (unit -> 'a) MODE(local)
   -> ('a -> Sexplib0.Sexp.t)
   -> 'a * Sexplib0.Sexp.t
 
