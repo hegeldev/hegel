@@ -53,8 +53,8 @@ just ocaml::check            # lint + docs + test — what CI runs, less the com
   (`.github/scripts/release.py check`). Unlike the other components this
   frontend does not release on merge: every release is a pull request to
   opam-repository that a maintainer there reviews, so the release files stay
-  in `RELEASE/` on main and `.github/workflows/ocaml-release.yml` folds them
-  into one release each Monday (or when run by hand: Actions -> "ocaml
+  in `RELEASE/` on main and `.github/workflows/weekly-release.yml` folds them
+  into one release each Monday (or when run by hand: Actions -> "weekly
   release" -> Run workflow). Its `release` job bumps `(version ...)` in
   `dune-project` and the generated `*.opam` files, moves every pending entry
   into `CHANGELOG.md` and tags `frontends/ocaml/<version>`.
