@@ -212,6 +212,24 @@ let test_composite_argument () =
   check_argument case "pair" (List [ String "1"; String "true" ])
 ;;
 
+let test_nested_function_name () =
+  let lookup =
+    functions ~sexp_of_arg:Sexplib0.Sexp_conv.sexp_of_int ~returns:always_one ()
+    |> with_printer (fun _ -> Sexplib0.Sexp.Atom "lookup")
+  in
+  let case =
+    observe_case (fun tc ->
+      let lookup = draw_silent tc (composite (fun tc -> draw tc lookup)) in
+      ignore (lookup 42 : int);
+      ignore (draw ~loc:draw_location tc always_one : int))
+  in
+  Alcotest.(check string)
+    "nested function application and following draw"
+    "draw_1 42 = 1\ndraw_2 @ example.ml:7 = 1"
+    case.representation;
+  check_draws case [ "draw_silent"; "draw_2" ]
+;;
+
 let test_invalid_utf8_argument () =
   let bytes = with_printer Sexplib0.Sexp_conv.sexp_of_string (just "\255") in
   let case =
@@ -1054,6 +1072,7 @@ let tests =
           (List [ String "NAN"; String "INF"; String "-INF" ]) )
     ; "optional arguments distinguish None and Some", test_optional_argument
     ; "composite draws record only the outer value", test_composite_argument
+    ; "nested functions keep their draw names", test_nested_function_name
     ; "invalid UTF-8 bytes are escaped", test_invalid_utf8_argument
     ; "events and targets appear in features", test_events_and_targets
     ; "process metadata and statistics", test_process_metadata

@@ -683,8 +683,16 @@ let draw_named
   fun ~label ?loc ~repeatable tc gen ->
   match gen with
   | Printable { core; sexp_of } ->
-    if Internal.should_print tc && Internal.draw_depth tc = 0
+    if not (Internal.should_print tc)
+    then do_draw core tc
+    else if Internal.draw_depth tc <> 0
     then (
+      match core with
+      | Function { build; _ } ->
+        let name = Internal.draw_display_name tc ~label ~repeatable in
+        build ~name:(Some name) tc
+      | _ -> do_draw core tc)
+    else (
       let name = Internal.draw_display_name tc ~label ~repeatable in
       let value, sexp =
         if Internal.test_case_wants_observation tc
@@ -700,7 +708,6 @@ let draw_named
       in
       print_draw tc ?loc name sexp;
       value)
-    else do_draw core tc
   | _ -> .
 ;;
 
