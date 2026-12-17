@@ -12,7 +12,29 @@ let encode = Yojson.Safe.to_string
 #endif
 
 let imported_at = Unix.gettimeofday ()
-let utf8 s = if String.is_valid_utf_8 s then s else String.escaped s
+
+(* escape only invalid bytes *)
+let utf8 s =
+  if String.is_valid_utf_8 s
+  then s
+  else (
+    let buffer = Buffer.create (String.length s) in
+    let rec copy offset =
+      if offset < String.length s
+      then (
+        let decoded = String.get_utf_8_uchar s offset in
+        let length = Uchar.utf_decode_length decoded in
+        if Uchar.utf_decode_is_valid decoded
+        then Buffer.add_substring buffer s offset length
+        else
+          for i = offset to offset + length - 1 do
+            Buffer.add_string buffer (Char.escaped s.[i])
+          done;
+        copy (offset + length))
+    in
+    copy 0;
+    Buffer.contents buffer)
+;;
 
 let rec json_of_sexp : Sexplib0.Sexp.t -> Yojson.Safe.t = function
   | Atom s -> `String (utf8 s)

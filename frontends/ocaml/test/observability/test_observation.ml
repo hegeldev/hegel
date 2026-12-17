@@ -231,12 +231,15 @@ let test_nested_function_name () =
 ;;
 
 let test_invalid_utf8_argument () =
-  let bytes = with_printer Sexplib0.Sexp_conv.sexp_of_string (just "\255") in
+  let prefix = "café \"quoted\" \\path\n" in
+  let bytes =
+    with_printer Sexplib0.Sexp_conv.sexp_of_string (just (prefix ^ "\255λ\226\130"))
+  in
   let case =
     observe_case (fun tc -> ignore (draw_silent_named ~name:"bytes" tc bytes : string))
   in
   check_draws case [ "bytes" ];
-  check_argument case "bytes" (String "\\255")
+  check_argument case "bytes" (String (prefix ^ "\\255λ\\226\\130"))
 ;;
 
 let test_events_and_targets () =
@@ -1083,7 +1086,7 @@ let tests =
     ; "optional arguments distinguish None and Some", test_optional_argument
     ; "composite draws record only the outer value", test_composite_argument
     ; "nested functions keep their draw names", test_nested_function_name
-    ; "invalid UTF-8 bytes are escaped", test_invalid_utf8_argument
+    ; "only invalid UTF-8 bytes are escaped", test_invalid_utf8_argument
     ; "events and targets appear in features", test_events_and_targets
     ; "process metadata and statistics", test_process_metadata
     ; "draws and notes keep their order", test_draw_and_note_order
