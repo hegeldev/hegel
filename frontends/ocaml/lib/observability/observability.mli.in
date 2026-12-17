@@ -194,13 +194,9 @@ module Observation : sig
       GC timing is approximate. Heap compaction and some time spent waiting
       for other domains during stop-the-world pauses can still appear in draw
       and execution times. [overall:gc] currently omits GC work on concurrent
-      state machine workers.
-
-      {b Warning.} If an exception escapes a finalizer, the OCaml runtime can
-      skip the hook that ends finalizer timing. The clock can then stay
-      paused and GC time can stop updating on that thread, even for
-      subsequent tests. Handle exceptions inside the finalizer to keep
-      timings accurate.
+      state machine workers. If an exception escapes a finalizer, timings
+      can be inaccurate for the rest of that case. Timing resumes at the
+      start of the next observed case on that thread.
 
       For state machines, [generate:rule:<name>] measures time spent selecting a
       rule and drawing its arguments. [execute:rule:<name>] measures time spent

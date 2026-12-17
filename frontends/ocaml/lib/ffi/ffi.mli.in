@@ -420,8 +420,10 @@ val test_case_set_observation_data : context -> test_case -> string -> unit
 val test_case_set_observation_metadata : context -> test_case -> string -> unit
 
 (** Cumulative seconds spent in minor collections, major slices and finalizers
-    on the calling thread. The first call installs the runtime timing hooks. *)
-val gc_cumulative_time : unit -> float
+    on the calling thread. The first call installs the runtime timing hooks.
+    [~start_case:true] clears any unmatched begin hook left by a raising
+    finalizer before taking the case's baseline. *)
+val gc_cumulative_time : ?start_case:bool -> unit -> float
 
 (** Monotonic time in seconds, paused during GC on the calling thread.
     Only differences between readings on the same thread are meaningful. *)

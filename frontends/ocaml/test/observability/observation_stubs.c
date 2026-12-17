@@ -14,6 +14,16 @@ CAMLprim value hegel_test_thread_id(value unit) {
   return caml_copy_int64((int64_t)(uintptr_t)pthread_self());
 }
 
+/* A raising finalizer skips the end hook and can terminate the test process
+   on OxCaml. Reproduce the unmatched begin hook directly. */
+CAMLprim value hegel_test_interrupted_finalizer(value unit) {
+  (void)unit;
+  caml_timing_hook begin = atomic_load(&caml_finalise_begin_hook);
+  if (!begin) caml_failwith("missing finalizer timing hook");
+  begin();
+  return Val_unit;
+}
+
 /* A real collection can run both phases. Drive each pair of runtime hooks
    separately so one phase cannot hide a missing timer for the other. */
 CAMLprim value hegel_test_gc_pause(value major, value milliseconds) {

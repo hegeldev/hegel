@@ -238,8 +238,8 @@ value hegel_ocaml_install_gc_hooks(value unit) {
   return Val_unit;
 }
 
-value hegel_ocaml_gc_cumulative_time(value unit) {
-  (void)unit;
+value hegel_ocaml_gc_cumulative_time(value start_case) {
+  if (Bool_val(start_case)) gc_depth = 0;
   return caml_copy_double((double)gc_elapsed * 1e-9);
 }
 

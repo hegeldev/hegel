@@ -321,7 +321,7 @@ external simulate_gc_pause
   -> unit
   = "hegel_test_gc_pause"
 
-let test_gc_excluded_from_draw_time () =
+let check_gc_excluded_from_draw_time () =
   let draw_work = ref 0.
   and draw_elapsed = ref 0. in
   let generate number =
@@ -387,6 +387,16 @@ let test_gc_inside_finalizer () =
     ~minimum:(prior_gc +. !finalizer_time)
     ~maximum:elapsed
     (List.assoc "overall:gc" case.timing)
+;;
+
+external simulate_interrupted_finalizer
+  :  unit
+  -> unit
+  = "hegel_test_interrupted_finalizer"
+
+let test_gc_after_raising_finalizer () =
+  ignore (observe_case (fun _ -> simulate_interrupted_finalizer ()) : test_case);
+  check_gc_excluded_from_draw_time ()
 ;;
 
 let test_nested_silent_draws () =
@@ -1078,8 +1088,9 @@ let tests =
     ; "process metadata and statistics", test_process_metadata
     ; "draws and notes keep their order", test_draw_and_note_order
     ; "debug output prints each note once", test_debug_note_output
-    ; "draw time excludes garbage collection", test_gc_excluded_from_draw_time
+    ; "draw time excludes garbage collection", check_gc_excluded_from_draw_time
     ; "GC inside a finalizer counts once", test_gc_inside_finalizer
+    ; "GC timing recovers after a finalizer raises", test_gc_after_raising_finalizer
     ; "nested silent draws record the outer value", test_nested_silent_draws
     ; "printer exceptions propagate", test_printer_exception_propagates
     ; "silent printer only runs when observed", test_silent_draw_printer_calls

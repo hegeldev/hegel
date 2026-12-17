@@ -1643,7 +1643,11 @@ external stub_call_text
 [@@noalloc]
 
 external stub_install_gc_hooks : unit -> unit = "hegel_ocaml_install_gc_hooks"
-external stub_gc_cumulative_time : unit -> float = "hegel_ocaml_gc_cumulative_time"
+
+external stub_gc_cumulative_time
+  :  start_case:bool
+  -> float
+  = "hegel_ocaml_gc_cumulative_time"
 
 external stub_non_gc_time
   :  unit
@@ -1653,9 +1657,9 @@ external stub_non_gc_time
 
 let install_gc_hooks = memoize stub_install_gc_hooks
 
-let gc_cumulative_time () =
+let gc_cumulative_time ?(start_case = false) () =
   install_gc_hooks ();
-  stub_gc_cumulative_time ()
+  stub_gc_cumulative_time ~start_case
 ;;
 
 let non_gc_time () =

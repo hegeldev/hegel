@@ -39,7 +39,7 @@ type t =
   }
 
 let create () =
-  { gc_start_time = Ffi.gc_cumulative_time ()
+  { gc_start_time = Ffi.gc_cumulative_time ~start_case:true ()
   ; data =
       Locked.create (fun () ->
         { names = Hashtbl.create 8
