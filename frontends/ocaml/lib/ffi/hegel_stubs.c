@@ -241,16 +241,29 @@ value hegel_ocaml_gc_cumulative_time(value unit) {
   return caml_copy_double((double)gc_elapsed * 1e-9);
 }
 
-typedef int (*set_observation_fn)(void *, void *, hegel_string_t);
+typedef int (*test_case_printer_fn)(void *, void *, const void *, void **);
 
-intnat hegel_ocaml_set_observation(intnat fn, intnat ctx, intnat tc, value json) {
-  hegel_string_t s = {String_val(json), caml_string_length(json)};
-  return ((set_observation_fn)fn)(PTR(ctx), PTR(tc), s);
+intnat hegel_ocaml_test_case_printer(intnat fn, intnat ctx, intnat tc, intnat options) {
+  void *out = NULL;
+  int rc = ((test_case_printer_fn)fn)(PTR(ctx), PTR(tc), PTR(options), &out);
+  return rc != 0 ? rc : (intnat)out;
 }
 
-value hegel_ocaml_set_observation_byte(value fn, value ctx, value tc, value json) {
-  return Val_long(hegel_ocaml_set_observation(Nativeint_val(fn), Nativeint_val(ctx),
-                                              Nativeint_val(tc), json));
+value hegel_ocaml_test_case_printer_byte(value fn, value ctx, value tc, value options) {
+  return caml_copy_nativeint(hegel_ocaml_test_case_printer(
+      Nativeint_val(fn), Nativeint_val(ctx), Nativeint_val(tc), Nativeint_val(options)));
+}
+
+typedef int (*call_text_fn)(void *, void *, hegel_string_t);
+
+intnat hegel_ocaml_call_text(intnat fn, intnat ctx, intnat handle, value text) {
+  hegel_string_t s = {String_val(text), caml_string_length(text)};
+  return ((call_text_fn)fn)(PTR(ctx), PTR(handle), s);
+}
+
+value hegel_ocaml_call_text_byte(value fn, value ctx, value handle, value text) {
+  return Val_long(hegel_ocaml_call_text(Nativeint_val(fn), Nativeint_val(ctx),
+                                        Nativeint_val(handle), text));
 }
 
 typedef void (*observer_fn)(void *, hegel_string_t, uint64_t);

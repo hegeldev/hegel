@@ -332,7 +332,9 @@ allocation before libhegel does any work, so the calls made on every draw, test
 case or state-machine step bypass it: `generate_integer`/`boolean`/`float`,
 `start_span`, `stop_span`, `new_collection`, `collection_more`,
 `collection_free`, `next_test_case`, `test_case_wants_output`,
-`test_case_wants_detail`, `mark_complete`, `test_case_free`,
+`test_case_wants_detail`, `test_case_wants_observation`, `mark_complete`, `test_case_free`,
+`test_case_printer`, `printer_text`, `printer_hard_break`, `printer_free`,
+`test_case_set_observation_data`, `test_case_set_observation_metadata`,
 `state_machine_next_group`, `state_machine_next_rule`,
 `state_machine_rule_rejected`, `state_machine_should_check_invariant`,
 `pause_faults`, `unpause_faults` and `generate_string` (with
@@ -751,11 +753,12 @@ failure report to stderr itself. A failing case passes
 except for `Assert_failure`/`Match_failure`, which carry their own location)
 when `wants_output`, and a `detail` (`render_detail`: `Exception: <exn>` plus
 the recorded backtrace) when `wants_detail`; the engine prints the summary
-after the case's lines in a verbose run and the detail in a debug run. Both
-gates are the engine's (`hegel_test_case_wants_output` /
-`hegel_test_case_wants_detail`, read once per case; `should_print` returns
-`wants_output`): under Quiet, or at Normal a case the engine did not stamp,
-nothing is appended or rendered. `Ffi.mark_complete` raises `Internal_error`
+after the case's lines in a verbose run and the detail in a debug run.
+Observed cases and cases that need detail always request output. The runner
+checks `hegel_test_case_wants_output` first. Only cases that request output
+get a draw-name table and a call to `hegel_test_case_wants_observation`.
+The runner checks `hegel_test_case_wants_detail` only if such a case fails.
+`Ffi.mark_complete` raises `Internal_error`
 when the engine rejects the call. The engine also prints a verbose run's
 "Test case stopped" lines.
 Clones write into their own region, anchored where the clone was made, so
@@ -1072,8 +1075,9 @@ guards the syntax upstream cannot parse (`@ m`, kind annotations).
   from, which the template instance records. A record built from portable
   fields is portable, so each portable instance is compiler-checked with no
   cast. `Internal.test_case` crosses portability and contention: handles cross (see
-  below), `test_aborted`/`draw_depth` are `Atomic.t`, the draw-name table and
-  the `owned` record are `Locked.t` (declared `value mod portable contended`
+  below), `test_aborted`/`draw_depth` are `Atomic.t`, and the first clone or
+  pool installs a shared resource list in the `owned` atomic cell. The
+  draw-name table and resource list use `Locked.t` (declared `value mod portable contended`
   in `locked.mli.in`; `protect`'s result type must cross since it leaves the
   lock). `Concurrent_rule.t.step` is
   `(test_case -> 'ctx @ local -> 'state @ contended -> unit) @@ portable`, so a

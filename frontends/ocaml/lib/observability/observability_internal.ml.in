@@ -56,6 +56,7 @@ let record_rejection t location =
 
 let record_predicate t location satisfied =
   Locked.protect t.data (fun d ->
+    if not satisfied then d.rejection <- Some location;
     let key = "assume() at " ^ location in
     let yes, no = Option.value ~default:(0, 0) (Hashtbl.find_opt d.predicates key) in
     Hashtbl.replace d.predicates key (if satisfied then yes + 1, no else yes, no + 1))
@@ -64,16 +65,21 @@ let record_predicate t location satisfied =
 let argument_key t name =
   Locked.protect t.data (fun d ->
     let base = "generate:" ^ utf8 name in
-    let rec next n =
-      let key = if n = 1 then base else Printf.sprintf "%s_%d" base n in
-      if Hashtbl.mem d.names key
-      then next (n + 1)
-      else (
-        Hashtbl.replace d.names key 1;
-        Hashtbl.replace d.names base n;
-        key)
-    in
-    next (Option.value ~default:0 (Hashtbl.find_opt d.names base) + 1))
+    match Hashtbl.find_opt d.names base with
+    | None ->
+      Hashtbl.add d.names base 1;
+      base
+    | Some previous ->
+      let rec next n =
+        let key = base ^ "_" ^ string_of_int n in
+        if Hashtbl.mem d.names key
+        then next (n + 1)
+        else (
+          Hashtbl.add d.names key 1;
+          Hashtbl.replace d.names base n;
+          key)
+      in
+      next (previous + 1))
 ;;
 
 let add_time t key elapsed =
@@ -125,16 +131,23 @@ let start_step t ~name ~selection =
       add_time t key (max 0. (elapsed -. draw_time)) )
 ;;
 
-let argv = Array.to_list Sys.argv
+let argv : [ `String of string ] list =
+  List.map (fun s -> `String (utf8 s)) (Array.to_list Sys.argv)
+;;
 
 let submit t ctx handle ~invalid =
   (* TODO: Include GC time from concurrent state-machine workers. This counter
      covers only the test thread. Merge overlapping GC intervals across domains
      so each pause counts once. *)
-  add_time t "overall:gc" (Ffi.gc_cumulative_time () -. t.gc_start_time);
+  let gc = Ffi.gc_cumulative_time () -. t.gc_start_time in
   let arguments, metadata =
     Locked.protect t.data (fun d ->
-      let timing = Hashtbl.fold (fun k v acc -> (utf8 k, `Float v) :: acc) d.timing [] in
+      let timing =
+        Hashtbl.fold
+          (fun k v acc -> (utf8 k, `Float v) :: acc)
+          d.timing
+          [ "overall:gc", `Float gc ]
+      in
       let predicates =
         Hashtbl.fold
           (fun k (yes, no) acc ->
@@ -145,7 +158,7 @@ let submit t ctx handle ~invalid =
       let fields =
         [ "timing", `Assoc timing
         ; "predicates", `Assoc predicates
-        ; "sys.argv", `List (List.map (fun s -> `String (utf8 s)) argv)
+        ; "sys.argv", `List (argv :> Yojson.Safe.t list)
         ; "imported_at", `Float imported_at
         ]
       in
@@ -262,6 +275,12 @@ module Decode = struct
   open Observation
   open Yojson.Safe.Util
 
+  let rec lookup key = function
+    | [] -> `Null
+    | (name, value) :: rest -> if String.equal key name then value else lookup key rest
+  ;;
+
+  let member key x = lookup key (to_assoc x)
   let array f x = List.map f (to_list x)
   let fields f x = List.map (fun (k, v) -> k, f v) (to_assoc x)
 

@@ -1100,15 +1100,9 @@ let c_printer_new =
   foreign "hegel_printer_new" (handle_t @-> handle_t @-> ptr handle_t @-> returning int)
 ;;
 
-let c_printer_free = foreign "hegel_printer_free" (handle_t @-> handle_t @-> returning int)
-let c_printer_text = foreign "hegel_printer_text" text_typ
 let c_printer_breakable = foreign "hegel_printer_breakable" text_typ
 let c_printer_if_break = foreign "hegel_printer_if_break" text_typ
 let c_printer_comment = foreign "hegel_printer_comment" text_typ
-
-let c_printer_hard_break =
-  foreign "hegel_printer_hard_break" (handle_t @-> handle_t @-> returning int)
-;;
 
 let c_printer_begin_group =
   foreign
@@ -1160,12 +1154,6 @@ let c_printer_value_result_free =
   foreign
     "hegel_printer_value_result_free"
     (handle_t @-> ptr Printer_value_result.t @-> returning int)
-;;
-
-let c_test_case_printer =
-  foreign
-    "hegel_test_case_printer"
-    (handle_t @-> handle_t @-> handle_t @-> ptr handle_t @-> returning int)
 ;;
 
 let c_note = foreign "hegel_note" text_typ
@@ -1413,6 +1401,10 @@ let s_collection_more = symbol "hegel_collection_more"
 let s_collection_free = symbol "hegel_collection_free"
 let s_next_test_case = symbol "hegel_next_test_case"
 let s_test_case_wants_observation = symbol "hegel_test_case_wants_observation"
+let s_test_case_printer = symbol "hegel_test_case_printer"
+let s_printer_text = symbol "hegel_printer_text"
+let s_printer_hard_break = symbol "hegel_printer_hard_break"
+let s_printer_free = symbol "hegel_printer_free"
 let s_set_observation_data = symbol "hegel_test_case_set_observation_data"
 let s_set_observation_metadata = symbol "hegel_test_case_set_observation_metadata"
 let s_add_observer = symbol "hegel_add_observability_callback"
@@ -1632,13 +1624,22 @@ external stub_test_case_flag
   = "hegel_ocaml_test_case_flag_byte" "hegel_ocaml_test_case_flag"
 [@@noalloc]
 
-external stub_set_observation
+external stub_test_case_printer
+  :  (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  = "hegel_ocaml_test_case_printer_byte" "hegel_ocaml_test_case_printer"
+[@@noalloc]
+
+external stub_call_text
   :  (nativeint[@unboxed])
   -> (nativeint[@unboxed])
   -> (nativeint[@unboxed])
   -> string
   -> (int[@untagged])
-  = "hegel_ocaml_set_observation_byte" "hegel_ocaml_set_observation"
+  = "hegel_ocaml_call_text_byte" "hegel_ocaml_call_text"
 [@@noalloc]
 
 external stub_install_gc_hooks : unit -> unit = "hegel_ocaml_install_gc_hooks"
@@ -2008,15 +2009,12 @@ let test_case_wants_observation ctx tc =
   test_case_flag ctx tc s_test_case_wants_observation
 ;;
 
-let set_observation ctx tc symbol json =
-  check_rc ctx (stub_set_observation (symbol ()) (address_of ctx) (address_of tc) json)
+let call_text symbol ctx handle text =
+  check_rc ctx (stub_call_text (symbol ()) (address_of ctx) (address_of handle) text)
 ;;
 
-let test_case_set_observation_data ctx tc = set_observation ctx tc s_set_observation_data
-
-let test_case_set_observation_metadata ctx tc =
-  set_observation ctx tc s_set_observation_metadata
-;;
+let test_case_set_observation_data = call_text s_set_observation_data
+let test_case_set_observation_metadata = call_text s_set_observation_metadata
 
 let with_observer ~all_threads ~callback f =
   let ctx = context_new () in
@@ -3066,12 +3064,22 @@ let printer_new ctx options =
   !@out
 ;;
 
-let printer_free ctx printer = check_rc ctx (c_printer_free ctx printer)
-let printer_text ctx p s = check_rc ctx (c_printer_text ctx p s)
+let printer_free ctx printer =
+  check_rc
+    ctx
+    (stub_call_handle (s_printer_free ()) (address_of ctx) (address_of printer))
+;;
+
+let printer_text = call_text s_printer_text
 let printer_breakable ctx p sep = check_rc ctx (c_printer_breakable ctx p sep)
 let printer_if_break ctx p s = check_rc ctx (c_printer_if_break ctx p s)
 let printer_comment ctx p s = check_rc ctx (c_printer_comment ctx p s)
-let printer_hard_break ctx p = check_rc ctx (c_printer_hard_break ctx p)
+
+let printer_hard_break ctx p =
+  check_rc
+    ctx
+    (stub_call_handle (s_printer_hard_break ()) (address_of ctx) (address_of p))
+;;
 
 let printer_begin_group ctx p ~indent open_ =
   check_rc ctx (c_printer_begin_group ctx p (Unsigned.UInt64.of_int indent) open_)
@@ -3111,9 +3119,13 @@ let printer_value ctx p =
 ;;
 
 let test_case_printer ctx tc options =
-  let out = allocate handle_t null_handle in
-  check_rc ctx (c_test_case_printer ctx tc (opt_handle options) out);
-  !@out
+  check_handle
+    ctx
+    (stub_test_case_printer
+       (s_test_case_printer ())
+       (address_of ctx)
+       (address_of tc)
+       (address_of (opt_handle options)))
 ;;
 
 let note ctx tc text = check_rc ctx (c_note ctx tc text)
