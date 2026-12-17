@@ -138,9 +138,6 @@ let argv : [ `String of string ] list =
 ;;
 
 let submit t ctx handle ~invalid =
-  (* TODO: Include GC time from concurrent state-machine workers. This counter
-     covers only the test thread. Merge overlapping GC intervals across domains
-     so each pause counts once. *)
   let gc = Ffi.gc_cumulative_time () -. t.gc_start_time in
   let arguments, metadata =
     Locked.protect t.data (fun d ->

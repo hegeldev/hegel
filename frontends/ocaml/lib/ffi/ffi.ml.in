@@ -1645,6 +1645,12 @@ external stub_call_text
 external stub_install_gc_hooks : unit -> unit = "hegel_ocaml_install_gc_hooks"
 external stub_gc_cumulative_time : unit -> float = "hegel_ocaml_gc_cumulative_time"
 
+external stub_non_gc_time
+  :  unit
+  -> (float[@unboxed])
+  = "hegel_ocaml_non_gc_time_byte" "hegel_ocaml_non_gc_time"
+[@@noalloc]
+
 let install_gc_hooks = memoize stub_install_gc_hooks
 
 let gc_cumulative_time () =
@@ -1652,11 +1658,9 @@ let gc_cumulative_time () =
   stub_gc_cumulative_time ()
 ;;
 
-(* Retry if a collection finished between sampling the two clocks. *)
-let rec non_gc_time () =
-  let before = gc_cumulative_time () in
-  let now = Unix.gettimeofday () in
-  if before = stub_gc_cumulative_time () then now -. before else non_gc_time ()
+let non_gc_time () =
+  install_gc_hooks ();
+  stub_non_gc_time ()
 ;;
 
 external stub_add_observer

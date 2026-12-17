@@ -423,7 +423,8 @@ val test_case_set_observation_metadata : context -> test_case -> string -> unit
     on the calling thread. The first call installs the runtime timing hooks. *)
 val gc_cumulative_time : unit -> float
 
-(** Wall time excluding the calling thread's GC time. *)
+(** Monotonic time in seconds, paused during GC on the calling thread.
+    Only differences between readings on the same thread are meaningful. *)
 val non_gc_time : unit -> float
 
 (** Register for the duration of the thunk. The callback runs on the

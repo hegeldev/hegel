@@ -337,14 +337,17 @@ let test_gc_excluded_from_draw_time () =
 
 let test_gc_inside_finalizer () =
   let before_finalizer = ref 0.
-  and finalizer_time = ref 0. in
+  and finalizer_time = ref 0.
+  and non_gc_elapsed = ref 0. in
   let nested_gc_time = ref None in
   let finalize () =
     before_finalizer := Ffi.gc_cumulative_time ();
+    let started = Ffi.non_gc_time () in
     finalizer_time
     := measure_elapsed Unix.gettimeofday (fun () ->
          Unix.sleepf 0.002;
-         nested_gc_time := Some (measure_elapsed Ffi.gc_cumulative_time Gc.minor))
+         nested_gc_time := Some (measure_elapsed Ffi.gc_cumulative_time Gc.minor));
+    non_gc_elapsed := Ffi.non_gc_time () -. started
   in
   let case_start = ref 0. in
   let started = Unix.gettimeofday () in
@@ -359,6 +362,7 @@ let test_gc_inside_finalizer () =
     "no separate charge inside the finalizer"
     (Some 0.)
     !nested_gc_time;
+  Alcotest.(check (float 0.)) "clock paused throughout finalizer" 0. !non_gc_elapsed;
   let prior_gc = !before_finalizer -. !case_start in
   check_duration
     "case includes the finalizer once"

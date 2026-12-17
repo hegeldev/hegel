@@ -172,12 +172,14 @@ value hegel_ocaml_call_handle_byte(value fn, value ctx, value handle) {
                                           Nativeint_val(handle)));
 }
 
-/* Timing hooks cannot allocate or enter OCaml. Count nested work (such as a
-   collection triggered by a finalizer) once, on the thread that did it. */
+/* Timing hooks cannot allocate or enter OCaml.
+   gc_depth prevents double counting nested GC work. Ex. if a finalizer triggers a
+   minor GC, gc_depth goes 0 -> 1 -> 2 -> 1 -> 0 on that thread. Start the
+   timer at 0 and stop it when it returns to 0 so the minor GC is counted once. */
 static _Thread_local unsigned gc_depth;
 static _Thread_local uint64_t gc_started, gc_elapsed;
 
-static uint64_t gc_clock_ns(void) {
+static uint64_t monotonic_time_ns(void) {
 #ifdef __APPLE__
   /* CLOCK_MONOTONIC rounds sub-microsecond collections away on macOS. */
   return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -189,11 +191,11 @@ static uint64_t gc_clock_ns(void) {
 }
 
 static void gc_begin(void) {
-  if (gc_depth++ == 0) gc_started = gc_clock_ns();
+  if (gc_depth++ == 0) gc_started = monotonic_time_ns();
 }
 
 static void gc_end(void) {
-  if (gc_depth && --gc_depth == 0) gc_elapsed += gc_clock_ns() - gc_started;
+  if (gc_depth && --gc_depth == 0) gc_elapsed += monotonic_time_ns() - gc_started;
 }
 
 /* Preserve hooks already installed by profilers. Publish the previous hook
@@ -239,6 +241,16 @@ value hegel_ocaml_install_gc_hooks(value unit) {
 value hegel_ocaml_gc_cumulative_time(value unit) {
   (void)unit;
   return caml_copy_double((double)gc_elapsed * 1e-9);
+}
+
+double hegel_ocaml_non_gc_time(value unit) {
+  (void)unit;
+  uint64_t now = gc_depth ? gc_started : monotonic_time_ns();
+  return (double)(now - gc_elapsed) * 1e-9;
+}
+
+value hegel_ocaml_non_gc_time_byte(value unit) {
+  return caml_copy_double(hegel_ocaml_non_gc_time(unit));
 }
 
 typedef int (*test_case_printer_fn)(void *, void *, const void *, void **);
