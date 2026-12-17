@@ -71,7 +71,7 @@ jobs:
 
   # The built package on the oldest supported Node and on Bun and Deno.
   smoke:
-    name: smoke (${{ matrix.runtime }} ${{ matrix.version }})
+    name: smoke (${{ matrix.runtime }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -80,11 +80,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runtime: node, version: "20" }
-          - { runtime: bun, version: "1.2.5" }
-          - { runtime: bun, version: latest }
-          - { runtime: deno, version: "2.0.0" }
-          - { runtime: deno, version: v2.x }
+          - { runtime: node 20, node: "20", alternate: false }
+          - { runtime: bun and deno, node: "22", alternate: true }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,34 +94,52 @@ jobs:
       # runs it.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.runtime == 'node' && matrix.version || '22' }}
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: matrix.runtime == 'bun'
-        with:
-          bun-version: ${{ matrix.version }}
-      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
-        if: matrix.runtime == 'deno'
-        with:
-          deno-version: ${{ matrix.version }}
+          node-version: ${{ matrix.node }}
       - name: Build the package
         run: just typescript::build
       - name: Install the fixture
         working-directory: frontends/typescript/tests/smoke
         run: npm install --no-audit --no-fund
-      - name: Run the smoke tests
+      - name: Smoke test Node
+        if: ${{ !matrix.alternate }}
         working-directory: frontends/typescript/tests/smoke
-        env:
-          RUNTIME: ${{ matrix.runtime }}
-        run: |
-          set -euo pipefail
-          for f in *.mjs; do
-            echo "Running $f"
-            case "$RUNTIME" in
-              node) node "$f" ;;
-              bun) bun "$f" ;;
-              deno) deno run --allow-ffi --allow-read --allow-env "$f" ;;
-            esac
-          done
+        run: for f in *.mjs; do node "$f"; done
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: matrix.alternate
+        with:
+          bun-version: "1.2.5"
+      - name: Smoke test Bun 1.2.5
+        if: matrix.alternate
+        working-directory: frontends/typescript/tests/smoke
+        run: &smoke-bun |
+          bun --version
+          for f in *.mjs; do bun "$f"; done
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: matrix.alternate
+        with:
+          bun-version: latest
+      - name: Smoke test latest Bun
+        if: matrix.alternate
+        working-directory: frontends/typescript/tests/smoke
+        run: *smoke-bun
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        if: matrix.alternate
+        with:
+          deno-version: "2.0.0"
+      - name: Smoke test Deno 2.0.0
+        if: matrix.alternate
+        working-directory: frontends/typescript/tests/smoke
+        run: &smoke-deno |
+          deno --version
+          for f in *.mjs; do deno run --allow-ffi --allow-read --allow-env "$f"; done
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        if: matrix.alternate
+        with:
+          deno-version: v2.x
+      - name: Smoke test latest Deno 2.x
+        if: matrix.alternate
+        working-directory: frontends/typescript/tests/smoke
+        run: *smoke-deno
 
   # The API reference (typedoc), with warnings as errors.
   docs:

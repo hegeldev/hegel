@@ -11,7 +11,7 @@ permissions: {}
 jobs:
   test:
     name: test (${{ matrix.rust }}${{ startsWith(matrix.os, 'windows') && ', windows' || '' }})
-    runs-on: ${{ matrix.os }}
+    runs-on: &test-runner ${{ matrix.os == 'ubuntu-latest' && matrix.rust != 'stable' && 'ubuntu-8-core' || matrix.os }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -47,7 +47,7 @@ jobs:
 
   test-all-features:
     name: test-all-features (${{ matrix.rust }}${{ startsWith(matrix.os, 'windows') && ', windows' || '' }})
-    runs-on: ${{ matrix.os }}
+    runs-on: *test-runner
     timeout-minutes: 45
     permissions:
       contents: read

@@ -1,0 +1,94 @@
+name: Test C++
+description: Build and test with the shared native engine and a per-toolchain compiler cache
+inputs:
+  compiler:
+    description: Compiler and standard library cache identity
+    required: true
+  cc:
+    description: C compiler
+    required: true
+  cxx:
+    description: C++ compiler
+    required: true
+  cxxflags:
+    description: Additional C++ compiler flags
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: $/.github/actions/install-tools
+      with:
+        tools: just
+    - name: Install ccache
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        if [[ "$RUNNER_OS" == macOS ]]; then
+          archive=ccache-4.14.4-darwin.tar.gz
+          sha=de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
+        else
+          archive=ccache-4.14.4-linux-x86_64-glibc.tar.xz
+          sha=dbc51b98cf6813a9c46b410d1859a010043a20e161f762e483079f87af6f34ba
+        fi
+        curl -fsSL --retry 5 -o "$archive" "https://github.com/ccache/ccache/releases/download/v4.14.4/$archive"
+        echo "$sha  $archive" | shasum -a 256 -c -
+        tar -xf "$archive" --strip-components=1 "${archive%.tar.*}/ccache"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: sources
+      with:
+        path: |
+          frontends/cpp/build/_deps/reflectcpp-src
+          frontends/cpp/build/_deps/googletest-src
+          frontends/cpp/build/_deps/approvaltests-src
+          !frontends/cpp/build/_deps/*-src/**/.git
+          ${{ runner.os == 'macOS' && 'frontends/cpp/build/_deps/hegel_boost-src' || '' }}
+        key: ${{ runner.os == 'macOS' && hashFiles('frontends/cpp/cmake/boost_date_time.cmake') || '' }}cpp-sources-${{ hashFiles('frontends/cpp/CMakeLists.txt', 'frontends/cpp/tests/CMakeLists.txt') }}
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: objects
+      with:
+        path: ${{ github.workspace }}/.ccache
+        key: cpp-objects-${{ inputs.compiler }}-${{ hashFiles('frontends/cpp/include/**', 'frontends/cpp/src/**', 'frontends/cpp/tests/**', 'libhegel/include/**') }}
+        restore-keys: cpp-objects-${{ inputs.compiler }}-
+    - name: Run tests
+      shell: bash
+      env:
+        CCACHE_DIR: ${{ github.workspace }}/.ccache
+        CCACHE_MAXSIZE: 300M
+        CCACHE_SLOPPINESS: pch_defines,time_macros
+        CC: ${{ inputs.cc }}
+        CXX: ${{ inputs.cxx }}
+        CMAKE_CXX_COMPILER_LAUNCHER: ${{ runner.temp }}/ccache
+        CXXFLAGS: ${{ inputs.cxxflags }} ${{ startsWith(inputs.cc, 'gcc') && '-fpch-preprocess' || '-Xclang -fno-pch-timestamp' }}
+        SOURCES_CACHED: ${{ steps.sources.outputs.cache-hit }}
+      run: |
+        if [[ "$SOURCES_CACHED" == true ]]; then
+          deps="$PWD/frontends/cpp/build/_deps"
+          export CMAKE_FLAGS="-DFETCHCONTENT_SOURCE_DIR_REFLECTCPP=$deps/reflectcpp-src
+            -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=$deps/googletest-src
+            -DFETCHCONTENT_SOURCE_DIR_APPROVALTESTS=$deps/approvaltests-src"
+          if [[ -d "$deps/hegel_boost-src" ]]; then
+            CMAKE_FLAGS+=" -DFETCHCONTENT_SOURCE_DIR_HEGEL_BOOST=$deps/hegel_boost-src"
+          fi
+        fi
+        "$RUNNER_TEMP/ccache" --zero-stats
+        just cpp::check-tests-default
+        cd frontends/cpp
+        cmake -B build -DHEGEL_THROW_SITE=OFF
+        cmake --build build --target test_printing --parallel 4
+        ./build/tests/test_printing
+        "$RUNNER_TEMP/ccache" --show-stats
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: (inputs.compiler == 'g++-13' || runner.os == 'macOS') && steps.sources.outputs.cache-hit != 'true'
+      with:
+        path: |
+          frontends/cpp/build/_deps/reflectcpp-src
+          frontends/cpp/build/_deps/googletest-src
+          frontends/cpp/build/_deps/approvaltests-src
+          !frontends/cpp/build/_deps/*-src/**/.git
+          ${{ runner.os == 'macOS' && 'frontends/cpp/build/_deps/hegel_boost-src' || '' }}
+        key: ${{ steps.sources.outputs.cache-primary-key }}
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: steps.objects.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || !steps.objects.outputs.cache-matched-key)
+      with:
+        path: ${{ github.workspace }}/.ccache
+        key: ${{ steps.objects.outputs.cache-primary-key }}

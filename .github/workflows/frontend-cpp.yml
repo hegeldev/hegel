@@ -34,14 +34,9 @@ jobs:
         env:
           CLANG_TIDY: clang-tidy-18
 
-  binaries:
-    permissions:
-      contents: read
-    uses: $/.github/workflows/cpp-binaries.yml
-
   test:
     name: test (${{ matrix.toolchain.compiler }})
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.toolchain.runner || 'ubuntu-24.04' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -63,10 +58,11 @@ jobs:
             cxx: clang++-18
 
           - compiler: clang++-18 with libc++
+            runner: ubuntu-8-core
             cc: clang-18
             cxx: clang++-18
-            packages: libc++-18-dev libc++abi-18-dev
-            cmake_flags: -DCMAKE_CXX_FLAGS="-stdlib=libc++"
+            packages: clang-18 libc++-18-dev libc++abi-18-dev libunwind-18-dev
+            cxxflags: -stdlib=libc++
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,42 +76,13 @@ jobs:
           read -r -a packages <<< "$PACKAGES"
           sudo apt-get "${apt_sources[@]}" update
           sudo apt-get "${apt_sources[@]}" install -y "${packages[@]}"
-      - uses: $/.github/actions/install-tools
-        with:
-          tools: just
       - uses: $/.github/actions/download-libhegel
-      - name: Run tests
-        env:
-          CC: ${{ matrix.toolchain.cc }}
-          CXX: ${{ matrix.toolchain.cxx }}
-          CMAKE_FLAGS: ${{ matrix.toolchain.cmake_flags }}
-        run: just cpp::check-tests-default
-      - name: Check failure reports without throw-site capture
-        working-directory: frontends/cpp
-        run: |
-          cmake -B build -DHEGEL_THROW_SITE=OFF
-          cmake --build build --target test_printing --parallel "$(nproc)"
-          ./build/tests/test_printing
-
-  # Apple clang and libc++, only in the merge queue and on main since macOS
-  # runners are scarce.
-  test-macos:
-    name: test (macos)
-    if: github.event_name != 'pull_request'
-    runs-on: macos-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: $/.github/actions/test-cpp
         with:
-          persist-credentials: false
-      - uses: $/.github/actions/setup-rust
-      - name: Run tests
-        env:
-          CC: cc
-          CXX: c++
-        run: just cpp::check-tests
+          compiler: ${{ matrix.toolchain.compiler }}
+          cc: ${{ matrix.toolchain.cc }}
+          cxx: ${{ matrix.toolchain.cxx }}
+          cxxflags: ${{ matrix.toolchain.cxxflags }}
 
   # The library consumed the ways a downstream project would: as a
   # subdirectory, through FetchContent (of the monorepo, with the frontend
@@ -124,13 +91,13 @@ jobs:
   # needs an installed Boost; HEGEL_REQUIRE_BOOST fails that mode instead of
   # skipping it when there is none), and with its own tests switched on.
   consumer:
-    name: consumer (${{ matrix.mode }})
+    name: consumer (${{ matrix.mode == 'subdirectory' && 'subdirectory, fetchcontent, C++17' || matrix.mode }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        mode: [tests_on, install, subdirectory, fetchcontent]
+        mode: [tests_on, install, subdirectory]
     permissions:
       contents: read
     steps:
@@ -155,24 +122,11 @@ jobs:
             sudo apt-get install -y libboost-dev
           fi
           just cpp::check-consumer install_boost_date_time
-
-  # The library built and installed with HEGEL_REFLECTION=OFF, consumed from
-  # a strict C++17 project.
-  cxx17:
-    name: cxx17
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/install-tools
-        with:
-          tools: just
-      - uses: $/.github/actions/download-libhegel
+      - name: Consume the library via FetchContent
+        if: matrix.mode == 'subdirectory'
+        run: just cpp::check-consumer fetchcontent
       - name: Build and run the C++17 consumer (HEGEL_REFLECTION=OFF)
+        if: matrix.mode == 'subdirectory'
         run: just cpp::check-cxx17
 
   # Every non-excluded line of src/ and include/hegel/ must be covered, and
