@@ -259,6 +259,7 @@ class ApplyVersionBumpTest(unittest.TestCase):
             ("frontends/cpp/include/hegel/hegel.h", CPP_HEGEL_H),
             ("frontends/java/pom.xml", JAVA_PARENT_POM),
             ("frontends/java/hegel-lowlevel/pom.xml", JAVA_MODULE_POM),
+            ("frontends/java/hegel-natives/pom.xml", JAVA_MODULE_POM),
             ("frontends/java/hegel/pom.xml", JAVA_MODULE_POM),
             ("frontends/java/hegel-jna/pom.xml", JAVA_MODULE_POM),
             ("frontends/java/README.md", JAVA_README),

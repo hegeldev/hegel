@@ -1,7 +1,7 @@
 # Java frontend
 
-Hegel for Java: the `dev.hegel:hegel`, `dev.hegel:hegel-jna` and
-`dev.hegel:hegel-lowlevel` artifacts on Maven Central. The bindings drive
+Hegel for Java: the `dev.hegel:hegel`, `dev.hegel:hegel-jna`,
+`dev.hegel:hegel-lowlevel` and `dev.hegel:hegel-natives` artifacts on Maven Central. The bindings drive
 libhegel, the engine in `../../libhegel`, in-process through its C ABI
 (`../../libhegel/include/hegel.h`). Two published frontend artifacts share one
 API and one source tree: `dev.hegel:hegel` binds over the Java Foreign Function
@@ -47,16 +47,22 @@ just java::check            # lint + docs + test — what CI runs, less the JNA 
 
 ## Engine distribution
 
-Each frontend jar bundles the libhegel shared library for every supported
-platform as the classpath resources `native/<os>-<arch>/libhegel.<ext>`;
+The `dev.hegel:hegel-natives` jar bundles the libhegel shared library for every
+supported platform as the classpath resources
+`native/<os>-<arch>/libhegel.<ext>`, and holds nothing else. Both frontend
+artifacts depend on it, so the libraries are published once per release
+instead of once per binding (they are nearly all of a release's bytes, and
+Maven Central limits how many an organization publishes in a month).
 `LibraryLoader` unpacks the host's to a per-user cache at runtime (falling back
 to a temp dir), after `$HEGEL_LIBHEGEL_PATH` and the OS's shared-library search
 path. The bundled native is the only way end users get the engine; nothing is
-downloaded at runtime.
+downloaded at runtime. Maven Central wants a sources and a javadoc jar of
+every jar artifact, so the `release` profile gives `hegel-natives` two that
+hold only `hegel-natives/src/placeholder/README.txt`.
 
-Maven stages those resources in each frontend module's `generate-resources`
-phase by running `scripts/engine.py stage` (exec-maven-plugin, parent
-`pom.xml`):
+Maven stages those resources in the `hegel-natives` module's
+`generate-resources` phase by running `scripts/engine.py stage`
+(exec-maven-plugin, parent `pom.xml`):
 
 - `-Dhegel.natives.source=local` (the default) stages the in-tree build for the
   host alone, so development, the tests and a local `mvn package` use the
@@ -68,7 +74,7 @@ phase by running `scripts/engine.py stage` (exec-maven-plugin, parent
   build rather than producing a jar without an engine.
 - `-Dhegel.natives.skip=true` skips the staging (javadoc needs no engine).
 
-`hegel-lowlevel` bundles nothing; its build instead generates
+`hegel-lowlevel` bundles nothing either; its build instead generates
 `dev.hegel.lowlevel.BuildInfo` (`scripts/engine.py build-info`, into
 `target/generated-sources/engine`) from `libhegel/Cargo.toml`, so
 `BuildInfo.ENGINE_VERSION`, which `Engine` compares the loaded library's

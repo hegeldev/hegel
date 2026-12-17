@@ -4,11 +4,12 @@ Run by the `release-java` job of ci.yml from a checkout of the
 `frontends/java/<version>` tag, with the Central Portal credentials
 (`CENTRAL_TOKEN_USER` / `CENTRAL_TOKEN_PASS`) in the environment and the
 release signing key in the runner's keyring (`GPG_KEYNAME` pins it by
-fingerprint). `mvn -P release deploy` builds and signs the three artifacts
-(`dev.hegel:hegel-lowlevel`, `dev.hegel:hegel`, `dev.hegel:hegel-jna`),
-bundling every platform's libhegel from the GitHub release of the engine
-version in libhegel/Cargo.toml, and uploads them as one deployment that the
-Central Portal validates and publishes server-side.
+fingerprint). `mvn -P release deploy` builds and signs the four artifacts
+(`dev.hegel:hegel-lowlevel`, `dev.hegel:hegel-natives`, `dev.hegel:hegel`,
+`dev.hegel:hegel-jna`), bundling every platform's libhegel from the GitHub
+release of the engine version in libhegel/Cargo.toml into `hegel-natives`,
+and uploads them as one deployment that the Central Portal validates and
+publishes server-side.
 
 The publish is skipped when the version is already on Central, so a re-run
 after a partial failure is safe. The deploy can also exit nonzero even
@@ -35,7 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 FRONTEND = ROOT / "frontends" / "java"
 
 NAMESPACE = "dev.hegel"
-ARTIFACTS = ["hegel-lowlevel", "hegel", "hegel-jna"]
+ARTIFACTS = ["hegel-lowlevel", "hegel-natives", "hegel", "hegel-jna"]
 
 # Printed by central-publishing-maven-plugin once the bundle is on the portal.
 # From that point the deployment validates and publishes server-side

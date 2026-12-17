@@ -34,8 +34,9 @@
         </configuration>
       </plugin>
 
-      <!-- This module bundles no natives: instead of staging them, scripts/engine.py generates
-           BuildInfo.ENGINE_VERSION from the in-tree libhegel's Cargo.toml. -->
+      <!-- This module bundles no natives (hegel-natives does): instead of staging them,
+           scripts/engine.py generates BuildInfo.ENGINE_VERSION from the in-tree libhegel's
+           Cargo.toml. -->
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>exec-maven-plugin</artifactId>
