@@ -1889,6 +1889,14 @@ end
 (** Implementation helpers for library modules and white-box tests. Not for
     direct use — no stability guarantees. *)
 module Private : sig
+  module Pool_table : sig
+    type 'a t
+
+    val create : int -> 'a t
+    val add : 'a t -> int -> 'a -> unit
+    val find : 'a t -> int -> 'a
+  end
+
   (** Span labels: opaque values identifying a generator to the engine, which
       treats two spans with the same label as coming from the same generator,
       and so as candidates for swapping, duplicating, and reordering during

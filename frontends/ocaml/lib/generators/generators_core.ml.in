@@ -383,25 +383,6 @@ let collection_reject coll data =
   Internal.collection_reject data ~collection
 ;;
 
-let resolve_pool_draw ~find ~remove ~consume variable_id =
-  match find variable_id with
-  | Some v ->
-    if consume then remove variable_id;
-    v
-  | None ->
-    (* State diverged between the engine and the client, or a bug in the pool
-       bookkeeping. *)
-    raise Internal.Flaky_strategy [@coverage off]
-;;
-
-let pick tc ~find ~remove ~is_empty pool ~consume =
-  if is_empty ()
-  then Internal.reject tc
-  else (
-    let variable_id = Internal.pool_generate tc ~pool ~consume in
-    variable_id, resolve_pool_draw ~find ~remove ~consume variable_id)
-;;
-
 (* A filter on a consuming pool draw. Each attempt consumes its id in libhegel
    only. An accepted value is then removed from the OCaml pool, and every other
    consumed id is restored. *)
@@ -412,7 +393,7 @@ let filter_consumed ~size ~pick ~remove ~pool tc (label, predicate) =
   in
   let rec attempt i =
     if i > max_filter_attempts || size () <= List.length !rejected
-    then Internal.reject tc
+    then raise Internal.Assume_rejected
     else (
       Internal.start_span ~label tc;
       let variable_id, value = pick tc in
@@ -439,30 +420,46 @@ let filter_consumed ~size ~pick ~remove ~pool tc (label, predicate) =
     Printexc.raise_with_backtrace exn backtrace
 ;;
 
-(** Defined for convenience *)
-module Int_key = struct
-  type t = int
-
-  let equal = Int.equal
-  let hash = Stdlib.Hashtbl.hash
-end
-
+module Pool_table = struct
 #ifdef OXCAML
-module Int_table = Stdlib.Hashtbl.MakePortable (Int_key)
+  include Stdlib.Hashtbl.MakePortable (Int)
 
 #else
-module Int_table = Stdlib.Hashtbl.Make (Int_key)
+  include Stdlib.Hashtbl.Make (Int)
 #endif
+
+  let add values id value =
+    if mem values id
+    then
+      raise
+        (Internal.Internal_error (Printf.sprintf "duplicate variable id %d in pool" id));
+    add values id value
+  ;;
+
+  let find values id =
+    try find values id with
+    | Not_found ->
+      raise (Internal.Internal_error (Printf.sprintf "missing variable id %d in pool" id))
+  ;;
+end
+
+let resolve_pool_draw tc ~pool ~values ~clone ~consume ~remove =
+  if Pool_table.length values = 0 then raise Internal.Assume_rejected;
+  let variable_id = Internal.pool_generate tc ~pool ~consume in
+  let value = clone (Pool_table.find values variable_id) in
+  if consume then remove variable_id;
+  variable_id, value
+;;
 
 (** [all_values values clone] lists the [clone] of each value in [values], in
     no particular order. *)
 let all_values values clone =
-  Int_table.fold (fun _ value acc -> clone value :: acc) values []
+  Pool_table.fold (fun _ value acc -> clone value :: acc) values []
 ;;
 
 (** [Int_pool] is the pool for a sequential machine *)
 module Int_pool = struct
-  module Tbl = Int_table
+  module Tbl = Pool_table
 
   type 'a t =
     { pool : Internal.pool
@@ -474,7 +471,7 @@ module Int_pool = struct
 
   let add t tc value =
     let variable_id = Internal.pool_add tc ~pool:t.pool in
-    Tbl.replace t.values variable_id value
+    Tbl.add t.values variable_id value
   ;;
 
   let size t = Tbl.length t.values
@@ -482,15 +479,7 @@ module Int_pool = struct
 
   let pool_values { pool; values; clone } ~consume =
     let clone = if consume then Fun.id else clone in
-    let pick tc ~remove =
-      pick
-        tc
-        ~find:(fun id -> Option.map clone (Tbl.find_opt values id))
-        ~remove
-        ~is_empty:(fun () -> Tbl.length values = 0)
-        pool
-        ~consume
-    in
+    let pick tc ~remove = resolve_pool_draw tc ~pool ~values ~clone ~consume ~remove in
     Unprintable
       { core =
           Values
@@ -525,7 +514,7 @@ module Lock = Locked
     portable instance locks with a capsule, and its nonportable one with a
     mutex. *)
 module%template Int_pool_concurrent = struct
-  module Tbl = Int_table
+  module Tbl = Pool_table
   module L = Lock [@mode m]
 
   type ('a KIND(value mod m c)) t KIND(value mod m c) =
@@ -541,7 +530,7 @@ module%template Int_pool_concurrent = struct
   let add t tc value =
     L.protect t.values (fun values ->
       let variable_id = Internal.pool_add tc ~pool:t.pool in
-      Tbl.replace values variable_id value)
+      Tbl.add values variable_id value)
   ;;
 
   let size t = L.protect t.values Tbl.length
@@ -550,13 +539,7 @@ module%template Int_pool_concurrent = struct
   let pool_values { pool; values; clone } ~consume =
     let clone = if consume then Fun.id else clone in
     let pick tc values ~remove =
-      pick
-        tc
-        ~find:(fun id -> Option.map clone (Tbl.find_opt values id))
-        ~remove
-        ~is_empty:(fun () -> Tbl.length values = 0)
-        pool
-        ~consume
+      resolve_pool_draw tc ~pool ~values ~clone ~consume ~remove
     in
     Unprintable
       { core =
@@ -617,7 +600,7 @@ let rec do_draw : type a. a core -> Internal.test_case -> a =
        (* any other generator *)
        let rec attempt i =
          if i > max_filter_attempts
-         then Internal.reject data
+         then raise Internal.Assume_rejected
          else (
            Internal.start_span ~label data;
            let value = do_draw source data in

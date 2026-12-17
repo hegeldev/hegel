@@ -35,10 +35,6 @@ exception Stop_test = Ffi.Stop_test
 (** Raised when an assumption or engine draw rejects the case. *)
 exception Assume_rejected = Ffi.Assume_rejected
 
-(** Raised when the client-side pool table diverges from the engine's pool (an
-    id the engine drew is unknown to the client). The case is marked invalid. *)
-exception Flaky_strategy
-
 open Settings
 
 (** A source location identifying a single test. See [Hegel.test_location]. *)
@@ -244,7 +240,10 @@ exception Internal_error = Ffi.Internal_error
     exceptions and propagates them unchanged. *)
 let with_stop_guard tc LOCAL(f) =
   try f () with
-  | (Stop_test | Assume_rejected | Usage_error _) as exn ->
+  | Assume_rejected as exn ->
+    Atomic.set tc.test_aborted true;
+    raise exn
+  | (Stop_test | Usage_error _) as exn ->
     Atomic.set tc.test_aborted true;
     raise_notrace exn
   | Internal_error _ as exn ->
@@ -481,26 +480,20 @@ let stderr_color code s =
   if stderr_color_enabled () then Printf.sprintf "\027[%sm%s\027[0m" code s else s
 ;;
 
-let caller_location () =
+let location_of_backtrace backtrace =
   Option.fold
     ~none:"<unknown>"
     ~some:(fun (loc : Printexc.location) ->
       Printf.sprintf "%s:%d" loc.filename loc.line_number)
-    (user_location (Printexc.get_callstack 32))
-;;
-
-let reject tc =
-  Option.iter
-    (fun obs -> Observability_internal.record_rejection obs (caller_location ()))
-    tc.observation;
-  raise Assume_rejected
+    (user_location backtrace)
 ;;
 
 let assume tc condition =
   (match tc.observation with
    | None -> ()
    | Some obs ->
-     Observability_internal.record_predicate obs (caller_location ()) condition);
+     let location = location_of_backtrace (Printexc.get_callstack 32) in
+     Observability_internal.record_predicate obs location condition);
   if not condition then raise Assume_rejected
 ;;
 
@@ -876,7 +869,7 @@ type interesting_case =
 
 type result =
   | Valid
-  | Invalid
+  | Invalid of string option
   | Overrun
   | Failed of interesting_case
 
@@ -1039,9 +1032,13 @@ let run_test
     let run_body () =
       match test_fn tc with
       | () -> Valid
-      | exception Assume_rejected -> Invalid
+      | exception Assume_rejected ->
+        (match tc.observation with
+         | None -> Invalid None
+         | Some _ ->
+           let location = location_of_backtrace (Printexc.get_raw_backtrace ()) in
+           Invalid (Some location))
       | exception Stop_test -> Overrun
-      | exception Flaky_strategy -> Invalid
       (* Replays can skip printing, so a printer failure cannot reliably be shrunk. *)
       | exception Printer_error (exn, bt) -> Printexc.raise_with_backtrace exn bt
       | exception ((Usage_error _ | Internal_error _) as control) -> raise control
@@ -1060,7 +1057,7 @@ let run_test
     let status, origin, summary, detail =
       match result with
       | Valid -> Ffi.Valid, None, None, None
-      | Invalid -> Ffi.Invalid, None, None, None
+      | Invalid _ -> Ffi.Invalid, None, None, None
       | Overrun -> Ffi.Overrun, None, None, None
       | Failed { origin; exn; backtrace } ->
         ( Ffi.Interesting
@@ -1073,14 +1070,19 @@ let run_test
     (match tc.observation with
      | None -> ()
      | Some obs ->
-       Observability_internal.submit obs ctx handle ~invalid:(status = Ffi.Invalid));
+       let rejection =
+         match result with
+         | Invalid location -> location
+         | _ -> None
+       in
+       Observability_internal.submit obs ctx handle ~rejection);
     Ffi.mark_complete ctx handle status ~origin ~summary ~detail;
     (* Keep the exception of the failure the engine reports for each origin
        (its newest stamped one), so the exception raised matches the report. *)
     match result with
     | Failed failure when wants_output || not (Hashtbl.mem failures failure.origin) ->
       Hashtbl.replace failures failure.origin failure
-    | Failed _ | Valid | Invalid | Overrun -> ()
+    | Failed _ | Valid | Invalid _ | Overrun -> ()
   in
   let report_failure failure =
     let failure_case = Hashtbl.find failures (Ffi.failure_origin ctx failure) in

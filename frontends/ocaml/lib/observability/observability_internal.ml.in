@@ -46,7 +46,6 @@ type data =
   ; mutable arguments : (string * Yojson.Safe.t) list
   ; timing : (string, float) Hashtbl.t
   ; predicates : (string, int * int) Hashtbl.t
-  ; mutable rejection : string option
   }
 
 type step =
@@ -68,19 +67,13 @@ let create () =
         ; arguments = []
         ; timing = Hashtbl.create 8
         ; predicates = Hashtbl.create 4
-        ; rejection = None
         })
   ; step = None
   }
 ;;
 
-let record_rejection t location =
-  Locked.protect t.data (fun d -> d.rejection <- Some location)
-;;
-
 let record_predicate t location satisfied =
   Locked.protect t.data (fun d ->
-    if not satisfied then d.rejection <- Some location;
     let key = "assume() at " ^ location in
     let yes, no = Option.value ~default:(0, 0) (Hashtbl.find_opt d.predicates key) in
     Hashtbl.replace d.predicates key (if satisfied then yes + 1, no else yes, no + 1))
@@ -159,7 +152,7 @@ let argv : [ `String of string ] list =
   List.map (fun s -> `String (utf8 s)) (Array.to_list Sys.argv)
 ;;
 
-let submit t ctx handle ~invalid =
+let submit t ctx handle ~rejection =
   let gc = Ffi.gc_cumulative_time () -. t.gc_start_time in
   let arguments, metadata =
     Locked.protect t.data (fun d ->
@@ -184,14 +177,12 @@ let submit t ctx handle ~invalid =
         ]
       in
       let fields =
-        if invalid
-        then
+        match rejection with
+        | None -> fields
+        | Some location ->
           ("status_reason", `String "failed to satisfy an assumption")
-          :: Option.fold
-               ~none:fields
-               ~some:(fun loc -> ("status_reason_location", `String (utf8 loc)) :: fields)
-               d.rejection
-        else fields
+          :: ("status_reason_location", `String (utf8 location))
+          :: fields
       in
       ((encode (`Assoc d.arguments), encode (`Assoc fields)) : string * string))
   in
@@ -415,8 +406,8 @@ module Decode = struct
 end
 
 let with_observer ~all_threads f run =
-  let callback thread line =
-    try f thread (Decode.observation line) with
+  let callback line =
+    try f (Decode.observation line) with
     | exn ->
       Printf.eprintf "Hegel observation callback raised %s\n%!" (Printexc.to_string exn)
   in

@@ -716,6 +716,41 @@ let check_assumptions case rejection expected =
   check "counts by call site" (sorted case.metadata.predicates = sorted expected)
 ;;
 
+let test_engine_rejection_after_rejected_rule () =
+  let rule_site = ref "" in
+  let step tc first =
+    if !first
+    then (
+      first := false;
+      rule_site := location (__LINE__ + 1);
+      assume tc false;
+      assert false)
+  in
+  let rules = [ Stateful.Rule.create ~name:"retry" ~step () ] in
+  let draw_site = ref "" in
+  let cases =
+    rejected_cases (fun tc ->
+      Stateful.run_internal ~init:(ref true) ~rules ~invariants:[] ~step_count:1 tc;
+      let pool = Internal.new_pool tc in
+      draw_site := location (__LINE__ + 1);
+      ignore (Internal.pool_generate tc ~pool ~consume:false : int))
+  in
+  let counts = assumption_counts !rule_site ~satisfied:0 ~unsatisfied:1 in
+  List.iter (fun case -> check_assumptions case (Some !draw_site) counts) cases
+;;
+
+let test_rejection_without_backtrace () =
+  let recording = Printexc.backtrace_status () in
+  let cases =
+    Fun.protect
+      ~finally:(fun () -> Printexc.record_backtrace recording)
+      (fun () ->
+         Printexc.record_backtrace false;
+         rejected_cases (fun _ -> raise Assume_rejected))
+  in
+  List.iter (fun case -> check_assumptions case (Some "<unknown>") []) cases
+;;
+
 let test_per_case_assumption_counts () =
   let first_site = ref ""
   and second_site = ref "" in
@@ -1111,6 +1146,8 @@ let tests =
     ; ( "consuming pool rejection points to the draw"
       , test_filter_rejection_location consuming_pool_draw )
     ; "assume inside map reports its own location", test_assume_in_map
+    ; "engine rejection after a rejected rule", test_engine_rejection_after_rejected_rule
+    ; "rejection without a backtrace", test_rejection_without_backtrace
     ; "assumption counts reset per case", test_per_case_assumption_counts
     ; "filtered phases omit draw timings", test_filtered_phase_timings
     ; "final case records the minimal failure", test_minimal_failure

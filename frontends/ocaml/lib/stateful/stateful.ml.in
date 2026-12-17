@@ -245,7 +245,7 @@ let reraise_worker_failure (outcomes : Concurrency.outcome list) =
     | _ -> false
   in
   let is_invalid = function
-    | Internal.Assume_rejected | Internal.Flaky_strategy -> true
+    | Internal.Assume_rejected -> true
     | _ -> false
   in
   let is_test_failure = Fun.const true in

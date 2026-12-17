@@ -246,7 +246,7 @@ module Observation : sig
         | [phase]                  | [string] or [null] | The search phase, or [null] for a final failure.                                                |
         | [data_status]            | [0], [1], [2], [3] | The internal status of this test case. Early stop = 0, invalid = 1, valid = 2, interesting = 3. |
         | [interesting_origin]     | [string], [null]   | The failure identifier for failing tests, if known.                                             |
-        | [status_reason_location] | [string], [null]   | The failed [assume] call or the draw site of an exhausted [filter], if available.               |
+        | [status_reason_location] | [string], [null]   | The [assume] or draw that rejected the case, or [<unknown>] if the exception backtrace has no user location. |
         | [reproduction_blob]      | [string], [null]   | The reproduction blob for failing tests, if available.                                          |
         | [shrink]                 | [object]           | The shrink pass and its verdict, for shrink-phase observations.                                 |
       }
@@ -409,12 +409,13 @@ end
 val observe : f:(Observation.t -> unit) -> (unit -> 'a) -> 'a
 
 (** Like {!observe}, for all threads. [f] runs on the producing thread and
-    receives its identifier. Calls to [f] can overlap.
+    receives [Thread.id (Thread.self ())] as its first argument. Calls to
+    [f] can overlap.
 
     When [run] returns or raises, Hegel stops accepting new observations for
     [f]. Other threads can still call [f] for observations already queued.
     Join those threads before closing any resources [f] uses. *)
 val observe_all_threads
-  :  f:(int64 -> Observation.t -> unit) MODE(portable)
+  :  f:(int -> Observation.t -> unit) MODE(portable)
   -> (unit -> 'a)
   -> 'a

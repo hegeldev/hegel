@@ -26,6 +26,7 @@ let draw_named = Generators_core.draw_named
 
 module Private = struct
   module Labels = Generators_core.Labels
+  module Pool_table = Generators_core.Pool_table
 
   let group = Generators_core.group
   let label_of = Generators_core.label_of
