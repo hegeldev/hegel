@@ -31,6 +31,24 @@ let with_tempdir ~prefix ~f =
     ~f:(fun () -> f dir)
 ;;
 
+let rec remove_tree path =
+  if Stdlib.Sys.is_directory path
+  then (
+    Stdlib.Sys.readdir path
+    |> Array.iter ~f:(fun name -> remove_tree (Filename.concat path name));
+    Unix.rmdir path)
+  else Stdlib.Sys.remove path
+;;
+
+(* A tree under a fresh tempdir, removed (recursively, unlike
+   [with_tempdir]'s flat cleanup) on exit. *)
+let with_temp_tree ~prefix ~f =
+  with_tempdir ~prefix ~f:(fun dir ->
+    let root = Filename.concat dir "root" in
+    Unix.mkdir_p root;
+    Exn.protect ~finally:(fun () -> remove_tree root) ~f:(fun () -> f root))
+;;
+
 let expect_usage_error gen substring =
   match
     Hegel.run_hegel_test ~settings:(Hegel.Settings.create ~test_cases:20 ()) (fun tc ->

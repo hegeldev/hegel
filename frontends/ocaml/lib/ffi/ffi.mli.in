@@ -419,8 +419,8 @@ val test_case_wants_observation : context -> test_case -> bool
 val test_case_set_observation_data : context -> test_case -> string -> unit
 val test_case_set_observation_metadata : context -> test_case -> string -> unit
 
-(** Cumulative time in minor collections and major slices on the calling thread,
-    in seconds. The first call installs the runtime timing hooks. *)
+(** Cumulative seconds spent in minor collections, major slices and finalizers
+    on the calling thread. The first call installs the runtime timing hooks. *)
 val gc_cumulative_time : unit -> float
 
 (** Wall time excluding the calling thread's GC time. *)

@@ -8,6 +8,7 @@
   test_helpers
   test_client
   test_observation
+  test_observation_files
   test_cli
   test_clone
   test_concurrency
@@ -33,7 +34,7 @@
   (pps ppx_js_style hegel.template -- -allow-unannotated-ignores))
  (foreign_stubs
   (language c)
-  (names unsetenv_stubs)))
+  (names unsetenv_stubs observation_stubs)))
 
 ; The engine reads HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES once per process.
 

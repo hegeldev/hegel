@@ -63,13 +63,16 @@ let small_integer = integers ~min_value:0 ~max_value:100 ()
 let run_mixed_outcomes settings =
   let property tc =
     let number = draw ~label:"number" tc small_integer in
+    event tc ~label:"seen";
+    target tc ~label:"score" ~value:(float_of_int (number mod 5));
+    note tc ("number " ^ string_of_int number);
     assume tc (number <> 0);
     ignore (draw ~label:"pair" tc (tuples2 always_one always_true) : int * bool);
     if number >= 10 then raise Exit
   in
   let settings =
     { settings with
-      Settings.test_cases = 12
+      Settings.test_cases = 100
     ; stop_on_first_failure = false
     ; observability_phases = [ Generate; Shrink ]
     }
@@ -103,65 +106,46 @@ let test_run_identity () =
   check "distinct runs" (first_start <> run_once ())
 ;;
 
+let check_generated_case case =
+  let number =
+    match List.assoc "number" case.arguments with
+    | String value -> int_of_string value
+    | _ -> Alcotest.fail "expected an integer argument"
+  in
+  let expected =
+    if number = 0 then Gave_up else if number >= 10 then Failed else Passed
+  in
+  check "status follows the generated number" (case.status = expected);
+  check_draws case (if number = 0 then [ "number" ] else [ "number"; "pair" ]);
+  if number <> 0 then check_argument case "pair" (List [ String "1"; String "true" ]);
+  check
+    "target score"
+    (List.assoc "target:score" case.features = Some (float_of_int (number mod 5)))
+;;
+
 let test_mixed_outcomes () =
-  let observed_cases = cases_only (observe_mixed_outcomes ()) in
-  let has_status status = List.exists (fun case -> case.status = status) observed_cases in
+  let generated =
+    observe_mixed_outcomes ()
+    |> cases_only
+    |> List.filter (fun case -> case.metadata.phase = Some Generate)
+  in
+  let has_status status = List.exists (fun case -> case.status = status) generated in
   check "passed" (has_status Passed);
   check "gave up" (has_status Gave_up);
-  check "failed" (has_status Failed)
-;;
-
-let check_saved_lines directory lines suffix kind =
-  let saved =
-    Sys.readdir directory
-    |> Array.to_list
-    |> List.filter (String.ends_with ~suffix)
-    |> List.sort String.compare
-    |> List.concat_map (fun name ->
-      In_channel.with_open_bin (Filename.concat directory name) In_channel.input_lines)
-  in
-  let has_type line =
-    Yojson.Safe.Util.member "type" (Yojson.Safe.from_string line) = `String kind
-  in
-  Alcotest.(check (list string)) kind (List.filter has_type lines) saved
-;;
-
-let check_decoded_observation record line =
-  let open Yojson.Safe.Util in
-  let json = Yojson.Safe.from_string line in
-  let run_start = to_number (member "run_start" json) in
-  match record with
-  | Info summary ->
-    check
-      "summary"
-      (summary.run_start = run_start && member "content" json = `String summary.content)
-  | Test_case case ->
-    check
-      "case"
-      (case.run_start = run_start
-       && member "representation" json = `String case.representation);
-    if case.status <> Gave_up
-    then (
-      let pair = member "pair" (member "arguments" json) in
-      check "JSON pair" (pair = `List [ `String "1"; `String "true" ]);
-      check_argument case "pair" (List [ String "1"; String "true" ]))
+  check "failed" (has_status Failed);
+  check "continued after first failure" (List.length generated >= 100);
+  List.iter check_generated_case generated
 ;;
 
 let test_saved_observations () =
   Test_helpers.with_tempdir ~prefix:"hegel-observe" ~f:(fun directory ->
     let settings = { (settings ()) with observability = Path directory } in
-    let raw_lines = ref [] in
-    let callback _ line = raw_lines := line :: !raw_lines in
     let records =
-      Ffi.with_observer ~all_threads:false ~callback (fun () ->
-        collect_observations (fun () ->
-          run_mixed_outcomes settings;
-          run_mixed_outcomes settings))
+      collect_observations (fun () ->
+        run_mixed_outcomes settings;
+        run_mixed_outcomes settings)
     in
-    let lines = List.rev !raw_lines in
-    check_saved_lines directory lines "_testcases.jsonl" "test_case";
-    check_saved_lines directory lines "_info.jsonl" "info";
-    List.iter2 check_decoded_observation records lines)
+    Test_observation_files.check_saved_records directory records)
 ;;
 
 let test_unnamed_draws () =
@@ -210,8 +194,9 @@ let test_optional_argument () =
     |> cases_only
     |> List.map (fun case -> List.assoc "maybe" case.arguments)
   in
-  check "None" (List.mem (List []) values);
-  check "Some" (List.mem (List [ String "1" ]) values)
+  check
+    "only None and Some 1"
+    (List.sort_uniq compare values = [ List []; List [ String "1" ] ])
 ;;
 
 let test_composite_argument () =
@@ -244,6 +229,7 @@ let test_events_and_targets () =
       event_value tc ~label:"size" ~value:2.;
       target tc ~label:"score" ~value:3.)
   in
+  check_keys "features" [ "seen"; "size"; "target:score" ] case.features;
   check "event" (List.assoc "seen" case.features = None);
   check "numeric event" (List.assoc "size" case.features = Some 2.);
   check "target" (List.assoc "target:score" case.features = Some 3.)
@@ -305,33 +291,80 @@ let measure_elapsed clock action =
   clock () -. before
 ;;
 
+let check_duration name ~minimum ~maximum measured =
+  if not (minimum -. 1e-6 <= measured && measured <= maximum +. 1e-6)
+  then
+    Alcotest.failf "%s: expected %g to %g seconds, got %g" name minimum maximum measured
+;;
+
+external simulate_gc_pause
+  :  major:bool
+  -> milliseconds:int
+  -> unit
+  = "hegel_test_gc_pause"
+
 let test_gc_excluded_from_draw_time () =
-  let measure_gc = measure_elapsed Ffi.gc_cumulative_time in
-  let draw_gc_time = ref 0.
-  and body_gc_time = ref 0.
-  and draw_wall_time = ref 0. in
-  let collect_during_draw =
-    map
-      (fun number ->
-         draw_gc_time := measure_gc Gc.full_major;
-         number)
-      always_one
-    |> with_printer Sexplib0.Sexp_conv.sexp_of_int
+  let draw_work = ref 0.
+  and draw_elapsed = ref 0. in
+  let generate number =
+    draw_work := measure_elapsed Unix.gettimeofday (fun () -> Unix.sleepf 0.002);
+    simulate_gc_pause ~major:true ~milliseconds:5;
+    number
   in
+  let generator =
+    map generate always_one |> with_printer Sexplib0.Sexp_conv.sexp_of_int
+  in
+  let started = Unix.gettimeofday () in
   let case =
     observe_case (fun tc ->
-      draw_wall_time
+      draw_elapsed
       := measure_elapsed Unix.gettimeofday (fun () ->
-           ignore (draw ~label:"number" tc collect_during_draw : int));
-      body_gc_time := measure_gc Gc.minor)
+           ignore (draw ~label:"number" tc generator : int));
+      simulate_gc_pause ~major:false ~milliseconds:5)
   in
-  check "both collections measured" (!draw_gc_time > 0. && !body_gc_time > 0.);
-  check
-    "case GC"
-    (List.assoc "overall:gc" case.timing +. 1e-9 >= !draw_gc_time +. !body_gc_time);
-  check
-    "draw excludes GC"
-    (List.assoc "generate:number" case.timing +. !draw_gc_time <= !draw_wall_time +. 1e-6)
+  let elapsed = Unix.gettimeofday () -. started in
+  check_duration
+    "GC in draw and body"
+    ~minimum:0.010
+    ~maximum:(elapsed -. !draw_work)
+    (List.assoc "overall:gc" case.timing);
+  check_duration
+    "draw excluding GC"
+    ~minimum:!draw_work
+    ~maximum:(!draw_elapsed -. 0.005)
+    (List.assoc "generate:number" case.timing)
+;;
+
+let test_gc_inside_finalizer () =
+  let before_finalizer = ref 0.
+  and finalizer_time = ref 0. in
+  let nested_gc_time = ref None in
+  let finalize () =
+    before_finalizer := Ffi.gc_cumulative_time ();
+    finalizer_time
+    := measure_elapsed Unix.gettimeofday (fun () ->
+         Unix.sleepf 0.002;
+         nested_gc_time := Some (measure_elapsed Ffi.gc_cumulative_time Gc.minor))
+  in
+  let case_start = ref 0. in
+  let started = Unix.gettimeofday () in
+  let case =
+    observe_case (fun _ ->
+      case_start := Ffi.gc_cumulative_time ();
+      Gc.finalise_last finalize (ref 0);
+      Gc.full_major ())
+  in
+  let elapsed = Unix.gettimeofday () -. started in
+  Alcotest.(check (option (float 0.)))
+    "no separate charge inside the finalizer"
+    (Some 0.)
+    !nested_gc_time;
+  let prior_gc = !before_finalizer -. !case_start in
+  check_duration
+    "case includes the finalizer once"
+    ~minimum:(prior_gc +. !finalizer_time)
+    ~maximum:elapsed
+    (List.assoc "overall:gc" case.timing)
 ;;
 
 let test_nested_silent_draws () =
@@ -374,25 +407,49 @@ let test_silent_draw_printer_calls () =
   Alcotest.(check int) "one observed conversion" 1 !printer_calls
 ;;
 
+let record_kind = function
+  | Test_case _ -> "case"
+  | Info _ -> "summary"
+;;
+
 let test_nested_observer_cleanup () =
   let delivery_order = ref [] in
-  let record_delivery observer _ = delivery_order := observer :: !delivery_order in
+  let record_delivery observer record =
+    delivery_order := (observer, record_kind record) :: !delivery_order
+  in
   Alcotest.check_raises "scope exits" Exit (fun () ->
     observe ~f:(record_delivery "outside") (fun () ->
       observe ~f:(record_delivery "inside") (fun () -> run draw_integer);
       run draw_integer;
       raise Exit));
   run draw_integer;
-  Alcotest.(check (list string))
+  Alcotest.(check (list (pair string string)))
     "order and removal"
-    [ "outside"; "inside"; "outside"; "inside"; "outside"; "outside" ]
+    [ "outside", "case"
+    ; "inside", "case"
+    ; "outside", "summary"
+    ; "inside", "summary"
+    ; "outside", "case"
+    ; "outside", "summary"
+    ]
     (List.rev !delivery_order)
 ;;
 
 let test_observer_exception_isolation () =
-  let records = observe ~f:(fun _ -> raise Exit) (fun () -> observe_run draw_integer) in
-  let case, _ = case_and_summary records in
-  check "other observer still receives the case" (case.status = Passed)
+  let attempted = ref [] in
+  let raise_on_record record =
+    attempted := record_kind record :: !attempted;
+    raise Exit
+  in
+  let records = observe ~f:raise_on_record (fun () -> observe_run draw_integer) in
+  Alcotest.(check (list string))
+    "raising observer"
+    [ "case"; "summary" ]
+    (List.rev !attempted);
+  Alcotest.(check (list string))
+    "other observer"
+    [ "case"; "summary" ]
+    (List.map record_kind records)
 ;;
 
 let test_case_without_draws () =
@@ -417,20 +474,27 @@ let collect_all_threads run =
   result, List.rev (Atomic.get observations)
 ;;
 
+external current_thread_id : unit -> int64 = "hegel_test_thread_id"
+
 let test_thread_local_delivery () =
+  let parent_id = current_thread_id () in
+  let worker_id = ref 0L in
+  let worker () =
+    worker_id := current_thread_id ();
+    run ~database_key:"worker" draw_integer
+  in
   let local_records, all_records =
     collect_all_threads (fun () ->
       collect_observations (fun () ->
-        Thread.join (Thread.create (fun () -> run draw_integer) ());
-        run draw_integer))
+        Thread.join (Thread.create worker ());
+        run ~database_key:"parent" draw_integer))
   in
-  Alcotest.(check int) "local scope" 2 (List.length local_records);
-  match List.map fst all_records with
-  | [ worker_case; worker_summary; parent_case; parent_summary ] ->
-    check "worker delivers both observations" (worker_case = worker_summary);
-    check "parent delivers both observations" (parent_case = parent_summary);
-    check "distinct threads" (worker_case <> parent_case)
-  | _ -> Alcotest.fail "missing all-thread delivery"
+  let case, summary = case_and_summary local_records in
+  check "parent records only" (case.property = "parent" && summary.property = "parent");
+  Alcotest.(check (list int64))
+    "producing threads"
+    [ !worker_id; !worker_id; parent_id; parent_id ]
+    (List.map fst all_records)
 ;;
 
 let wait_for condition =
@@ -450,7 +514,10 @@ let wait_for condition =
 let test_removal_during_delivery () =
   let entered = Atomic.make false in
   let resume = Semaphore.Binary.make false in
-  let delivered = Atomic.make 0 in
+  let delivered : string list Atomic.t = Atomic.make [] in
+  let record _ observation =
+    Atomic.set delivered (record_kind observation :: Atomic.get delivered)
+  in
   let pause _ =
     if not (Atomic.exchange entered true) then Semaphore.Binary.acquire resume
   in
@@ -460,55 +527,64 @@ let test_removal_during_delivery () =
     in
     worker, wait_for (fun () -> Atomic.get entered)
   in
-  let worker, ready = observe_all_threads ~f:(fun _ _ -> Atomic.incr delivered) start in
+  let worker, ready = observe_all_threads ~f:record start in
   Gc.full_major ();
   Semaphore.Binary.release resume;
   Thread.join worker;
   check "worker reached callback" ready;
-  let count = Atomic.get delivered in
-  check "queued callback survives removal" (count > 0);
+  let check_deliveries label =
+    Alcotest.(check (list string))
+      label
+      [ "case"; "summary" ]
+      (List.rev (Atomic.get delivered))
+  in
+  check_deliveries "queued records survive removal";
   observe ~f:ignore (fun () -> run draw_integer);
-  Alcotest.(check int) "no delivery after removal" count (Atomic.get delivered)
+  check_deliveries "no delivery after removal"
 ;;
 
-let check_delivery all_records property local_records =
-  let case, summary = case_and_summary local_records in
-  check "local ownership" (case.property = property && summary.property = property);
-  let for_property = function
-    | _, Test_case case -> case.property = property
-    | _, Info summary -> summary.property = property
+let check_delivery all_records count (property, local_records) =
+  let belongs = function
+    | Test_case case -> case.property = property
+    | Info summary -> summary.property = property
   in
-  match List.filter for_property all_records with
-  | [ (case_thread, case_record); (summary_thread, summary_record) ] ->
-    check
-      "producer and delivery order"
-      (case_thread = summary_thread && [ case_record; summary_record ] = local_records);
-    case_thread
-  | _ -> Alcotest.fail "expected a global case and summary"
+  let expected = List.init count (fun _ -> "case") @ [ "summary" ] in
+  Alcotest.(check (list string)) property expected (List.map record_kind local_records);
+  check "local ownership" (List.for_all belongs local_records);
+  let global = List.filter (fun (_, record) -> belongs record) all_records in
+  check "same records in order" (List.map snd global = local_records);
+  match List.sort_uniq Int64.compare (List.map fst global) with
+  | [ thread ] -> thread
+  | _ -> Alcotest.fail "expected a single producer for each property"
 ;;
 
 let test_cross_domain_delivery () =
+  let workers = 5
+  and test_cases = 10 in
   let registered = Atomic.make 0 in
-  let run_local database_key =
-    collect_observations (fun () ->
-      Atomic.incr registered;
-      if not (wait_for (fun () -> Atomic.get registered = 2))
-      then failwith "observer timeout";
-      run ~database_key draw_integer)
-  in
-  let (parent_records, worker_records), all_records =
-    collect_all_threads (fun () ->
-      let worker =
-        (Domain.spawn [@alert "-do_not_spawn_domains-unsafe_multidomain"]) (fun () ->
-          run_local "worker")
+  let spawn index =
+    (Domain.spawn [@alert "-do_not_spawn_domains-unsafe_multidomain"]) (fun () ->
+      let database_key = Printf.sprintf "worker-%d" index in
+      let records =
+        collect_observations (fun () ->
+          Atomic.incr registered;
+          if not (wait_for (fun () -> Atomic.get registered = workers))
+          then failwith "observer timeout";
+          run ~settings:{ (settings ()) with test_cases } ~database_key draw_integer)
       in
-      let parent_records = run_local "parent" in
-      parent_records, Domain.join worker)
+      database_key, records)
   in
-  check
-    "distinct producers"
-    (check_delivery all_records "parent" parent_records
-     <> check_delivery all_records "worker" worker_records)
+  let local, global =
+    collect_all_threads (fun () -> List.init workers spawn |> List.map Domain.join)
+  in
+  Alcotest.(check int)
+    "all observations"
+    (workers * (test_cases + 1))
+    (List.length global);
+  let producers =
+    List.map (check_delivery global test_cases) local |> List.sort_uniq Int64.compare
+  in
+  Alcotest.(check int) "distinct producers" workers (List.length producers)
 ;;
 
 let location line = Printf.sprintf "%s:%d" __FILE__ line
@@ -538,6 +614,24 @@ let check_rejection site expected_predicates case =
     "interrupted draw timed"
     [ "generate:draw_silent"; "execute:test"; "overall:gc" ]
     case.timing
+;;
+
+let test_filter_attempts () =
+  let attempts = ref 0 in
+  let reject _ =
+    incr attempts;
+    false
+  in
+  let cases =
+    rejected_cases (fun tc -> ignore (draw_silent tc (filter reject always_one) : int))
+  in
+  Alcotest.(check int)
+    "three attempts per rejected case"
+    (3 * List.length cases)
+    !attempts;
+  List.iter
+    (fun case -> check "no synthetic assumption" (case.metadata.predicates = []))
+    cases
 ;;
 
 let test_filter_rejection_location make_generator () =
@@ -576,67 +670,110 @@ let test_assume_in_map () =
   List.iter (check_rejection !assumption_site expected) observed_cases
 ;;
 
-let test_per_case_assumption_counts () =
-  let assumption_site = ref "" in
-  let body tc =
-    draw_integer tc;
-    let should_pass = !assumption_site <> "" in
-    assumption_site := location (__LINE__ + 1);
-    assume tc should_pass;
-    ignore (draw_silent tc (optional always_one) : int option)
-  in
-  match observe_run body with
-  | [ Test_case rejected; Test_case passed; Info _ ] ->
-    let counts = assumption_counts !assumption_site in
-    check "invalid" (rejected.status = Gave_up);
-    Alcotest.(check string)
-      "reason"
-      "failed to satisfy an assumption"
-      rejected.status_reason;
-    check
-      "failure location"
-      (rejected.metadata.status_reason_location = Some !assumption_site);
-    check "no stale rejection" (passed.metadata.status_reason_location = None);
-    check "unsatisfied" (rejected.metadata.predicates = counts ~satisfied:0 ~unsatisfied:1);
-    check "satisfied" (passed.metadata.predicates = counts ~satisfied:1 ~unsatisfied:0)
-  | _ -> Alcotest.fail "missing rejection"
+let check_assumptions case rejection expected =
+  check "case outcome" (case.status = if Option.is_some rejection then Gave_up else Passed);
+  if Option.is_some rejection
+  then
+    Alcotest.(check string) "reason" "failed to satisfy an assumption" case.status_reason;
+  Alcotest.(check (option string))
+    "failed assumption"
+    rejection
+    case.metadata.status_reason_location;
+  let sorted = List.sort compare in
+  check "counts by call site" (sorted case.metadata.predicates = sorted expected)
 ;;
 
-let observe_failing_run ?(phases = [ Settings.Generate; Shrink ]) () =
-  let settings = { (settings ()) with test_cases = 20; observability_phases = phases } in
-  let fail tc =
-    note tc "first";
-    let number = draw ~loc:draw_location ~label:"number" tc small_integer in
-    note tc ("noted " ^ string_of_int number);
-    if number >= 10 then raise Exit
+let test_per_case_assumption_counts () =
+  let first_site = ref ""
+  and second_site = ref "" in
+  let body tc =
+    let number = draw ~label:"number" tc (integers ~min_value:0 ~max_value:2 ()) in
+    for attempt = 1 to 3 do
+      first_site := location (__LINE__ + 1);
+      assume tc (attempt < 3 || number <> 0)
+    done;
+    second_site := location (__LINE__ + 1);
+    assume tc (number <> 1);
+    note tc "passed"
   in
+  let settings = { (settings ()) with test_cases = 3 } in
+  let cases = cases_only (observe_run ~settings body) in
+  let at number =
+    List.find (fun case -> case.arguments = [ "number", String number ]) cases
+  in
+  let first = assumption_counts !first_site
+  and second = assumption_counts !second_site in
+  check_assumptions (at "0") (Some !first_site) (first ~satisfied:2 ~unsatisfied:1);
+  let passed_first = first ~satisfied:3 ~unsatisfied:0 in
+  check_assumptions
+    (at "1")
+    (Some !second_site)
+    (passed_first @ second ~satisfied:0 ~unsatisfied:1);
+  check_assumptions (at "2") None (passed_first @ second ~satisfied:1 ~unsatisfied:0)
+;;
+
+let failing_property tc =
+  note tc "first";
+  let number = draw ~loc:draw_location ~label:"number" tc small_integer in
+  note tc ("noted " ^ string_of_int number);
+  if number >= 10 then raise Exit
+;;
+
+let observe_failing_run
+      ?(phases = [ Settings.Generate; Shrink ])
+      ?(property = failing_property)
+      ()
+  =
+  let settings = { (settings ()) with test_cases = 20; observability_phases = phases } in
   let records =
     collect_observations (fun () ->
       Alcotest.check_raises "failure" Exit (fun () ->
-        run ~settings ~database_key:"fails" fail))
+        run ~settings ~database_key:"fails" property))
+  in
+  let attempt = function
+    | Test_case case -> case
+    | Info _ -> Alcotest.fail "extra summary"
   in
   match List.rev records with
-  | Info summary :: Test_case final :: attempts -> final, summary, cases_only attempts
+  | Info summary :: Test_case final :: attempts ->
+    final, summary, List.map attempt attempts
   | _ -> Alcotest.fail "missing minimal failure"
 ;;
 
 let test_filtered_phase_timings () =
   let final, summary, attempts = observe_failing_run ~phases:[] () in
   check "only final case" (attempts = [] && final.metadata.phase = None);
+  check "failed" (final.status = Failed);
+  Alcotest.(check string) "origin" "minimal failing test case" final.how_generated;
   check_draws final [ "number" ];
+  check_argument final "number" (String "10");
   let summary_contains = contains summary.content in
   check "generate" (summary_contains "during generate phase");
   check "shrink" (summary_contains "during shrink phase");
   check "no draw breakdown" (not (summary_contains "in data generation"))
 ;;
 
+let fail_on_nonzero tc =
+  let first = draw ~loc:draw_location ~label:"first" tc (integers ()) in
+  ignore (draw ~loc:draw_location ~label:"second" tc (integers ()) : int);
+  if first <> 0 then raise Exit
+;;
+
 let test_minimal_failure () =
-  let final, _, _ = observe_failing_run () in
+  let final, _, attempts = observe_failing_run ~property:fail_on_nonzero () in
   check "failed" (final.status = Failed && final.metadata.phase = None);
-  Alcotest.(check string) "origin" "minimal failing test case" final.how_generated;
-  check_draws final [ "number" ];
-  check_argument final "number" (String "10");
-  check "traceback" (contains (Option.get final.metadata.traceback) "Exit")
+  check_draws final [ "first"; "second" ];
+  check_argument final "first" (String "1");
+  check_argument final "second" (String "0");
+  Alcotest.(check string)
+    "minimal example"
+    "first @ example.ml:7 = 1\nsecond @ example.ml:7 = 0"
+    final.representation;
+  let traceback = Option.get final.metadata.traceback in
+  check "exception in traceback" (contains traceback "Exit");
+  check "failing function in traceback" (contains traceback "fail_on_nonzero");
+  let failures = List.rev attempts |> List.filter (fun case -> case.status = Failed) in
+  check_draws (List.hd failures) [ "first"; "second" ]
 ;;
 
 let test_notes_during_shrinking () =
@@ -663,19 +800,36 @@ let test_notes_during_shrinking () =
 
 let test_failure_reproduction_blobs () =
   let final, _, attempts = observe_failing_run () in
+  let failures = List.filter (fun case -> case.status = Failed) attempts in
+  check "failing search attempts" (failures <> []);
   List.iter
     (fun (case : Observation.test_case) ->
        check "property" (case.property = "fails");
        check "no extra features" (case.features = [] && case.coverage = None);
-       if case.status = Failed
-       then (
-         check "exception" (contains case.status_reason "Exit");
-         check "reproduction blob" (Option.get case.metadata.reproduction_blob <> "")))
-    (final :: attempts)
+       check "exception" (contains case.status_reason "Exit");
+       let blob = Option.get case.metadata.reproduction_blob in
+       let replayed = ref None in
+       let replay tc =
+         let number = draw tc small_integer in
+         replayed := Some number;
+         if number >= 10 then raise Exit
+       in
+       Alcotest.check_raises "reproduced failure" Exit (fun () ->
+         run_hegel_test ~settings:(settings ()) ~failure_blobs:[ blob ] replay);
+       check_argument case "number" (String (string_of_int (Option.get !replayed))))
+    (final :: failures)
 ;;
 
 let test_generation_and_shrink_timings () =
-  let _, _, attempts = observe_failing_run () in
+  let _, summary, attempts = observe_failing_run () in
+  let breakdowns =
+    String.split_on_char '\n' summary.content
+    |> List.filter (fun line -> contains line "in data generation")
+  in
+  Alcotest.(check int) "generate and shrink breakdowns" 2 (List.length breakdowns);
+  check
+    "shrink observed"
+    (List.exists (fun case -> case.metadata.phase = Some Shrink) attempts);
   check
     "generation observed"
     (List.exists (fun case -> case.metadata.phase = Some Generate) attempts);
@@ -701,60 +855,97 @@ let test_accepted_shrink () =
   let accepted case = (Option.get case.metadata.shrink).accepted = Some true in
   match List.find_opt accepted shrinks_newest_first with
   | Some case ->
+    check "minimal arguments" (case.arguments = [ "number", String "10" ]);
+    check "minimal notes" (case.metadata.notes = [ "first"; "noted 10" ]);
     check "last accepted arguments" (case.arguments = final.arguments);
     check "last accepted notes" (case.metadata.notes = final.metadata.notes)
   | None -> Alcotest.fail "no accepted shrink"
 ;;
 
 module Machine = struct
-  type state = unit
+  type state = (string * int) list ref
 
-  let step tc () =
-    ignore (draw ~loc:draw_location ~label:"shown" tc always_one : int);
-    ignore (draw_silent_named ~name:"silent" tc always_true : bool)
+  let amount = integers ~min_value:1 ~max_value:5 ()
+
+  let increment tc steps =
+    let value = draw ~loc:draw_location ~label:"amount" tc amount in
+    steps := ("increment", value) :: !steps
   ;;
 
-  let rules = [ Stateful.Rule.create ~name:"step" ~step () ]
-  let invariants = [ Stateful.Invariant.create ~name:"ok" ~inv:(fun _ () -> ()) () ]
+  let decrement tc steps =
+    let value = draw_silent_named ~name:"amount" tc amount in
+    steps := ("decrement", value) :: !steps
+  ;;
+
+  let rules =
+    [ Stateful.Rule.create ~name:"increment" ~step:increment ()
+    ; Stateful.Rule.create ~name:"decrement" ~step:decrement ()
+    ]
+  ;;
+
+  let limits _ steps = assert (List.length !steps <= 5)
+  let invariants = [ Stateful.Invariant.create ~name:"limits" ~inv:limits () ]
 end
 
 let observe_state_machine () =
-  let settings = { (settings ()) with test_cases = 10; verbosity = Verbose } in
-  let body tc = Stateful.run tc (module Machine) ~init:() ~step_count:3 in
-  let observed_cases = ref [] in
+  let settings = { (settings ()) with test_cases = 20; verbosity = Verbose } in
+  let histories = ref [] in
+  let body tc =
+    let steps = ref [] in
+    Stateful.run tc (module Machine) ~init:steps ~step_count:5;
+    histories := List.rev !steps :: !histories
+  in
+  let cases = ref [] in
   let output =
     Test_helpers.with_captured_stderr (fun () ->
-      observed_cases := cases_only (observe_run ~settings body))
+      cases := cases_only (observe_run ~settings body))
   in
-  let passed = List.filter (fun case -> case.status = Passed) !observed_cases in
-  check "passed cases" (passed <> []);
-  passed, output
+  let passed = List.filter (fun case -> case.status = Passed) !cases in
+  Alcotest.(check int) "all cases observed" settings.test_cases (List.length passed);
+  List.combine passed (List.rev !histories), output
+;;
+
+let check_step case index (rule, amount) =
+  let key = if index = 0 then "amount" else "amount_" ^ string_of_int (index + 1) in
+  check_argument case key (String (string_of_int amount));
+  let heading = Printf.sprintf "Step %d: %s" (index + 1) rule in
+  if rule = "increment"
+  then Printf.sprintf "%s\n  amount @ example.ml:7 = %d" heading amount
+  else heading
 ;;
 
 let test_stateful_representation () =
-  let observed_cases, output = observe_state_machine () in
+  let cases, output = observe_state_machine () in
   List.iter
-    (fun case ->
-       check "step heading" (contains case.representation "Step 1: step");
-       check "visible draw" (contains case.representation "shown @ example.ml:7 = 1");
-       check "silent draw" (not (contains case.representation "silent"));
-       check "verbose output" (contains output case.representation);
-       check_argument case "shown" (String "1");
-       check_argument case "silent" (String "true"))
-    observed_cases
+    (fun (case, steps) ->
+       Alcotest.(check int)
+         "one argument per step"
+         (List.length steps)
+         (List.length case.arguments);
+       let expected = List.mapi (check_step case) steps |> String.concat "\n" in
+       Alcotest.(check string)
+         "only visible draws are printed"
+         expected
+         case.representation;
+       check "verbose output" (contains output case.representation))
+    cases
 ;;
 
 let test_rule_and_invariant_timings () =
-  let observed_cases, _ = observe_state_machine () in
-  let expected =
-    [ "generate:rule:step"
-    ; "execute:rule:step"
-    ; "execute:invariant:ok"
-    ; "execute:test"
-    ; "overall:gc"
-    ]
-  in
-  List.iter (fun case -> check_keys "rule timings" expected case.timing) observed_cases
+  let cases, _ = observe_state_machine () in
+  let rules steps = List.map fst steps |> List.sort_uniq String.compare in
+  check
+    "both rules in one case"
+    (List.exists (fun (_, steps) -> List.length (rules steps) = 2) cases);
+  let timings rule = [ "generate:rule:" ^ rule; "execute:rule:" ^ rule ] in
+  List.iter
+    (fun (case, steps) ->
+       let expected =
+         [ "execute:invariant:limits"; "execute:test"; "overall:gc" ]
+         @ List.concat_map timings (rules steps)
+       in
+       check_keys "timings for executed rules" expected case.timing)
+    cases
 ;;
 
 let test_initial_invariant_failure () =
@@ -762,14 +953,14 @@ let test_initial_invariant_failure () =
     include Machine
 
     let invariants =
-      [ Stateful.Invariant.create ~name:"initial" ~inv:(fun _ () -> raise Exit) () ]
+      [ Stateful.Invariant.create ~name:"initial" ~inv:(fun _ _ -> raise Exit) () ]
     ;;
   end
   in
   let records =
     collect_observations (fun () ->
       Alcotest.check_raises "initial invariant" Exit (fun () ->
-        run (fun tc -> Stateful.run tc (module Failing_machine) ~init:())))
+        run (fun tc -> Stateful.run tc (module Failing_machine) ~init:(ref []))))
   in
   match records with
   | Test_case case :: _ ->
@@ -851,6 +1042,12 @@ let tests =
       , test_argument_encoding (Temporal.zones ~names:[ "UTC" ] ()) (String "UTC") )
     ; ( "text argument uses the custom printer"
       , test_argument_encoding custom_text (String "custom") )
+    ; ( "nonfinite floats are strings"
+      , test_argument_encoding
+          (with_printer
+             Sexplib0.Sexp_conv.(sexp_of_list sexp_of_float)
+             (just [ nan; infinity; neg_infinity ]))
+          (List [ String "NAN"; String "INF"; String "-INF" ]) )
     ; "optional arguments distinguish None and Some", test_optional_argument
     ; "composite draws record only the outer value", test_composite_argument
     ; "invalid UTF-8 bytes are escaped", test_invalid_utf8_argument
@@ -859,6 +1056,7 @@ let tests =
     ; "draws and notes keep their order", test_draw_and_note_order
     ; "debug output prints each note once", test_debug_note_output
     ; "draw time excludes garbage collection", test_gc_excluded_from_draw_time
+    ; "GC inside a finalizer counts once", test_gc_inside_finalizer
     ; "nested silent draws record the outer value", test_nested_silent_draws
     ; "printer exceptions propagate", test_printer_exception_propagates
     ; "silent printer only runs when observed", test_silent_draw_printer_calls
@@ -868,10 +1066,13 @@ let tests =
     ; "removal preserves pending callbacks", test_removal_during_delivery
     ; "domains receive their own observations", test_cross_domain_delivery
     ; "local observers ignore other threads", test_thread_local_delivery
+    ; "filters retry three times per case", test_filter_attempts
     ; ( "filter rejection points to the draw"
       , test_filter_rejection_location (fun _ -> always_one) )
     ; ( "nested filter rejection points to the draw"
       , test_filter_rejection_location (fun _ -> filter (fun _ -> true) always_one) )
+    ; ( "mapped sample rejection points to the draw"
+      , test_filter_rejection_location (fun _ -> map Fun.id (sampled_from [ 0; 1; 2 ])) )
     ; ( "consuming pool rejection points to the draw"
       , test_filter_rejection_location consuming_pool_draw )
     ; "assume inside map reports its own location", test_assume_in_map

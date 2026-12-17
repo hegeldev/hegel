@@ -221,6 +221,33 @@ let test_hegel_toml_config () =
         (Unix.Exit_or_signal.to_string_hum status))
 ;;
 
+let literal_paths = [ ""; "true"; "false"; "1"; "0"; "default"; "disabled" ]
+
+let test_observability_literal_paths () =
+  Test_helpers.with_temp_tree ~prefix:"hegel-observe-" ~f:(fun root ->
+    let original = Stdlib.Sys.getcwd () in
+    Exn.protect
+      ~finally:(fun () -> Stdlib.Sys.chdir original)
+      ~f:(fun () ->
+        Stdlib.Sys.chdir root;
+        List.iter literal_paths ~f:(fun path ->
+          let settings =
+            { (Settings.create ~test_cases:1 ()) with
+              database = Disabled
+            ; observability = Path path
+            }
+          in
+          run_hegel_test ~settings (fun tc -> ignore (draw tc (booleans ()) : bool));
+          let directory = Filename.concat root path in
+          let records =
+            Test_observation_files.saved_records directory "_testcases.jsonl"
+          in
+          Alcotest.(check int)
+            (Printf.sprintf "directory %S" path)
+            1
+            (List.length records))))
+;;
+
 let test_observability_paths () =
   let base = Settings.from_profile "base" in
   Alcotest.(check bool) "disabled" true (Poly.equal base.observability Disabled);
@@ -228,7 +255,7 @@ let test_observability_paths () =
     "default phases"
     true
     (Poly.equal base.observability_phases [ Generate; Target ]);
-  List.iteri [ ""; "true"; "false"; "1"; "0"; "default"; "disabled" ] ~f:(fun i path ->
+  List.iteri literal_paths ~f:(fun i path ->
     let profile = "observability_path_" ^ Int.to_string i in
     Settings.register_profile profile { base with observability = Path path };
     Alcotest.(check bool)
@@ -707,6 +734,10 @@ let tests =
   ; Alcotest.test_case "set_default_profile" `Quick test_set_default_profile
   ; Alcotest.test_case "hegel.toml via HEGEL_CONFIG" `Quick test_hegel_toml_config
   ; Alcotest.test_case "observability paths" `Quick test_observability_paths
+  ; Alcotest.test_case
+      "literal observation directories"
+      `Quick
+      test_observability_literal_paths
   ; Alcotest.test_case "observability environment" `Quick test_observability_env
   ; Alcotest.test_case "Settings.create" `Quick test_settings_create
   ; Alcotest.test_case "health_check_to_string" `Quick test_health_check_to_string

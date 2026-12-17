@@ -187,9 +187,20 @@ module Observation : sig
       Hegel reports time spent running the test body under [execute:test] and
       drawing each argument under [generate:<argname>].
 
-      [overall:gc] records the time the test thread spent in minor collections
-      and major GC slices. Draws, rules and invariants exclude GC time on the
-      thread running them.
+      [overall:gc] records time spent in minor collections, major GC slices
+      and finalizers on the test thread. A collection triggered by a finalizer
+      counts only once. Draws, rules and invariants exclude the GC time
+      on the thread running them.
+
+      GC timing is approximate. Heap compaction and some time spent waiting
+      for other domains during stop-the-world pauses can still appear in draw
+      and execution times. [overall:gc] currently omits GC work on concurrent
+      state machine workers.
+
+      {b Warning.} If an exception escapes a finalizer, the OCaml runtime can
+      skip the hook that ends finalizer timing. Hegel can then stop recording
+      GC time on that thread, even for subsequent tests. Handle exceptions
+      inside the finalizer to keep GC timings accurate.
 
       For state machines, [generate:rule:<name>] measures time spent selecting a
       rule and drawing its arguments. [execute:rule:<name>] measures time spent

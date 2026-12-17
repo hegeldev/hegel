@@ -172,8 +172,8 @@ value hegel_ocaml_call_handle_byte(value fn, value ctx, value handle) {
                                           Nativeint_val(handle)));
 }
 
-/* GC hooks run inside the collector and cannot allocate or enter OCaml.
-   Count nested collections once, on the thread that did the work. */
+/* Timing hooks cannot allocate or enter OCaml. Count nested work (such as a
+   collection triggered by a finalizer) once, on the thread that did it. */
 static _Thread_local unsigned gc_depth;
 static _Thread_local uint64_t gc_started, gc_elapsed;
 
@@ -210,6 +210,8 @@ GC_HOOK(minor_gc_begin, gc_begin)
 GC_HOOK(minor_gc_end, gc_end)
 GC_HOOK(major_slice_begin, gc_begin)
 GC_HOOK(major_slice_end, gc_end)
+GC_HOOK(finalise_begin, gc_begin)
+GC_HOOK(finalise_end, gc_end)
 #undef GC_HOOK
 
 static void install_gc_hook(_Atomic caml_timing_hook *slot,
@@ -226,8 +228,10 @@ value hegel_ocaml_install_gc_hooks(value unit) {
 #define INSTALL(name) install_gc_hook(&caml_##name##_hook, &previous_##name, name)
   INSTALL(minor_gc_end);
   INSTALL(major_slice_end);
+  INSTALL(finalise_end);
   INSTALL(minor_gc_begin);
   INSTALL(major_slice_begin);
+  INSTALL(finalise_begin);
 #undef INSTALL
   return Val_unit;
 }
