@@ -737,15 +737,16 @@ def test_concurrent_rules_may_reject_and_use_pools():
 
         def __init__(self, tc):
             self.pool = ConcurrentPool(tc)
+            assert self.pool.is_empty
             self.pool.add(0, tc)
+            assert not self.pool.is_empty
+            assert len(self.pool) == 1
 
         @hegel.rule()
         def add(self, tc):
             x = tc.draw(gs.integers())
             tc.assume(x % 3 != 0)
             self.pool.add(x, tc)
-            assert not self.pool.is_empty
-            assert len(self.pool) >= 1
             assert repr(self.pool).startswith("ConcurrentPool(")
 
         @hegel.rule()
