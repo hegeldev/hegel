@@ -182,7 +182,13 @@ pub(super) fn exists(path: &str) -> bool {
     rustix::fs::stat(path).is_ok()
 }
 
-/// An inotify watch for files in one directory being written or appearing.
+pub(super) fn modified_at_epoch(path: &str) -> Result<bool, Error> {
+    let stat = rustix::fs::stat(path)?;
+    Ok(stat.st_mtime == 0 && stat.st_mtime_nsec == 0)
+}
+
+/// An inotify watch for files in one directory being written, having their
+/// metadata changed or appearing.
 #[cfg(target_os = "linux")]
 pub(super) struct DirWatch {
     fd: rustix::fd::OwnedFd,
@@ -193,7 +199,10 @@ impl DirWatch {
     pub(super) fn new(dir: &str) -> Result<DirWatch, Error> {
         use rustix::fs::inotify::{CreateFlags, WatchFlags, add_watch, init};
         let fd = init(CreateFlags::CLOEXEC)?;
-        let flags = WatchFlags::CLOSE_WRITE | WatchFlags::CREATE | WatchFlags::MOVED_TO;
+        let flags = WatchFlags::CLOSE_WRITE
+            | WatchFlags::ATTRIB
+            | WatchFlags::CREATE
+            | WatchFlags::MOVED_TO;
         add_watch(&fd, dir, flags)?;
         Ok(DirWatch { fd })
     }
@@ -235,7 +244,8 @@ impl DirWatch {
     }
 }
 
-/// Whether `event` is one of `names` being written or appearing, or the
+/// Whether `event` is one of `names` being written, having its metadata
+/// changed or appearing, or the
 /// kernel reporting that its queue overflowed and dropped events, which
 /// may have included one.
 #[cfg(target_os = "linux")]
@@ -244,7 +254,8 @@ fn watched_event(event: rustix::fs::inotify::Event<'_>, names: &[&str]) -> bool 
     let named = event
         .file_name()
         .is_some_and(|file| names.iter().any(|name| file.to_bytes() == name.as_bytes()));
-    let written = ReadFlags::CLOSE_WRITE | ReadFlags::CREATE | ReadFlags::MOVED_TO;
+    let written =
+        ReadFlags::CLOSE_WRITE | ReadFlags::ATTRIB | ReadFlags::CREATE | ReadFlags::MOVED_TO;
     event.events().contains(ReadFlags::QUEUE_OVERFLOW)
         || (named && event.events().intersects(written))
 }

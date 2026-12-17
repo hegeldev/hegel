@@ -5270,11 +5270,12 @@ pub unsafe extern "C" fn hegel_state_machine_add_hook(
 /// - The first call starts watching `/opt/antithesis/rollouts` for
 ///   rollouts.
 /// - After the last run setup callback, the call reports setup complete to
-///   Antithesis and blocks until Antithesis starts the first rollout: it
-///   creates `/opt/antithesis/rollouts/first` (or, on releases before
-///   that file, first touches `/opt/antithesis/rollouts/new`). When `first`
-///   already exists, as for a process started after the snapshot, it does
-///   not block.
+///   Antithesis and blocks until Antithesis starts the first rollout:
+///   Antithesis sets the modification time of
+///   `/opt/antithesis/rollouts/new` to 0 at boot and touches the file at
+///   the start of every rollout, so the call blocks while that time is 0.
+///   A process started after the snapshot finds it already touched and
+///   does not block.
 ///   Release any runtime lock (Python's GIL, OCaml's domain lock) around
 ///   it.
 /// - Fault injection is paused from the call that hands out the first

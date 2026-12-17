@@ -135,10 +135,18 @@ pub mod fs {
     pub fn exists(path: &str) -> bool {
         imp::exists(path)
     }
+
+    /// Whether the modification time of the file at `path` is the Unix
+    /// epoch.
+    #[cfg(unix)]
+    pub fn modified_at_epoch(path: &str) -> Result<bool, Error> {
+        imp::modified_at_epoch(path)
+    }
 }
 
 /// A watch on one directory for its files being written (closed after a
-/// write, such as by `touch`) or appearing (created or moved in). Linux
+/// write, such as by `touch`), having their metadata changed (such as
+/// their modification time) or appearing (created or moved in). Linux
 /// only: elsewhere [`DirWatch::new`] fails.
 pub struct DirWatch {
     #[cfg(target_os = "linux")]
@@ -162,7 +170,7 @@ impl DirWatch {
     }
 
     /// Block until one of the files `names` in the directory has been
-    /// written or has appeared since the last call, or the kernel's event
+    /// written, had its metadata changed or has appeared since the last call, or the kernel's event
     /// queue overflowed. Every queued event is consumed.
     #[cfg(target_os = "linux")]
     pub fn wait(&self, names: &[&str]) -> Result<(), Error> {
@@ -176,8 +184,8 @@ impl DirWatch {
         Err(Error)
     }
 
-    /// Whether the file `name` has been written or has appeared since the
-    /// last call, or the kernel's event queue overflowed, without blocking.
+    /// Whether the file `name` has been written, had its metadata changed
+    /// or has appeared since the last call, or the kernel's event queue overflowed, without blocking.
     #[cfg(target_os = "linux")]
     pub fn drain(&self, name: &str) -> Result<bool, Error> {
         self.inner.drain(name)

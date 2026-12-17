@@ -303,14 +303,10 @@ fn check_antithesis_output_dir(output_dir: &str) -> Result<(), RunError> {
 const ROLLOUTS_DIR: &str = "/opt/antithesis/rollouts";
 
 /// The file in [`ROLLOUTS_DIR`] that Antithesis touches (opens for
-/// writing and closes) at the start of every rollout.
+/// writing, sets its modification time and closes) at the start of every
+/// rollout. Antithesis sets its modification time to 0 at boot, so a
+/// later one means the setup complete snapshot has been taken.
 const ROLLOUT_FILE: &str = "new";
-
-/// The file in [`ROLLOUTS_DIR`] that Antithesis creates, once, when it has
-/// taken the setup complete snapshot and starts the first rollout. Older
-/// releases do not create it, so the first touch of [`ROLLOUT_FILE`] also
-/// counts.
-const FIRST_ROLLOUT_FILE: &str = "first";
 
 /// The first Antithesis release that provides [`ROLLOUTS_DIR`].
 const ROLLOUTS_MIN_ANTITHESIS_VERSION: &str = "69.2";
@@ -343,13 +339,15 @@ struct RolloutState {
     generation: u64,
 }
 
-/// Whether Antithesis has created [`FIRST_ROLLOUT_FILE`] in `dir`.
-#[cfg(not(target_family = "wasm"))]
+/// Whether Antithesis has started the first rollout: it has touched
+/// [`ROLLOUT_FILE`] in `dir` since setting its modification time to 0 at
+/// boot.
+#[cfg(unix)]
 fn first_rollout_started(dir: &str) -> bool {
-    crate::sys::fs::exists(&format!("{dir}/{FIRST_ROLLOUT_FILE}"))
+    crate::sys::fs::modified_at_epoch(&format!("{dir}/{ROLLOUT_FILE}")) == Ok(false)
 }
 
-#[cfg(target_family = "wasm")]
+#[cfg(not(unix))]
 fn first_rollout_started(_dir: &str) -> bool {
     false
 }
@@ -372,10 +370,9 @@ impl Rollouts {
     }
 
     /// Block until the first rollout, unless one has already been seen or
-    /// nothing is watching. Antithesis creating [`FIRST_ROLLOUT_FILE`] ends
-    /// the wait, as does, on older releases, its first touch of
-    /// [`ROLLOUT_FILE`]. When the file already exists, as for a process
-    /// started after the snapshot, there is no wait.
+    /// nothing is watching: until [`ROLLOUT_FILE`] exists with a
+    /// modification time other than 0. A process started after the
+    /// snapshot finds it so and does not wait.
     fn wait_for_first(&self) -> Result<(), String> {
         let mut state = self.state.lock();
         if state.generation > 0 {
@@ -384,9 +381,9 @@ impl Rollouts {
         let Some(watch) = &state.watch else {
             return Ok(());
         };
-        if !first_rollout_started(&state.dir) {
+        while !first_rollout_started(&state.dir) {
             watch
-                .wait(&[FIRST_ROLLOUT_FILE, ROLLOUT_FILE])
+                .wait(&[ROLLOUT_FILE])
                 .map_err(watch_failed(&state.dir))?;
         }
         state.generation += 1;
@@ -503,8 +500,8 @@ impl Lifecycle {
 
     /// Block until the first rollout starts, when [`Lifecycle::prepare`]
     /// started watching for one and none has been seen yet: until
-    /// Antithesis creates `rollouts/first`, or on older releases first
-    /// touches `rollouts/new`. No wait when `first` already exists.
+    /// `rollouts/new` has a modification time other than the 0 Antithesis
+    /// gives it at boot. No wait when it already has one.
     pub(crate) fn wait_for_first_rollout(&self) -> Result<(), String> {
         self.rollouts.wait_for_first()
     }

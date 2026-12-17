@@ -359,14 +359,30 @@ fn lifecycle_in(output_dir: Option<&str>, rollouts_dir: &str) -> Lifecycle {
     Lifecycle::from_env(env, rollouts_dir, Arc::new(Rollouts::default()))
 }
 
-/// Open `path` for writing and close it, as Antithesis's touch does.
+/// Open `path` for writing, set its modification time to `modified` and
+/// close it, as Antithesis's touch does.
 #[cfg(target_os = "linux")]
-fn touch(path: &std::path::Path) {
+fn touch_at(path: &std::path::Path, modified: std::time::SystemTime) {
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
+        .unwrap()
+        .set_modified(modified)
         .unwrap();
+}
+
+/// Touch `path` as Antithesis does at the start of a rollout.
+#[cfg(target_os = "linux")]
+fn touch(path: &std::path::Path) {
+    touch_at(path, std::time::SystemTime::now());
+}
+
+/// Touch `path` as Antithesis does at boot, setting its modification
+/// time to 0.
+#[cfg(target_os = "linux")]
+fn touch_at_boot(path: &std::path::Path) {
+    touch_at(path, std::time::UNIX_EPOCH);
 }
 
 #[test]
@@ -438,11 +454,11 @@ fn a_directory_that_cannot_be_watched_is_an_error() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn on_older_releases_the_first_touch_ends_the_wait_and_later_ones_queue_a_rerandomize() {
+fn the_first_touch_after_boot_ends_the_wait_and_later_ones_queue_a_rerandomize() {
     let output = tempfile::TempDir::new().unwrap();
     let rollouts = tempfile::TempDir::new().unwrap();
     let file = rollouts.path().join(ROLLOUT_FILE);
-    touch(&file);
+    touch_at_boot(&file);
     let mut lifecycle = lifecycle_in(
         Some(output.path().to_str().unwrap()),
         rollouts.path().to_str().unwrap(),
@@ -451,17 +467,19 @@ fn on_older_releases_the_first_touch_ends_the_wait_and_later_ones_queue_a_rerand
     lifecycle.prepare(true).unwrap();
     assert!(!lifecycle.take_rerandomize());
 
-    let toucher = {
+    let antithesis = {
         let file = file.clone();
         std::thread::spawn(move || {
             std::fs::read(&file).unwrap();
             touch(&file.with_file_name("other"));
             std::thread::sleep(std::time::Duration::from_millis(50));
+            touch_at_boot(&file);
+            std::thread::sleep(std::time::Duration::from_millis(50));
             touch(&file);
         })
     };
     lifecycle.wait_for_first_rollout().unwrap();
-    toucher.join().unwrap();
+    antithesis.join().unwrap();
     assert!(lifecycle.take_rerandomize());
     assert!(!lifecycle.take_rerandomize());
 
@@ -512,19 +530,18 @@ fn a_machine_never_waits_behind_a_thread_holding_the_rollouts() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn creating_the_first_rollout_file_ends_the_wait() {
+fn creating_a_missing_rollout_file_ends_the_wait() {
     let output = tempfile::TempDir::new().unwrap();
     let rollouts = tempfile::TempDir::new().unwrap();
-    touch(&rollouts.path().join(ROLLOUT_FILE));
     let mut lifecycle = lifecycle_in(
         Some(output.path().to_str().unwrap()),
         rollouts.path().to_str().unwrap(),
     );
     lifecycle.prepare(true).unwrap();
-    let first = rollouts.path().join(FIRST_ROLLOUT_FILE);
+    let file = rollouts.path().join(ROLLOUT_FILE);
     let antithesis = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(50));
-        std::fs::write(&first, b"").unwrap();
+        std::fs::write(&file, b"").unwrap();
     });
     lifecycle.wait_for_first_rollout().unwrap();
     antithesis.join().unwrap();
@@ -534,10 +551,10 @@ fn creating_the_first_rollout_file_ends_the_wait() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn an_existing_first_rollout_file_means_no_wait() {
+fn a_rollout_file_touched_since_boot_means_no_wait() {
     let output = tempfile::TempDir::new().unwrap();
     let rollouts = tempfile::TempDir::new().unwrap();
-    touch(&rollouts.path().join(FIRST_ROLLOUT_FILE));
+    touch(&rollouts.path().join(ROLLOUT_FILE));
     let mut lifecycle = lifecycle_in(
         Some(output.path().to_str().unwrap()),
         rollouts.path().to_str().unwrap(),
