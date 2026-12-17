@@ -494,7 +494,7 @@ let test_case_without_draws () =
 ;;
 
 let collect_all_threads run =
-  let observations : (int64 * Observation.t) list Atomic.t = Atomic.make [] in
+  let observations : (int * Observation.t) list Atomic.t = Atomic.make [] in
   let rec record thread_id observation =
     let previous = Atomic.get observations in
     if
@@ -509,24 +509,22 @@ let collect_all_threads run =
   result, List.rev (Atomic.get observations)
 ;;
 
-external current_thread_id : unit -> int64 = "hegel_test_thread_id"
-
 let test_thread_local_delivery () =
-  let parent_id = current_thread_id () in
-  let worker_id = ref 0L in
-  let worker () =
-    worker_id := current_thread_id ();
-    run ~database_key:"worker" draw_integer
-  in
+  let parent_id = Thread.id (Thread.self ()) in
+  let worker_id = ref 0 in
   let local_records, all_records =
     collect_all_threads (fun () ->
       collect_observations (fun () ->
-        Thread.join (Thread.create worker ());
+        let worker =
+          Thread.create (fun () -> run ~database_key:"worker" draw_integer) ()
+        in
+        worker_id := Thread.id worker;
+        Thread.join worker;
         run ~database_key:"parent" draw_integer))
   in
   let case, summary = case_and_summary local_records in
   check "parent records only" (case.property = "parent" && summary.property = "parent");
-  Alcotest.(check (list int64))
+  Alcotest.(check (list int))
     "producing threads"
     [ !worker_id; !worker_id; parent_id; parent_id ]
     (List.map fst all_records)
@@ -588,7 +586,7 @@ let check_delivery all_records count (property, local_records) =
   check "local ownership" (List.for_all belongs local_records);
   let global = List.filter (fun (_, record) -> belongs record) all_records in
   check "same records in order" (List.map snd global = local_records);
-  match List.sort_uniq Int64.compare (List.map fst global) with
+  match List.sort_uniq Int.compare (List.map fst global) with
   | [ thread ] -> thread
   | _ -> Alcotest.fail "expected a single producer for each property"
 ;;
@@ -617,7 +615,7 @@ let test_cross_domain_delivery () =
     (workers * (test_cases + 1))
     (List.length global);
   let producers =
-    List.map (check_delivery global test_cases) local |> List.sort_uniq Int64.compare
+    List.map (check_delivery global test_cases) local |> List.sort_uniq Int.compare
   in
   Alcotest.(check int) "distinct producers" workers (List.length producers)
 ;;

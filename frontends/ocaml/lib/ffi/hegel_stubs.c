@@ -291,7 +291,6 @@ typedef struct listener {
 typedef struct delivery {
   struct delivery *next;
   listener *owner;
-  uint64_t thread;
   size_t len;
   char data[];
 } delivery;
@@ -328,6 +327,7 @@ static void release_observer(void *data) {
 }
 
 static void enqueue_observation(void *data, hegel_string_t record, uint64_t thread) {
+  (void)thread;
   delivery *d = malloc(sizeof(*d) + record.len);
   if (d == NULL) {
     queue_oom = true;
@@ -336,7 +336,6 @@ static void enqueue_observation(void *data, hegel_string_t record, uint64_t thre
   d->next = NULL;
   d->owner = data;
   atomic_fetch_add(&d->owner->refs, 1);
-  d->thread = thread;
   d->len = record.len;
   memcpy(d->data, record.data, record.len);
   if (tail) tail->next = d;
@@ -346,17 +345,16 @@ static void enqueue_observation(void *data, hegel_string_t record, uint64_t thre
 
 value hegel_ocaml_drain_observers(value unit) {
   CAMLparam1(unit);
-  CAMLlocal3(callback, line, thread);
+  CAMLlocal2(callback, line);
   while (head) {
     delivery *d = head;
     head = d->next;
     if (!head) tail = NULL;
     line = caml_alloc_initialized_string(d->len, d->data);
-    thread = caml_copy_int64(d->thread);
     callback = d->owner->callback;
     release_observer(d->owner);
     free(d);
-    (void)caml_callback2_exn(callback, thread, line);
+    (void)caml_callback_exn(callback, line);
   }
   while (retired) {
     listener *l = retired;

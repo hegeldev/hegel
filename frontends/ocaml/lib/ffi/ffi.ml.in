@@ -1671,7 +1671,7 @@ external stub_add_observer
   :  nativeint
   -> nativeint
   -> bool
-  -> (int64 -> string -> unit)
+  -> (string -> unit)
   -> nativeint
   = "hegel_ocaml_add_observer"
 

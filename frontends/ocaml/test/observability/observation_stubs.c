@@ -1,18 +1,10 @@
 #include <errno.h>
-#include <pthread.h>
-#include <stdint.h>
 #include <stdatomic.h>
 #include <time.h>
 
-#include <caml/alloc.h>
 #include <caml/fail.h>
 #include <caml/misc.h>
 #include <caml/mlvalues.h>
-
-CAMLprim value hegel_test_thread_id(value unit) {
-  (void)unit;
-  return caml_copy_int64((int64_t)(uintptr_t)pthread_self());
-}
 
 /* A raising finalizer skips the end hook and can terminate the test process
    on OxCaml. Reproduce the unmatched begin hook directly. */

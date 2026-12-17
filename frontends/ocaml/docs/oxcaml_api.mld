@@ -94,7 +94,7 @@ val observe
   @@ nonportable
 
 val observe_all_threads
-  :  f:(int64 -> Observation.t -> unit) @ portable
+  :  f:(int -> Observation.t -> unit) @ portable
   -> (unit -> 'a)
   -> 'a
   @@ nonportable

@@ -432,11 +432,7 @@ val non_gc_time : unit -> float
 (** Register for the duration of the thunk. The callback runs on the
     producing thread after libhegel returns. With [all_threads], the caller
     must supply a callback safe for concurrent use. *)
-val with_observer
-  :  all_threads:bool
-  -> callback:(int64 -> string -> unit)
-  -> (unit -> 'a)
-  -> 'a
+val with_observer : all_threads:bool -> callback:(string -> unit) -> (unit -> 'a) -> 'a
 
 (** [test_case_wants_output ctx tc] reports whether libhegel uses what [tc]
     prints: a verbose run streams it, and a case stamped for capture keeps it
