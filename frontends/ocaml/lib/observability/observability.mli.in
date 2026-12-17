@@ -89,32 +89,42 @@ module Observation : sig
       {2 Observability callbacks}
 
       Use {!Hegel.observe} to collect observations in OCaml without writing files.
+      Suppose you want to know how often Hegel tried numbers close to zero.
 
       {[
       open Hegel
 
-      let check_number tc =
-        let n = draw ~label:"n" tc (integers ()) in
-        event tc ~label:(if n < 0 then "negative" else "nonnegative")
+      let%hegel_test check_round_trip tc =
+        let number = draw tc (integers ()) in
+        assert (int_of_string (string_of_int number) = number)
+      [@@settings Settings.create ~test_cases:10 ~seed:42 ()]
       ;;
 
       let () =
-        let settings = Settings.create ~test_cases:1 () in
-        observe
-          ~f:(function
-            | Observation.Test_case { arguments; _ } ->
-              (match List.assoc "n" arguments with
-               | String n -> print_endline n
-               | _ -> ())
-            | Info { content; _ } -> print_endline content)
-          (fun () -> run_hegel_test ~settings check_number)
+        let numbers = ref [] in
+        let collect = function
+          | Observation.Test_case { arguments = [ "number", String number ]; _ } ->
+            numbers := int_of_string number :: !numbers
+          | Test_case _ | Info _ -> ()
+        in
+        observe ~f:collect check_round_trip;
+        let is_near_zero number = -10 <= number && number <= 10 in
+        let near_zero = List.filter is_near_zero !numbers in
+        Printf.printf "%d draws within 10 of zero: %s\n"
+          (List.length near_zero) (String.concat ", " (List.map string_of_int near_zero))
       ;;
       ]}
 
+      The PPX uses the binding name [number] as the argument key.
+      Here is an example output:
+
+      {v
+      2 draws within 10 of zero: 1, 0
+      v}
+
       The callback receives observations from the current thread. With
       {!Hegel.observe_all_threads}, it receives the thread ID and the observation
-      on the producing thread. Calls can overlap. Both functions remove the
-      callback when the scope returns or raises.
+      on the producing thread.
 
       {1 Data Format}
 

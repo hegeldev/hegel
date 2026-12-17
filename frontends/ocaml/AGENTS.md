@@ -186,6 +186,9 @@ lib/                         # Library source
                               #   (spawn_join_n), threads (the default) and, upstream
                               #   only (#ifndef OXCAML), the pooled domains
     concurrency_internal.*.in # Thread and domain pool implementation
+  observability/             # Observation records and callbacks
+    observability.ml/.mli.in      # Public types and observer registration
+    observability_internal.ml.in  # Per-case data collection and decoding
   jane/                      # Optional hegel.jane sublibrary ((optional) in dune).
     hegel_jane.ml/.mli.in    #   Core.Hashtbl hash_tables + pool helpers
     test/                    #   (.mli.in: cppo, the OxCaml portable default)
@@ -249,11 +252,12 @@ ppx/                         # PPX rewriters and derivers
                              # (one of the three is copied to ppx_compat.ml = ppx_hegel_compat lib)
 
 test/                        # Alcotest suites, grouped like lib/
-  dune                       # Builds test_hegel and test_lazy_load
+  dune                       # Builds test_hegel, test_lazy_load and test_observation_choices
   test_hegel.ml              # Top-level Alcotest runner
   test_helpers.ml            # Shared utilities and test-only Concurrency capabilities
   ffi/                       # Native library discovery and lazy loading
   generators/                # Generator families, temporal values and legacy dates
+  observability/             # Callback and file output, including the separate choices test
   runner/                    # Run lifecycle, configuration, cloning and the CLI
   stateful/                  # State machines and concurrency (cppo for upstream-only domains)
 

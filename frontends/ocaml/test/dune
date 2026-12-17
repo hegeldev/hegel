@@ -7,6 +7,7 @@
   test_hegel
   test_helpers
   test_client
+  test_observation
   test_cli
   test_clone
   test_concurrency
@@ -33,6 +34,14 @@
  (foreign_stubs
   (language c)
   (names unsetenv_stubs)))
+
+; The engine reads HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES once per process.
+
+(test
+ (name test_observation_choices)
+ (package hegel)
+ (modules test_observation_choices)
+ (libraries hegel alcotest unix))
 
 ; Runs on its own so nothing else in the process has loaded libhegel first.
 
