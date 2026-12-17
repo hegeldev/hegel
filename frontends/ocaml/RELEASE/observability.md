@@ -1,8 +1,21 @@
 RELEASE_TYPE: minor
 
 This release adds observability, which lets you analyze individual test cases
-after a run. Hegel records each observed case's arguments, outcome, events,
-and a breakdown of how long generation and execution took.
+during or after a run. Hegel records each observed case's arguments, outcome,
+events, and a breakdown of how long generation and execution took.
+
+Use `Hegel.observe` to receive test cases and run statistics on the current
+thread. `Hegel.observe_all_threads` also observes tests running on other
+threads and passes the producing thread's ID to the callback. Both work
+with file output disabled.
+
+```ocaml
+let print_cases run =
+  Hegel.observe run ~f:(function
+    | Hegel.Observation.Test_case case -> print_endline case.representation
+    | Hegel.Observation.Info _ -> ())
+;;
+```
 
 Set `observability = Default` or `HEGEL_OBSERVABILITY=default` to write these
 records and run statistics to JSON Lines files in `.hegel/observed/`. To write
