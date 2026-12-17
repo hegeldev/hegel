@@ -1,17 +1,21 @@
-# The OCaml frontend's weekly release. Every release of it is a pull request
-# to ocaml/opam-repository that a maintainer there reviews, so it is not
-# released on every push to main the way the other components are: its
-# release files (frontends/ocaml/RELEASE/<slug>.md, plus the libhegel.md a
-# libhegel release leaves there) stay on main, and each Monday this workflow
-# folds whatever is pending into one release, changelog entries and all. A
-# week with nothing pending releases nothing.
+# The weekly release, of the frontends that do not release on every push to
+# main (the `weekly` components of release.py): the OCaml frontend, whose
+# every release is a pull request to ocaml/opam-repository that a maintainer
+# there reviews, and the Java frontend, because Maven Central limits how many
+# releases and bytes an organization publishes in a month. Their release files
+# (frontends/<frontend>/RELEASE/<slug>.md, plus the libhegel.md a libhegel
+# release leaves there) stay on main, and each Monday this workflow folds
+# whatever is pending into one release of each, changelog entries and all. A
+# frontend with nothing pending is not released.
 #
-# A release is: the version bump, changelog and frontends/ocaml/<version> tag
-# (release.py), the opam source tarball attached to a GitHub release on that
+# The `release` job cuts the version bumps, changelogs and
+# frontends/<frontend>/<version> tags (release.py) in one commit. An OCaml
+# release is then the opam source tarball attached to a GitHub release on its
 # tag, the API reference at hegel.dev/ocaml, and the opam-repository pull
-# request (`opam publish`).
+# request (`opam publish`). A Java release is the three artifacts on Maven
+# Central and the source archive attached to a GitHub release on its tag.
 #
-# Run manually (Actions -> "ocaml release" -> Run workflow) it does the same
+# Run manually (Actions -> "weekly release" -> Run workflow) it does the same
 # out of schedule. Given the `frontends/ocaml/<version>` tag of an existing
 # release, it only opens the opam-repository pull request for that release.
 #
@@ -21,7 +25,10 @@
 #     account that should appear as the author of the opam-repository PR. opam
 #     publish forks ocaml/opam-repository under that account and opens the PR
 #     from the fork.
-name: ocaml release
+#   * The repository secrets `CENTRAL_TOKEN_USER` and `CENTRAL_TOKEN_PASS` (a
+#     Central Portal user token) and `GPG_PRIVATE_KEY` (the Hegel release
+#     signing key).
+name: weekly release
 
 on:
   schedule:
@@ -29,13 +36,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Only publish this existing release to opam-repository (e.g. frontends/ocaml/0.26.4). Leave empty to cut a release.
+        description: Only publish this existing OCaml release to opam-repository (e.g. frontends/ocaml/0.26.4). Leave empty to cut a release.
         required: false
 
 permissions: {}
 
 concurrency:
-  group: ocaml-release
+  group: weekly-release
   cancel-in-progress: false
 
 jobs:
@@ -48,7 +55,8 @@ jobs:
     permissions:
       contents: read
     outputs:
-      tag: ${{ steps.released.outputs.tag }}
+      ocaml_tag: ${{ steps.released.outputs.ocaml_tag }}
+      java_tag: ${{ steps.released.outputs.java_tag }}
     steps:
       - name: Generate app token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -68,8 +76,9 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           fetch-tags: true
 
-      # The tarball bundles the binaries of the libhegel version on main, so
-      # a libhegel release that is still building them finishes first. Leaves
+      # The opam tarball and the jars bundle the binaries of the libhegel
+      # version on main, so a libhegel release that is still building them
+      # finishes first. Leaves
       # the head of main checked out; release.py follows main if it moves again.
       - name: Wait for the libhegel release on main to be published
         env:
@@ -89,7 +98,7 @@ jobs:
           done
           exit 1
 
-      # `skip=true` when the OCaml frontend has no release file pending.
+      # `skip=true` when no weekly frontend has a release file pending.
       - name: Check for release files
         id: check
         run: python .github/scripts/release.py pending --weekly
@@ -101,17 +110,22 @@ jobs:
           HEGEL_RELEASE_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: python .github/scripts/release.py release --weekly
 
-      - name: Capture the released tag
+      # An empty tag means that frontend had nothing pending.
+      - name: Capture the released tags
         id: released
         if: steps.check.outputs.skip != 'true'
         run: |
           set -euo pipefail
-          tag=$(git tag --points-at HEAD --list 'frontends/ocaml/*')
-          if [ -z "$tag" ]; then
-            echo "release.py left no frontends/ocaml tag on the release commit" >&2
+          ocaml_tag=$(git tag --points-at HEAD --list 'frontends/ocaml/*')
+          java_tag=$(git tag --points-at HEAD --list 'frontends/java/*')
+          if [ -z "$ocaml_tag$java_tag" ]; then
+            echo "release.py left no release tag on the release commit" >&2
             exit 1
           fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          {
+            echo "ocaml_tag=$ocaml_tag"
+            echo "java_tag=$java_tag"
+          } >> "$GITHUB_OUTPUT"
 
   # The opam source tarball: the frontends/ocaml subtree plus a `prebuilt/`
   # directory holding the Linux amd64/arm64 and macOS arm64 libhegel
@@ -123,14 +137,14 @@ jobs:
   # which is where opam-repository fetches it from.
   archive:
     name: archive
-    if: ${{ needs.release.outputs.tag != '' }}
+    if: ${{ needs.release.outputs.ocaml_tag != '' }}
     needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:
       contents: write
     env:
-      TAG: ${{ needs.release.outputs.tag }}
+      TAG: ${{ needs.release.outputs.ocaml_tag }}
       PREBUILT_ASSETS: libhegel-linux-amd64.so libhegel-linux-arm64.so libhegel-darwin-arm64.dylib
     steps:
       - name: Checkout release commit
@@ -138,7 +152,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: refs/tags/${{ needs.release.outputs.tag }}
+          ref: refs/tags/${{ needs.release.outputs.ocaml_tag }}
       # The release can land on a libhegel release commit that reached main
       # while it was being cut, whose binaries are still being built.
       - name: Wait for the libhegel release at the tag to be published
@@ -228,7 +242,7 @@ jobs:
   # (served at hegel.dev/ocaml).
   docs:
     name: docs
-    if: ${{ needs.release.outputs.tag != '' }}
+    if: ${{ needs.release.outputs.ocaml_tag != '' }}
     needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -249,7 +263,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: refs/tags/${{ needs.release.outputs.tag }}
+          ref: refs/tags/${{ needs.release.outputs.ocaml_tag }}
       - uses: $/.github/actions/install-tools
         with:
           tools: just
@@ -287,11 +301,11 @@ jobs:
     permissions:
       contents: read
     env:
-      TAG: ${{ inputs.tag || needs.release.outputs.tag }}
+      TAG: ${{ inputs.tag || needs.release.outputs.ocaml_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ inputs.tag || needs.release.outputs.tag }}
+          ref: refs/tags/${{ inputs.tag || needs.release.outputs.ocaml_tag }}
           persist-credentials: false
 
       - name: Install opam
@@ -348,3 +362,107 @@ jobs:
             --no-browser \
             --no-confirmation \
             "$ASSET_URL" .
+
+  # The Java frontend: the `dev.hegel:hegel-lowlevel`, `dev.hegel:hegel` and
+  # `dev.hegel:hegel-jna` artifacts, the two frontend jars each bundling every
+  # platform's libhegel shared library downloaded from the GitHub release of
+  # the engine version in libhegel/Cargo.toml. The artifacts are signed with
+  # the Hegel release key and uploaded to the Central Portal as one deployment
+  # (`.github/scripts/publish_java.py`).
+  java:
+    name: publish to Maven Central
+    if: ${{ needs.release.outputs.java_tag != '' }}
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: refs/tags/${{ needs.release.outputs.java_tag }}
+      # The release can land on a libhegel release commit that reached main
+      # while it was being cut, whose binaries are still being built.
+      - name: Wait for the libhegel release at the tag to be published
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version=$(grep '^version' libhegel/Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')
+          for _ in $(seq 90); do
+            draft=$(gh release view "libhegel/${version}" --json isDraft --jq .isDraft || echo missing)
+            if [ "$draft" = "false" ]; then
+              exit 0
+            fi
+            echo "libhegel/${version} is not published yet (isDraft: ${draft})"
+            sleep 60
+          done
+          exit 1
+      - name: Set up Java and signing
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "22"
+          cache: maven
+          # Templates ~/.m2/settings.xml with a <server id="central"> entry whose
+          # username/password read from the env vars of the same name at deploy time.
+          server-id: central
+          server-username: CENTRAL_TOKEN_USER
+          server-password: CENTRAL_TOKEN_PASS
+          # Imports the release key into the runner's keyring for the gpg plugin.
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+      # Maven 3.10 (on ubuntu-latest since 2026-10-05) writes maven-metadata-local.xml and
+      # _remote.repositories into central-publishing-maven-plugin's staging directory; the plugin
+      # bundles them and Central rejects the bundle ("Bundle has content that does NOT have a
+      # .pom file"). Pin 3.9.16 for the publish until the plugin copes with 3.10:
+      # https://github.com/mavenplugins/central-publishing-maven-plugin/issues/78
+      - name: Use Maven 3.9.16
+        run: |
+          version=3.9.16
+          curl -sSfL -o "$RUNNER_TEMP/maven.tar.gz" \
+            "https://repo1.maven.org/maven2/org/apache/maven/apache-maven/$version/apache-maven-$version-bin.tar.gz"
+          echo "831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6  $RUNNER_TEMP/maven.tar.gz" | sha512sum -c -
+          tar -xzf "$RUNNER_TEMP/maven.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/apache-maven-$version/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/apache-maven-$version/bin/mvn" -v
+      - name: Publish to Maven Central
+        env:
+          CENTRAL_TOKEN_USER: ${{ secrets.CENTRAL_TOKEN_USER }}
+          CENTRAL_TOKEN_PASS: ${{ secrets.CENTRAL_TOKEN_PASS }}
+          # Fingerprint of the Hegel release signing key (public). Pins which key signs the
+          # release so a wrong/missing key fails the build instead of signing with gpg's default.
+          # If the key is ever rotated, update this alongside the GPG_PRIVATE_KEY secret.
+          GPG_KEYNAME: C186BF0E8891449F3B1C17A9A73C7B80C255320A
+        run: python3 .github/scripts/publish_java.py
+
+  # The Java release's source archive (see release-source-archives in
+  # ci.yml), attached to a GitHub release on its tag. It is source only, so
+  # it does not wait for the Maven Central publish.
+  java-source-archive:
+    name: java source archive
+    if: ${{ needs.release.outputs.java_tag != '' }}
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.release.outputs.java_tag }}
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ needs.release.outputs.java_tag }}
+      # cargo prunes the archive's Cargo.lock.
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Publish the source archive
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python .github/scripts/release.py publish-source-archive "$TAG" "${RUNNER_TEMP}/source-archives"

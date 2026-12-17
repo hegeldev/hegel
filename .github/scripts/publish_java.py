@@ -1,6 +1,6 @@
 """Publish the Java frontend to Maven Central.
 
-Run by the `release-java` job of ci.yml from a checkout of the
+Run by the `java` job of weekly-release.yml from a checkout of the
 `frontends/java/<version>` tag, with the Central Portal credentials
 (`CENTRAL_TOKEN_USER` / `CENTRAL_TOKEN_PASS`) in the environment and the
 release signing key in the runner's keyring (`GPG_KEYNAME` pins it by
