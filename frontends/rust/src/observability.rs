@@ -30,7 +30,9 @@
 //! so register the listener before the run. A panic in a listener is
 //! printed to stderr and does not affect the run.
 
-use crate::ffi::ListenerHandle;
+use crate::ffi::{CTestCase, ListenerHandle};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write;
 use std::marker::PhantomData;
 
 /// A registered thread-local listener, removed when dropped. Returned by
@@ -73,3 +75,93 @@ pub fn add_global_listener(listener: impl Fn(&str, u64) + Send + Sync + 'static)
         _handle: ListenerHandle::add(Box::new(listener), true),
     }
 }
+
+/// What the frontend contributes to one observed test case: each printed
+/// draw's representation and the time spent drawing it, gathered from
+/// every handle onto the case and sent once before it completes.
+#[derive(Default)]
+pub(crate) struct Observation {
+    arguments: BTreeMap<String, String>,
+    timing: BTreeMap<String, f64>,
+    counts: HashMap<String, usize>,
+    keys: HashSet<String>,
+}
+
+impl Observation {
+    /// A key for a draw displayed as `name`, unique across the whole test
+    /// case: draws in different naming scopes may share a display name.
+    pub(crate) fn argument_key(&mut self, name: &str) -> String {
+        let mut suffix = self.counts.get(name).copied().unwrap_or(0) + 1;
+        let mut key = if suffix == 1 {
+            format!("generate:{name}")
+        } else {
+            format!("generate:{name}_{suffix}")
+        };
+        while self.keys.contains(&key) {
+            suffix += 1;
+            key = format!("generate:{name}_{suffix}");
+        }
+        self.counts.insert(name.to_string(), suffix);
+        self.keys.insert(key.clone());
+        key
+    }
+
+    pub(crate) fn add_time(&mut self, key: &str, seconds: f64) {
+        *self.timing.entry(key.to_string()).or_insert(0.0) += seconds;
+    }
+
+    pub(crate) fn record(&mut self, key: String, representation: String) {
+        self.arguments.insert(key, representation);
+    }
+
+    /// Hand the collected data to the engine for `tc`'s observation.
+    pub(crate) fn submit(&self, tc: &CTestCase) {
+        let mut arguments = String::from("{");
+        for (i, (key, representation)) in self.arguments.iter().enumerate() {
+            if i > 0 {
+                arguments.push(',');
+            }
+            push_json_string(&mut arguments, key);
+            arguments.push(':');
+            push_json_string(&mut arguments, representation);
+        }
+        arguments.push('}');
+
+        let mut metadata = String::from("{\"sys.argv\":[");
+        for (i, arg) in std::env::args_os().enumerate() {
+            if i > 0 {
+                metadata.push(',');
+            }
+            push_json_string(&mut metadata, &arg.to_string_lossy());
+        }
+        metadata.push_str("],\"timing\":{");
+        for (i, (key, seconds)) in self.timing.iter().enumerate() {
+            if i > 0 {
+                metadata.push(',');
+            }
+            push_json_string(&mut metadata, key);
+            write!(metadata, ":{seconds}").unwrap();
+        }
+        metadata.push_str("}}");
+
+        tc.set_observation_data(&arguments);
+        tc.set_observation_metadata(&metadata);
+    }
+}
+
+fn push_json_string(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => write!(out, "\\u{:04x}", c as u32).unwrap(),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+#[cfg(test)]
+#[path = "../tests/embedded/observability_tests.rs"]
+mod tests;

@@ -25,6 +25,7 @@ use crate::control::{
 };
 use crate::explicit_test_case::ExplicitTestCase;
 use crate::ffi::{CTestCase, FailureReport, RunErrorKind, RunHandle, SettingsHandle};
+use crate::observability::Observation;
 use crate::runner::{Settings, TestLocation, Verbosity};
 use crate::test_case::{RunOutput, TestCase};
 
@@ -285,6 +286,9 @@ pub(crate) fn run_test_case(
 ) -> (TestCaseResult, Option<Box<dyn std::any::Any + Send>>, bool) {
     let wants_output = c_tc.wants_output();
     let wants_detail = c_tc.wants_detail();
+    let observation = c_tc
+        .wants_observation()
+        .then(|| Arc::new(parking_lot::Mutex::new(Observation::default())));
     CAPTURE_BACKTRACE.with(|c| c.set(wants_detail));
     // Drop any capture left over from a previous test case on this thread
     // (e.g. a body that caught its own panic and then passed): a later panic
@@ -292,7 +296,7 @@ pub(crate) fn run_test_case(
     take_panic_info();
 
     let c_tc = Arc::new(c_tc);
-    let tc = TestCase::new(Arc::clone(&c_tc), wants_output);
+    let tc = TestCase::new(Arc::clone(&c_tc), wants_output, observation.clone());
     let result = with_test_context(|| catch_unwind(AssertUnwindSafe(|| test_fn(tc))));
 
     let mut summary = None;
@@ -333,6 +337,9 @@ pub(crate) fn run_test_case(
         }
     };
 
+    if let Some(observation) = &observation {
+        observation.lock().submit(&c_tc);
+    }
     report_outcome(&c_tc, &tc_result, summary.as_deref(), detail.as_deref());
 
     (tc_result, payload, wants_output)

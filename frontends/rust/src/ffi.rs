@@ -840,6 +840,42 @@ impl CTestCase {
         out
     }
 
+    /// Whether the engine will record this test case for observability
+    /// (`hegel_test_case_wants_observation`), so its draws' arguments and
+    /// timings are worth collecting. Implies [`wants_output`](Self::wants_output);
+    /// fixed when the case starts.
+    pub(crate) fn wants_observation(&self) -> bool {
+        let mut out = false;
+        // SAFETY: self.raw is a live handle; &mut out is a valid out-param.
+        require_ok(with_context(|ctx| unsafe {
+            hegel_c::hegel_test_case_wants_observation(ctx, self.raw, &mut out)
+        }));
+        out
+    }
+
+    /// Supply the JSON object of this test case's observed arguments
+    /// (`hegel_test_case_set_observation_data`), replacing any earlier one.
+    pub(crate) fn set_observation_data(&self, arguments: &str) {
+        // SAFETY: self.raw is a live handle; the view outlives the call.
+        require_ok(with_context(|ctx| unsafe {
+            hegel_c::hegel_test_case_set_observation_data(ctx, self.raw, view(arguments.as_bytes()))
+        }));
+    }
+
+    /// Supply the JSON object of this test case's frontend observation
+    /// fields (`hegel_test_case_set_observation_metadata`), replacing any
+    /// earlier one.
+    pub(crate) fn set_observation_metadata(&self, metadata: &str) {
+        // SAFETY: self.raw is a live handle; the view outlives the call.
+        require_ok(with_context(|ctx| unsafe {
+            hegel_c::hegel_test_case_set_observation_metadata(
+                ctx,
+                self.raw,
+                view(metadata.as_bytes()),
+            )
+        }));
+    }
+
     /// Open a block on this handle via `hegel_test_case_block`: a new
     /// libhegel handle onto the *same* choice stream whose print region is
     /// nested in this handle's at the current position, every line of it
@@ -2392,13 +2428,34 @@ impl PrinterHandle {
 
     /// Flush pending break points and read everything printed so far.
     pub(crate) fn value(&self) -> Result<String, PrinterCallError> {
+        // SAFETY: self.raw is a live handle and `out` a valid out-param.
+        self.read_value(|ctx, out| unsafe { hegel_c::hegel_printer_value(ctx, self.raw, out) })
+    }
+
+    /// The innermost speculative region open on this handle, laid out on
+    /// its own (`hegel_printer_speculative_value`): the representation of
+    /// the draw printed inside it. The region stays open.
+    pub(crate) fn speculative_value(&self) -> Result<String, PrinterCallError> {
+        // SAFETY: self.raw is a live handle and `out` a valid out-param.
+        self.read_value(|ctx, out| unsafe {
+            hegel_c::hegel_printer_speculative_value(ctx, self.raw, out)
+        })
+    }
+
+    /// Run a call that fills an engine-allocated value buffer, copy the
+    /// text out and release the buffer.
+    fn read_value(
+        &self,
+        call: impl FnOnce(
+            *mut hegel_c::HegelContext,
+            *mut hegel_c::hegel_printer_value_result_t,
+        ) -> hegel_result_t,
+    ) -> Result<String, PrinterCallError> {
         let mut result = hegel_c::hegel_printer_value_result_t {
             data: ptr::null_mut(),
             len: 0,
         };
-        Self::check(with_context(|ctx| unsafe {
-            hegel_c::hegel_printer_value(ctx, self.raw, &mut result)
-        }))?;
+        Self::check(with_context(|ctx| call(ctx, &mut result)))?;
         // SAFETY: on success the engine guarantees `data` is a non-null
         // engine-allocated buffer of `len` bytes; it is copied out and then
         // released exactly once via hegel_printer_value_result_free.

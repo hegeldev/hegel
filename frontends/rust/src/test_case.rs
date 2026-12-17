@@ -5,12 +5,14 @@ use crate::control::{
 use crate::ffi::CTestCase;
 use crate::ffi::sys as hegel_c;
 use crate::generators::{Generator, PrintableGenerator};
+use crate::observability::Observation;
 use crate::pretty::{PrettyPrinter, tolerate};
 use parking_lot::Mutex;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
+use std::time::Instant;
 
 #[diagnostic::on_unimplemented(
     message = "The first parameter in a #[composite] generator must have type TestCase.",
@@ -107,6 +109,25 @@ pub(crate) struct TestCaseGlobalData {
     /// [`TestCase::record_named_draw`] (display-name allocation + `Debug`
     /// rendering of the value) is skipped entirely.
     emit: bool,
+    /// The case's observability data when the engine records it
+    /// ([`CTestCase::wants_observation`]), shared by every handle onto the
+    /// case and sent by the lifecycle before the case completes.
+    observation: Option<Arc<Mutex<Observation>>>,
+}
+
+/// Adds the time since `started` to a draw's timing entry when dropped, so
+/// a draw that unwinds still counts the time it spent.
+struct DrawTimer<'a> {
+    observation: &'a Mutex<Observation>,
+    key: &'a str,
+    started: Instant,
+}
+
+impl Drop for DrawTimer<'_> {
+    fn drop(&mut self) {
+        let seconds = self.started.elapsed().as_secs_f64();
+        self.observation.lock().add_time(self.key, seconds);
+    }
 }
 
 /// The width drawn-value documents are laid out to.
@@ -380,10 +401,15 @@ impl TestCase {
     /// case prints ([`CTestCase::wants_output`]), read once by the lifecycle
     /// (`run_lifecycle::run_test_case`): drawn values and notes are printed
     /// into the case's document only when it is true, and the engine prints
-    /// the document wherever the run's output goes.
-    pub(crate) fn new(handle: Arc<CTestCase>, emit: bool) -> Self {
+    /// the document wherever the run's output goes. `observation` collects
+    /// the case's observability data when the engine records it.
+    pub(crate) fn new(
+        handle: Arc<CTestCase>,
+        emit: bool,
+        observation: Option<Arc<Mutex<Observation>>>,
+    ) -> Self {
         TestCase {
-            global: Arc::new(TestCaseGlobalData { emit }),
+            global: Arc::new(TestCaseGlobalData { emit, observation }),
             local: RefCell::new(TestCaseLocalData {
                 span_depth: 0,
                 printing_depth: 0,
@@ -489,12 +515,44 @@ impl TestCase {
             let mut speculation = printer.speculate();
             let printer = speculation.printer();
             printer.text(&format!("let {display_name} = "));
-            let value = self.draw_and_print(&generator, printer);
+            let value = match &self.global.observation {
+                None => self.draw_and_print(&generator, printer),
+                Some(observation) => {
+                    self.observed_draw(&generator, printer, observation, &display_name)
+                }
+            };
             printer.text(";");
             printer.hard_break();
             speculation.commit();
             value
         })
+    }
+
+    /// [`draw_and_print`](Self::draw_and_print) for an observed case:
+    /// prints the value inside a region of its own so its representation
+    /// can be read back as the draw's argument, and times the draw.
+    fn observed_draw<T>(
+        &self,
+        generator: impl PrintableGenerator<T>,
+        printer: &mut PrettyPrinter,
+        observation: &Mutex<Observation>,
+        name: &str,
+    ) -> T {
+        let key = observation.lock().argument_key(name);
+        let timer = DrawTimer {
+            observation,
+            key: &key,
+            started: Instant::now(),
+        };
+        let mut region = printer.speculate();
+        let value = self.draw_and_print(generator, region.printer());
+        drop(timer);
+        let representation = region.printer().speculative_value();
+        region.commit();
+        if let Some(representation) = representation {
+            observation.lock().record(key, representation);
+        }
+        value
     }
 
     /// Draw a value from a generator without recording it in the output.

@@ -121,3 +121,91 @@ fn test_panicking_listener_does_not_fail_the_run() {
         output.stderr
     );
 }
+
+fn observed_cases(test: impl FnMut(hegel::TestCase) + 'static) -> Vec<Value> {
+    let (records, listener) = collect();
+    let _listener = add_listener(listener);
+    hegel::Hegel::new(test)
+        .settings(hegel::Settings::new().test_cases(5).database(None))
+        .run();
+    let records = records.lock().unwrap();
+    records
+        .iter()
+        .filter(|record| record["type"] == "test_case")
+        .cloned()
+        .collect()
+}
+
+fn argument_names(case: &Value) -> Vec<&str> {
+    case["arguments"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+#[test]
+fn test_observed_case_records_each_draw_and_its_timing() {
+    let cases = observed_cases(|tc| {
+        tc.draw_named("x", gs::integers::<i32>());
+        tc.draw_named("flag", gs::booleans());
+    });
+    assert!(!cases.is_empty());
+    for case in &cases {
+        assert_eq!(argument_names(case), ["flag_1", "x_1"], "{case}");
+        let x: i32 = case["arguments"]["x_1"].as_str().unwrap().parse().unwrap();
+        let flag = case["arguments"]["flag_1"].as_str().unwrap();
+        assert!(flag == "true" || flag == "false", "{case}");
+        assert_eq!(
+            case["representation"].as_str().unwrap(),
+            format!("let x_1 = {x};\nlet flag_1 = {flag};")
+        );
+        let timing = case["timing"].as_object().unwrap();
+        for key in ["generate:x_1", "generate:flag_1", "execute:test"] {
+            assert!(timing[key].as_f64().unwrap() >= 0.0, "{case}");
+        }
+        assert!(!case["metadata"]["sys.argv"].as_array().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn test_nested_draws_belong_to_the_outer_argument() {
+    let cases = observed_cases(|tc| {
+        tc.draw_named("xs", gs::vecs(gs::integers::<u8>()).max_size(3));
+    });
+    for case in &cases {
+        assert_eq!(argument_names(case), ["xs_1"], "{case}");
+        assert!(case["arguments"]["xs_1"].as_str().unwrap().starts_with('['));
+    }
+}
+
+#[test]
+fn test_argument_text_is_escaped_and_keeps_line_breaks() {
+    let cases = observed_cases(|tc| {
+        tc.draw_named("s", gs::just("a\"b\\c".to_string()));
+        tc.draw_named("xs", gs::just(vec![u64::MAX; 8]));
+    });
+    for case in &cases {
+        assert_eq!(case["arguments"]["s_1"], r#""a\"b\\c""#, "{case}");
+        assert!(case["arguments"]["xs_1"].as_str().unwrap().contains('\n'));
+    }
+}
+
+#[test]
+fn test_draws_on_a_clone_join_the_case_observation() {
+    let cases = observed_cases(|tc| {
+        let worker = tc.clone();
+        std::thread::spawn(move || {
+            worker.draw_named("y", gs::booleans());
+        })
+        .join()
+        .unwrap();
+        tc.draw_named("x", gs::booleans());
+    });
+    for case in &cases {
+        assert_eq!(argument_names(case), ["x_1", "y_1"], "{case}");
+        let timing = case["timing"].as_object().unwrap();
+        assert!(timing.contains_key("generate:y_1"), "{case}");
+    }
+}
