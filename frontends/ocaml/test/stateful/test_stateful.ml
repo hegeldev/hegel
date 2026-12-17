@@ -339,23 +339,6 @@ let concurrent_groups_do_not_overlap_test ~concurrency () =
     (Atomic.get seen_groups |> List.sort ~compare:String.compare)
 ;;
 
-let with_captured_stderr f =
-  Test_helpers.with_tempdir ~prefix:"hegel-stderr" ~f:(fun dir ->
-    let path = Filename.concat dir "stderr.txt" in
-    let saved = Caml_unix.dup Caml_unix.stderr in
-    let fd = Caml_unix.openfile path [ Caml_unix.O_WRONLY; Caml_unix.O_CREAT ] 0o600 in
-    Out_channel.flush Out_channel.stderr;
-    Caml_unix.dup2 fd Caml_unix.stderr;
-    Caml_unix.close fd;
-    Fun.protect
-      ~finally:(fun () ->
-        Out_channel.flush Out_channel.stderr;
-        Caml_unix.dup2 saved Caml_unix.stderr;
-        Caml_unix.close saved)
-      f;
-    In_channel.read_all path)
-;;
-
 let multi_group_machine ~rule_groups =
   let module S = Hegel.Stateful in
   (module struct
@@ -381,7 +364,7 @@ let rule_in_several_groups_runs_in_the_rounds_of_each_test () =
         [ "write", [ "write" ]; "flush", [ "flush" ]; "read", [ "write"; "flush" ] ]
   in
   let output =
-    with_captured_stderr (fun () ->
+    Test_helpers.with_captured_stderr (fun () ->
       Hegel.run_hegel_test
         ~settings:
           { (Hegel.Settings.create ~test_cases:20 ~seed:0 ()) with
@@ -825,7 +808,7 @@ let failure_report_notes_the_rounds_concurrency_level_test () =
       ()
   in
   let output =
-    with_captured_stderr (fun () ->
+    Test_helpers.with_captured_stderr (fun () ->
       match
         Hegel.run_hegel_test
           ~settings:

@@ -221,6 +221,26 @@ let test_hegel_toml_config () =
         (Unix.Exit_or_signal.to_string_hum status))
 ;;
 
+let test_observability_paths () =
+  let base = Settings.from_profile "base" in
+  Alcotest.(check bool) "disabled" true (Poly.equal base.observability Disabled);
+  Alcotest.(check bool)
+    "default phases"
+    true
+    (Poly.equal base.observability_phases [ Generate; Target ]);
+  List.iteri [ ""; "true"; "false"; "1"; "0"; "default"; "disabled" ] ~f:(fun i path ->
+    let profile = "observability_path_" ^ Int.to_string i in
+    Settings.register_profile profile { base with observability = Path path };
+    Alcotest.(check bool)
+      path
+      true
+      (Poly.equal (Settings.from_profile profile).observability (Path ("./" ^ path))));
+  match run_hegel_test ~settings:{ base with observability = Path "\xff" } ignore with
+  | exception Usage_error message ->
+    Alcotest.(check bool) "bad path" true (String.is_substring message ~substring:"UTF-8")
+  | () -> Alcotest.fail "invalid UTF-8 accepted"
+;;
+
 let test_observability_env () =
   let key = "HEGEL_OBSERVABILITY" in
   let phases = "HEGEL_OBSERVABILITY_PHASES" in
@@ -686,6 +706,7 @@ let tests =
       test_register_profile_round_trip
   ; Alcotest.test_case "set_default_profile" `Quick test_set_default_profile
   ; Alcotest.test_case "hegel.toml via HEGEL_CONFIG" `Quick test_hegel_toml_config
+  ; Alcotest.test_case "observability paths" `Quick test_observability_paths
   ; Alcotest.test_case "observability environment" `Quick test_observability_env
   ; Alcotest.test_case "Settings.create" `Quick test_settings_create
   ; Alcotest.test_case "health_check_to_string" `Quick test_health_check_to_string

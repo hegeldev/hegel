@@ -395,9 +395,11 @@ let resolve_pool_draw ~find ~remove ~consume variable_id =
 ;;
 
 let pick tc ~find ~remove ~is_empty pool ~consume =
-  Internal.assume tc (not (is_empty ()));
-  let variable_id = Internal.pool_generate tc ~pool ~consume in
-  variable_id, resolve_pool_draw ~find ~remove ~consume variable_id
+  if is_empty ()
+  then Internal.reject tc
+  else (
+    let variable_id = Internal.pool_generate tc ~pool ~consume in
+    variable_id, resolve_pool_draw ~find ~remove ~consume variable_id)
 ;;
 
 (* A filter on a consuming pool draw. Each attempt consumes its id in libhegel
@@ -410,7 +412,7 @@ let filter_consumed ~size ~pick ~remove ~pool tc (label, predicate) =
   in
   let rec attempt i =
     if i > max_filter_attempts || size () <= List.length !rejected
-    then raise Internal.Assume_rejected
+    then Internal.reject tc
     else (
       Internal.start_span ~label tc;
       let variable_id, value = pick tc in
@@ -615,7 +617,7 @@ let rec do_draw : type a. a core -> Internal.test_case -> a =
        (* any other generator *)
        let rec attempt i =
          if i > max_filter_attempts
-         then raise Internal.Assume_rejected
+         then Internal.reject data
          else (
            Internal.start_span ~label data;
            let value = do_draw source data in

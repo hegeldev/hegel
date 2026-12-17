@@ -50,11 +50,14 @@ let create () =
   }
 ;;
 
+let record_rejection t location =
+  Locked.protect t.data (fun d -> d.rejection <- Some location)
+;;
+
 let record_predicate t location satisfied =
   Locked.protect t.data (fun d ->
     let key = "assume() at " ^ location in
     let yes, no = Option.value ~default:(0, 0) (Hashtbl.find_opt d.predicates key) in
-    if not satisfied then d.rejection <- Some location;
     Hashtbl.replace d.predicates key (if satisfied then yes + 1, no else yes, no + 1))
 ;;
 

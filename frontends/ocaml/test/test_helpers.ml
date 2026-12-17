@@ -85,3 +85,20 @@ let sequential_concurrency : unit Hegel.Concurrency.t =
   Hegel.Concurrency.create ~spawn_join_n:(fun ~n ~f ->
     Stdlib.List.init n (fun i -> f () i))
 ;;
+
+let with_captured_stderr f =
+  with_tempdir ~prefix:"hegel-stderr" ~f:(fun dir ->
+    let path = Filename.concat dir "stderr.txt" in
+    let saved = Caml_unix.dup Caml_unix.stderr in
+    let fd = Caml_unix.openfile path [ Caml_unix.O_WRONLY; Caml_unix.O_CREAT ] 0o600 in
+    Out_channel.flush Out_channel.stderr;
+    Caml_unix.dup2 fd Caml_unix.stderr;
+    Caml_unix.close fd;
+    Fun.protect
+      ~finally:(fun () ->
+        Out_channel.flush Out_channel.stderr;
+        Caml_unix.dup2 saved Caml_unix.stderr;
+        Caml_unix.close saved)
+      f;
+    In_channel.read_all path)
+;;

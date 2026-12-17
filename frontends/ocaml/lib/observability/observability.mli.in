@@ -208,7 +208,7 @@ module Observation : sig
         | [phase]                  | [string] or [null] | The search phase, or [null] for a final failure.                                                |
         | [data_status]            | [0], [1], [2], [3] | The internal status of this test case. Early stop = 0, invalid = 1, valid = 2, interesting = 3. |
         | [interesting_origin]     | [string], [null]   | The failure identifier for failing tests, if known.                                             |
-        | [status_reason_location] | [string], [null]   | The location of a failed [assume] call, if available.                                           |
+        | [status_reason_location] | [string], [null]   | The failed [assume] call or the draw site of an exhausted [filter], if available.               |
         | [reproduction_blob]      | [string], [null]   | The reproduction blob for failing tests, if available.                                          |
         | [shrink]                 | [object]           | The shrink pass and its verdict, for shrink-phase observations.                                 |
       }

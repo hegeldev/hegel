@@ -468,19 +468,27 @@ let stderr_color code s =
   if stderr_color_enabled () then Printf.sprintf "\027[%sm%s\027[0m" code s else s
 ;;
 
+let caller_location () =
+  Option.fold
+    ~none:"<unknown>"
+    ~some:(fun (loc : Printexc.location) ->
+      Printf.sprintf "%s:%d" loc.filename loc.line_number)
+    (user_location (Printexc.get_callstack 32))
+;;
+
+let reject tc =
+  Option.iter
+    (fun obs -> Observability_internal.record_rejection obs (caller_location ()))
+    tc.observation;
+  raise Assume_rejected
+;;
+
 let assume tc condition =
-  (match tc.observation with
-   | None -> ()
-   | Some obs ->
-     let location =
-       Option.fold
-         ~none:"<unknown>"
-         ~some:(fun (loc : Printexc.location) ->
-           Printf.sprintf "%s:%d" loc.filename loc.line_number)
-         (user_location (Printexc.get_callstack 32))
-     in
-     Observability_internal.record_predicate obs location condition);
-  if not condition then raise Assume_rejected
+  Option.iter
+    (fun obs ->
+      Observability_internal.record_predicate obs (caller_location ()) condition)
+    tc.observation;
+  if not condition then reject tc
 ;;
 
 let test_case_wants_observation tc = Option.is_some tc.observation

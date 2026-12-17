@@ -42,6 +42,7 @@ type test_location =
 
 val is_high_verbosity : test_case -> bool
 val test_case_wants_observation : test_case -> bool
+val reject : test_case -> 'a
 val run_printer : ('a -> Sexplib0.Sexp.t) -> 'a -> Sexplib0.Sexp.t
 
 val test_case_observe_draw
@@ -159,9 +160,7 @@ val generate_ipv6 : test_case -> string
 (**/**)
 
 (** [assume tc condition] rejects the current test case if [condition] is
-    [false]. The [tc] handle is accepted for API symmetry with the other
-    per-test-case primitives; the rejection is client-side (raising
-    {!Assume_rejected}) and does not consult [tc]. *)
+    [false]. Observed cases record the predicate at the call site. *)
 val assume : test_case -> bool -> unit
 
 (** [note tc message] appends [message] to the test case's output document,
