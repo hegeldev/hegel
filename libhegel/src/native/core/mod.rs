@@ -1,6 +1,5 @@
 pub(crate) mod choices;
 pub(crate) mod float_index;
-pub(crate) mod hooks;
 pub(crate) mod replay;
 pub(crate) mod state;
 pub(crate) mod state_machine;

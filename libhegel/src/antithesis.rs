@@ -31,7 +31,7 @@ use crate::settings::Output;
 use crate::sys::FuzzSource;
 use crate::sys::sync::{Lazy, Mutex};
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::sync::Arc;
 
 /// The environment variable Antithesis sets for every process it runs.
@@ -298,6 +298,7 @@ fn check_antithesis_output_dir(output_dir: &str) -> Result<(), RunError> {
     Ok(())
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// The directory Antithesis mounts in every container, holding the files
 /// that report its rollouts.
 const ROLLOUTS_DIR: &str = "/opt/antithesis/rollouts";
@@ -308,18 +309,32 @@ const ROLLOUTS_DIR: &str = "/opt/antithesis/rollouts";
 /// later one means the setup complete snapshot has been taken.
 const ROLLOUT_FILE: &str = "new";
 
-/// The first Antithesis release that provides [`ROLLOUTS_DIR`].
-const ROLLOUTS_MIN_ANTITHESIS_VERSION: &str = "69.2";
-
-/// The lifecycle event telling Antithesis that run setup is over, so it
-/// may snapshot the system and start timelines from it.
+#[cfg(not(target_family = "wasm"))]
+/// The lifecycle event telling Antithesis that setup is over, so it may
+/// snapshot the system and start timelines from it.
 const SETUP_COMPLETE_LINE: &str =
     "{\"antithesis_setup\":{\"status\":\"complete\",\"details\":null}}\n";
 
 /// The rollouts this process has seen, shared by every state machine in it.
 static PROCESS_ROLLOUTS: Lazy<Arc<Rollouts>> = Lazy::new(|| Arc::new(Rollouts::default()));
 
-/// A watch on the rollout file, armed once, and its generation.
+/// Tell Antithesis that setup is over, then block until Antithesis starts
+/// the first rollout from the snapshot it takes. Outside Antithesis nothing
+/// is reported, and without the rollouts directory (as under
+/// `snouty validate`) there is no wait.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn setup_complete() -> Result<(), String> {
+    let output_dir = antithesis_output_dir_from(crate::sys::env_var);
+    PROCESS_ROLLOUTS.setup_complete(output_dir.as_deref(), ROLLOUTS_DIR)
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn setup_complete() -> Result<(), String> {
+    Ok(())
+}
+
+/// A watch on the rollout file, armed by the first [`setup_complete`], and
+/// a number that changes whenever a rollout has started.
 pub(crate) struct Rollouts {
     state: Mutex<RolloutState>,
 }
@@ -335,8 +350,13 @@ impl Default for Rollouts {
 #[derive(Default)]
 struct RolloutState {
     watch: Option<crate::sys::DirWatch>,
-    dir: String,
     generation: u64,
+}
+
+/// The message for a failure to watch, or read the watch on, `dir`.
+#[cfg(not(target_family = "wasm"))]
+fn watch_failed(dir: &str) -> impl FnOnce(crate::sys::Error) -> String + '_ {
+    move |_| format!("Could not watch {dir} for Antithesis rollouts")
 }
 
 /// Whether Antithesis has started the first rollout: it has touched
@@ -347,55 +367,44 @@ fn first_rollout_started(dir: &str) -> bool {
     crate::sys::fs::modified_at_epoch(&format!("{dir}/{ROLLOUT_FILE}")) == Ok(false)
 }
 
-#[cfg(not(unix))]
+#[cfg(all(not(unix), not(target_family = "wasm")))]
 fn first_rollout_started(_dir: &str) -> bool {
-    false
-}
-
-/// The message for a failure to watch, or read the watch on, `dir`.
-fn watch_failed(dir: &str) -> impl FnOnce(crate::sys::Error) -> String + '_ {
-    move |_| format!("Could not watch {dir} for Antithesis rollouts")
+    true
 }
 
 impl Rollouts {
-    /// Watch `dir` for rollouts, unless an earlier machine already does.
-    fn arm(&self, dir: &str) -> Result<(), String> {
-        let mut state = self.state.lock();
-        if state.watch.is_none() {
-            let watch = crate::sys::DirWatch::new(dir).map_err(watch_failed(dir))?;
-            state.watch = Some(watch);
-            state.dir = dir.to_string();
-        }
-        Ok(())
-    }
-
-    /// Block until the first rollout, unless one has already been seen or
-    /// nothing is watching: until [`ROLLOUT_FILE`] exists with a
-    /// modification time other than 0. A process started after the
-    /// snapshot finds it so and does not wait.
-    fn wait_for_first(&self) -> Result<(), String> {
-        let mut state = self.state.lock();
-        if state.generation > 0 {
-            return Ok(());
-        }
-        let Some(watch) = &state.watch else {
+    /// [`setup_complete`] with the output directory and the rollouts
+    /// directory `dir` injected, for tests. The watch is armed before
+    /// setup complete is reported, so the first rollout cannot be missed.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn setup_complete(&self, output_dir: Option<&str>, dir: &str) -> Result<(), String> {
+        let Some(output_dir) = output_dir else {
             return Ok(());
         };
-        while !first_rollout_started(&state.dir) {
-            watch
-                .wait(&[ROLLOUT_FILE])
-                .map_err(watch_failed(&state.dir))?;
+        if !crate::sys::fs::exists(dir) {
+            return report_setup_complete(output_dir);
         }
-        state.generation += 1;
-        Ok(())
+        let mut state = self.state.lock();
+        let watch = match state.watch.take() {
+            Some(watch) => watch,
+            None => crate::sys::DirWatch::new(dir).map_err(watch_failed(dir))?,
+        };
+        let result = report_setup_complete(output_dir).and_then(|()| {
+            while !first_rollout_started(dir) {
+                watch.wait(&[ROLLOUT_FILE]).map_err(watch_failed(dir))?;
+            }
+            Ok(())
+        });
+        state.watch = Some(watch);
+        result
     }
 
     /// A number that changes whenever a rollout has started since the last
     /// call. It is not a count of rollouts: the kernel merges identical
     /// queued events, so rollouts that start between two calls advance it
     /// once. `None` while another thread holds the state, such as one
-    /// blocked waiting for the first rollout, so that a machine never waits
-    /// behind it; any rollout stays queued for a later call.
+    /// blocked in [`setup_complete`], so that a machine never waits behind
+    /// it; any rollout stays queued for a later call.
     fn generation(&self) -> Option<u64> {
         let mut state = self.state.try_lock()?;
         let rolled_out = state
@@ -409,133 +418,43 @@ impl Rollouts {
     }
 }
 
-/// What a state machine's hooks need from Antithesis: whether the process
-/// runs inside it, where to report setup complete, how to pause faults,
-/// and the rollouts. Read from the environment when the machine is
-/// created.
-#[derive(Clone)]
-pub(crate) struct Lifecycle {
-    output_dir: Option<String>,
-    #[cfg(unix)]
-    fault_control: Option<String>,
-    rollouts_dir: String,
+/// Append the setup complete event to the SDK file in `output_dir`.
+#[cfg(not(target_family = "wasm"))]
+fn report_setup_complete(output_dir: &str) -> Result<(), String> {
+    let path = format!("{output_dir}/{SDK_FILE}");
+    append(&path, SETUP_COMPLETE_LINE)
+        .map_err(|_| format!("Failed to report setup complete to Antithesis in {path}"))
+}
+
+/// One state machine's view of the process's rollouts.
+pub(crate) struct NewRollouts {
     rollouts: Arc<Rollouts>,
     generation_seen: u64,
 }
 
-impl Lifecycle {
-    /// The lifecycle of this process.
-    pub(crate) fn from_process() -> Lifecycle {
-        Lifecycle::from_env(crate::sys::env_var, ROLLOUTS_DIR, PROCESS_ROLLOUTS.clone())
+impl NewRollouts {
+    /// A view of this process's rollouts.
+    pub(crate) fn of_process() -> NewRollouts {
+        NewRollouts::of(PROCESS_ROLLOUTS.clone())
     }
 
-    /// [`Lifecycle::from_process`] with the environment read, the rollouts
-    /// directory and the rollout state injected, for tests.
-    pub(crate) fn from_env(
-        env: impl Fn(&str) -> Option<String>,
-        rollouts_dir: &str,
-        rollouts: Arc<Rollouts>,
-    ) -> Lifecycle {
-        Lifecycle {
-            output_dir: antithesis_output_dir_from(&env),
-            #[cfg(unix)]
-            fault_control: env(FAULT_CONTROL_VAR),
-            rollouts_dir: rollouts_dir.to_string(),
+    /// A view of `rollouts`.
+    pub(crate) fn of(rollouts: Arc<Rollouts>) -> NewRollouts {
+        NewRollouts {
             rollouts,
             generation_seen: 0,
         }
     }
 
-    /// Get ready to run hooks: inside Antithesis, start watching for
-    /// rollouts. Without the rollouts directory, as outside Antithesis or
-    /// under `snouty validate`, there is a single timeline: nothing is
-    /// watched, and the timeline setup hooks run right after the run setup
-    /// hooks. Inside Antithesis that gets a warning when `timeline_hooks`
-    /// are declared, since every timeline then shares their effects.
-    pub(crate) fn prepare(&self, timeline_hooks: bool) -> Result<(), String> {
-        if self.output_dir.is_none() {
-            return Ok(());
-        }
-        if !self.rollouts_available() {
-            if timeline_hooks {
-                crate::sys::stderr_line(&self.missing_rollouts_warning());
-            }
-            return Ok(());
-        }
-        self.rollouts.arm(&self.rollouts_dir)
-    }
-
-    /// The warning for timeline setup hooks inside an Antithesis without
-    /// the rollouts directory.
-    fn missing_rollouts_warning(&self) -> String {
-        format!(
-            "warning: {} does not exist, so Hegel runs the antithesis:timeline:setup hooks \
-             once, before Antithesis starts any timeline, and every timeline shares their \
-             effects. Antithesis provides it from version {ROLLOUTS_MIN_ANTITHESIS_VERSION}; \
-             `snouty validate` does not provide it.",
-            self.rollouts_dir
-        )
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    fn rollouts_available(&self) -> bool {
-        crate::sys::fs::exists(&self.rollouts_dir)
-    }
-
-    #[cfg(target_family = "wasm")]
-    fn rollouts_available(&self) -> bool {
-        false
-    }
-
-    /// Tell Antithesis that run setup is over. Nothing happens outside
-    /// Antithesis.
-    pub(crate) fn setup_complete(&self) -> Result<(), String> {
-        let Some(output_dir) = &self.output_dir else {
-            return Ok(());
-        };
-        let path = format!("{output_dir}/{SDK_FILE}");
-        append(&path, SETUP_COMPLETE_LINE)
-            .map_err(|_| format!("Failed to report setup complete to Antithesis in {path}"))
-    }
-
-    /// Block until the first rollout starts, when [`Lifecycle::prepare`]
-    /// started watching for one and none has been seen yet: until
-    /// `rollouts/new` has a modification time other than the 0 Antithesis
-    /// gives it at boot. No wait when it already has one.
-    pub(crate) fn wait_for_first_rollout(&self) -> Result<(), String> {
-        self.rollouts.wait_for_first()
-    }
-
-    /// Whether a rollout has started since the last call, so the machine
-    /// should re-randomize. The first call reports any rollout seen so far.
-    pub(crate) fn take_rerandomize(&mut self) -> bool {
+    /// Whether a rollout has started since the last call. The first call
+    /// reports any rollout seen so far.
+    pub(crate) fn take(&mut self) -> bool {
         let Some(generation) = self.rollouts.generation() else {
             return false;
         };
         let changed = generation != self.generation_seen;
         self.generation_seen = generation;
         changed
-    }
-
-    /// Ask Antithesis to stop injecting faults; see [`pause_faults`].
-    pub(crate) fn pause_faults(&self) -> Result<(), String> {
-        self.fault_control(PAUSE_FLAG)
-    }
-
-    /// Resume fault injection; see [`unpause_faults`].
-    pub(crate) fn unpause_faults(&self) -> Result<(), String> {
-        self.fault_control(UNPAUSE_FLAG)
-    }
-
-    #[cfg(unix)]
-    fn fault_control(&self, flag: &str) -> Result<(), String> {
-        let env = |_: &str| self.fault_control.clone();
-        fault_control_from(env, crate::sys::process::run, flag)
-    }
-
-    #[cfg(not(unix))]
-    fn fault_control(&self, _flag: &str) -> Result<(), String> {
-        Ok(())
     }
 }
 

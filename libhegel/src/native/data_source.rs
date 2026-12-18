@@ -460,22 +460,6 @@ impl DataSource for NativeDataSource {
         self.with_ntc(|_| machine.add_invariant(always_check))
     }
 
-    fn state_machine_add_hook(
-        &self,
-        machine: &mut NativeStateMachine,
-        hook: &str,
-        name: &str,
-    ) -> Result<(), DataSourceError> {
-        self.with_ntc(|_| machine.add_hook(hook, name))
-    }
-
-    fn state_machine_next_hook(
-        &self,
-        machine: &mut NativeStateMachine,
-    ) -> Result<Option<i64>, DataSourceError> {
-        self.with_ntc(|_| machine.next_hook())
-    }
-
     fn state_machine_start(
         &self,
         machine: &mut NativeStateMachine,

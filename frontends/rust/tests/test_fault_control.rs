@@ -80,27 +80,3 @@ fn a_failing_unpause_is_a_usage_error() {
         "ANTITHESIS_FAULT_CONTROL=.*/fault-control --unpause exited with status 3",
     );
 }
-
-struct Reseeded;
-
-#[hegel::concurrent_state_machine]
-impl Reseeded {
-    #[hook("antithesis:timeline:setup")]
-    fn reseed(&mut self, _tc: TestCase) {}
-
-    #[rule]
-    fn step(&self, _tc: TestCase) {}
-}
-
-#[test]
-fn a_failing_pause_fails_a_timeline_setup_hook() {
-    let _turn = rejecting("--pause");
-    expect_panic(
-        || {
-            Hegel::new(|tc: TestCase| machine(Reseeded).run_concurrent(tc))
-                .settings(Settings::new().test_cases(5).database(None))
-                .run();
-        },
-        "ANTITHESIS_FAULT_CONTROL=.*/fault-control --pause exited with status 3",
-    );
-}

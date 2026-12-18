@@ -297,6 +297,7 @@
 #![forbid(future_incompatible)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+pub mod antithesis;
 #[doc(hidden)]
 pub mod backend;
 pub(crate) mod cli;
@@ -579,10 +580,6 @@ pub use hegel_macros::rewrite_draws;
 
 /// Derive a [`StateMachine`](crate::stateful::StateMachine) implementation from an `impl` block.
 ///
-/// Methods annotated `#[rule]` become rules, `#[invariant]` invariants, and
-/// `#[hook("antithesis:run:setup")]` or `#[hook("antithesis:timeline:setup")]`
-/// callbacks for those [`hooks`](crate::stateful::hooks).
-///
 /// See the [`stateful`] module docs for more information.
 pub use hegel_macros::state_machine;
 
@@ -614,16 +611,6 @@ pub use hegel_macros::state_machine;
 /// and the model type must be `Sync`. See
 /// [`Machine::run_concurrent`](crate::stateful::Machine::run_concurrent) for the full
 /// execution model.
-///
-/// Methods annotated `#[hook("antithesis:run:setup")]` or
-/// `#[hook("antithesis:timeline:setup")]` become callbacks for those
-/// [`hooks`](crate::stateful::hooks), run on the main thread before the
-/// machine starts. They take `&mut self` (or `&self`) and may draw. Every
-/// run setup callback runs first, then every timeline setup callback, each
-/// in declaration order. Inside [Antithesis](https://antithesis.com/), Hegel
-/// reports setup complete after the run setup callbacks, then waits for
-/// the first rollout before running the timeline setup callbacks, with
-/// fault injection paused while they run.
 ///
 /// ```no_run
 /// use std::sync::Mutex;

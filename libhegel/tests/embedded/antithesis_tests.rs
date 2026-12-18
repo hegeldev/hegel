@@ -349,16 +349,6 @@ fn fault_control_really_runs_the_program() {
     );
 }
 
-fn lifecycle_in(output_dir: Option<&str>, rollouts_dir: &str) -> Lifecycle {
-    let output_dir = output_dir.map(str::to_string);
-    let env = move |name: &str| {
-        (name == OUTPUT_DIR_VAR)
-            .then(|| output_dir.clone())
-            .flatten()
-    };
-    Lifecycle::from_env(env, rollouts_dir, Arc::new(Rollouts::default()))
-}
-
 /// Open `path` for writing, set its modification time to `modified` and
 /// close it, as Antithesis's touch does.
 #[cfg(target_os = "linux")]
@@ -385,91 +375,89 @@ fn touch_at_boot(path: &std::path::Path) {
     touch_at(path, std::time::UNIX_EPOCH);
 }
 
+#[cfg(unix)]
+fn sdk_lines(output: &tempfile::TempDir) -> Vec<serde_json::Value> {
+    parse_lines(&std::fs::read_to_string(output.path().join(SDK_FILE)).unwrap())
+}
+
+#[cfg(unix)]
+fn setup_complete_event() -> serde_json::Value {
+    serde_json::json!({"antithesis_setup": {"status": "complete", "details": null}})
+}
+
 #[test]
-fn the_lifecycle_does_nothing_outside_antithesis() {
-    let mut lifecycle = lifecycle_in(None, "/no/such/rollouts/dir/for/hegel/tests");
-    lifecycle.prepare(true).unwrap();
-    lifecycle.setup_complete().unwrap();
-    lifecycle.wait_for_first_rollout().unwrap();
-    assert!(!lifecycle.take_rerandomize());
+fn setup_complete_does_nothing_outside_antithesis() {
+    let rollouts = Arc::new(Rollouts::default());
+    rollouts
+        .setup_complete(None, "/no/such/rollouts/dir/for/hegel/tests")
+        .unwrap();
+    assert!(!NewRollouts::of(rollouts).take());
 }
 
 #[cfg(unix)]
 #[test]
-fn without_the_rollouts_directory_timeline_hooks_warn_and_watch_nothing() {
+fn without_the_rollouts_directory_setup_complete_reports_and_returns() {
     let output = tempfile::TempDir::new().unwrap();
-    let mut lifecycle = lifecycle_in(
-        Some(output.path().to_str().unwrap()),
-        "/no/such/rollouts/dir/for/hegel/tests",
+    let rollouts = Arc::new(Rollouts::default());
+    for _ in 0..2 {
+        rollouts
+            .setup_complete(
+                Some(output.path().to_str().unwrap()),
+                "/no/such/rollouts/dir/for/hegel/tests",
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        sdk_lines(&output),
+        [setup_complete_event(), setup_complete_event()]
     );
-    lifecycle.prepare(true).unwrap();
-    lifecycle.wait_for_first_rollout().unwrap();
-    assert!(!lifecycle.take_rerandomize());
-    let warning = lifecycle.missing_rollouts_warning();
-    assert!(warning.contains("/no/such/rollouts/dir/for/hegel/tests"));
-    assert!(warning.contains("version 69.2"));
-    assert!(warning.contains("snouty validate"));
-}
-
-#[cfg(unix)]
-#[test]
-fn without_timeline_hooks_a_missing_rollouts_directory_watches_nothing() {
-    let output = tempfile::TempDir::new().unwrap();
-    let mut lifecycle = lifecycle_in(
-        Some(output.path().to_str().unwrap()),
-        "/no/such/rollouts/dir/for/hegel/tests",
-    );
-    lifecycle.prepare(false).unwrap();
-    lifecycle.wait_for_first_rollout().unwrap();
-    assert!(!lifecycle.take_rerandomize());
-}
-
-#[cfg(unix)]
-#[test]
-fn setup_complete_appends_the_lifecycle_event_to_the_sdk_file() {
-    let output = tempfile::TempDir::new().unwrap();
-    let lifecycle = lifecycle_in(Some(output.path().to_str().unwrap()), "/unused");
-    lifecycle.setup_complete().unwrap();
-    lifecycle.setup_complete().unwrap();
-    let lines = parse_lines(&std::fs::read_to_string(output.path().join(SDK_FILE)).unwrap());
-    let event = serde_json::json!({"antithesis_setup": {"status": "complete", "details": null}});
-    assert_eq!(lines, [event.clone(), event]);
+    assert!(!NewRollouts::of(rollouts).take());
 }
 
 #[cfg(unix)]
 #[test]
 fn an_unwritable_sdk_file_fails_setup_complete() {
-    let lifecycle = lifecycle_in(Some("/no/such/output/dir/for/hegel/tests"), "/unused");
-    let message = lifecycle.setup_complete().unwrap_err();
+    let message = Rollouts::default()
+        .setup_complete(
+            Some("/no/such/output/dir/for/hegel/tests"),
+            "/no/such/rollouts/dir/for/hegel/tests",
+        )
+        .unwrap_err();
     assert!(message.contains("/no/such/output/dir/for/hegel/tests/sdk.jsonl"));
 }
 
 #[test]
-fn a_directory_that_cannot_be_watched_is_an_error() {
-    let message = Rollouts::default()
-        .arm("/no/such/rollouts/dir/for/hegel/tests")
-        .unwrap_err();
-    assert!(message.contains("/no/such/rollouts/dir/for/hegel/tests"));
+fn a_failed_watch_names_the_directory() {
+    let message = watch_failed("/some/rollouts/dir")(crate::sys::Error);
+    assert!(message.contains("/some/rollouts/dir"));
+}
+
+#[test]
+fn a_machine_never_waits_behind_a_thread_holding_the_rollouts() {
+    let rollouts = Arc::new(Rollouts::default());
+    let mut new_rollouts = NewRollouts::of(Arc::clone(&rollouts));
+    let held = rollouts.state.lock();
+    assert!(!new_rollouts.take());
+    drop(held);
+    assert!(!new_rollouts.take());
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn the_first_touch_after_boot_ends_the_wait_and_later_ones_queue_a_rerandomize() {
+fn the_first_touch_after_boot_ends_the_wait_and_later_ones_are_new_rollouts() {
     let output = tempfile::TempDir::new().unwrap();
-    let rollouts = tempfile::TempDir::new().unwrap();
-    let file = rollouts.path().join(ROLLOUT_FILE);
+    let dir = tempfile::TempDir::new().unwrap();
+    let file = dir.path().join(ROLLOUT_FILE);
     touch_at_boot(&file);
-    let mut lifecycle = lifecycle_in(
-        Some(output.path().to_str().unwrap()),
-        rollouts.path().to_str().unwrap(),
-    );
-    lifecycle.prepare(true).unwrap();
-    lifecycle.prepare(true).unwrap();
-    assert!(!lifecycle.take_rerandomize());
-
+    let rollouts = Arc::new(Rollouts::default());
+    let mut new_rollouts = NewRollouts::of(Arc::clone(&rollouts));
     let antithesis = {
         let file = file.clone();
+        let sdk_file = output.path().join(SDK_FILE);
         std::thread::spawn(move || {
+            while !sdk_file.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             std::fs::read(&file).unwrap();
             touch(&file.with_file_name("other"));
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -478,90 +466,68 @@ fn the_first_touch_after_boot_ends_the_wait_and_later_ones_queue_a_rerandomize()
             touch(&file);
         })
     };
-    lifecycle.wait_for_first_rollout().unwrap();
+    let output_dir = output.path().to_str().unwrap();
+    let rollouts_dir = dir.path().to_str().unwrap();
+    rollouts
+        .setup_complete(Some(output_dir), rollouts_dir)
+        .unwrap();
     antithesis.join().unwrap();
-    assert!(lifecycle.take_rerandomize());
-    assert!(!lifecycle.take_rerandomize());
+    new_rollouts.take();
+    assert!(!new_rollouts.take());
 
-    lifecycle.wait_for_first_rollout().unwrap();
-    std::fs::read(&file).unwrap();
-    assert!(
-        !lifecycle.take_rerandomize(),
-        "reading the file is not a rollout"
-    );
-    touch(&file);
-    touch(&file);
-    assert!(lifecycle.take_rerandomize());
-    assert!(!lifecycle.take_rerandomize());
-}
-
-#[cfg(unix)]
-#[test]
-fn the_lifecycle_pauses_and_unpauses_through_the_fault_control_program() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let program = dir.path().join("fault-control");
-    let log = dir.path().join("log");
-    let script = format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> {}", log.display());
-    let write = "printf '%s\\n' \"$2\" > \"$1\" && chmod 755 \"$1\"";
-    let args = ["-c", write, "sh", program.to_str().unwrap(), &script];
-    assert_eq!(crate::sys::process::run("/bin/sh", &args).unwrap(), 0);
-    let lifecycle = Lifecycle::from_env(
-        env_with_fault_control(program.to_str().unwrap()),
-        "/unused",
-        Arc::new(Rollouts::default()),
-    );
-    lifecycle.pause_faults().unwrap();
-    lifecycle.unpause_faults().unwrap();
+    rollouts
+        .setup_complete(Some(output_dir), rollouts_dir)
+        .unwrap();
     assert_eq!(
-        std::fs::read_to_string(&log).unwrap(),
-        "--pause\n--unpause\n"
+        sdk_lines(&output),
+        [setup_complete_event(), setup_complete_event()]
     );
-}
-
-#[test]
-fn a_machine_never_waits_behind_a_thread_holding_the_rollouts() {
-    let rollouts = Arc::new(Rollouts::default());
-    let mut lifecycle = Lifecycle::from_env(|_: &str| None, "/unused", Arc::clone(&rollouts));
-    let held = rollouts.state.lock();
-    assert!(!lifecycle.take_rerandomize());
-    drop(held);
-    assert!(!lifecycle.take_rerandomize());
+    std::fs::read(&file).unwrap();
+    assert!(!new_rollouts.take(), "reading the file is not a rollout");
+    touch(&file);
+    touch(&file);
+    assert!(new_rollouts.take());
+    assert!(!new_rollouts.take());
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn creating_a_missing_rollout_file_ends_the_wait() {
     let output = tempfile::TempDir::new().unwrap();
-    let rollouts = tempfile::TempDir::new().unwrap();
-    let mut lifecycle = lifecycle_in(
-        Some(output.path().to_str().unwrap()),
-        rollouts.path().to_str().unwrap(),
-    );
-    lifecycle.prepare(true).unwrap();
-    let file = rollouts.path().join(ROLLOUT_FILE);
+    let dir = tempfile::TempDir::new().unwrap();
+    let file = dir.path().join(ROLLOUT_FILE);
     let antithesis = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(50));
         std::fs::write(&file, b"").unwrap();
     });
-    lifecycle.wait_for_first_rollout().unwrap();
+    Rollouts::default()
+        .setup_complete(
+            Some(output.path().to_str().unwrap()),
+            dir.path().to_str().unwrap(),
+        )
+        .unwrap();
     antithesis.join().unwrap();
-    assert!(lifecycle.take_rerandomize());
-    assert!(!lifecycle.take_rerandomize());
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_rollout_file_touched_since_boot_means_no_wait() {
+fn a_rollout_file_touched_since_boot_means_no_wait_even_after_a_failed_report() {
     let output = tempfile::TempDir::new().unwrap();
-    let rollouts = tempfile::TempDir::new().unwrap();
-    touch(&rollouts.path().join(ROLLOUT_FILE));
-    let mut lifecycle = lifecycle_in(
-        Some(output.path().to_str().unwrap()),
-        rollouts.path().to_str().unwrap(),
+    let dir = tempfile::TempDir::new().unwrap();
+    touch(&dir.path().join(ROLLOUT_FILE));
+    let rollouts = Arc::new(Rollouts::default());
+    let rollouts_dir = dir.path().to_str().unwrap();
+    assert!(
+        rollouts
+            .setup_complete(Some("/no/such/output/dir/for/hegel/tests"), rollouts_dir)
+            .is_err()
     );
-    lifecycle.prepare(true).unwrap();
-    lifecycle.wait_for_first_rollout().unwrap();
-    assert!(lifecycle.take_rerandomize());
-    touch(&rollouts.path().join(ROLLOUT_FILE));
-    assert!(lifecycle.take_rerandomize());
+    rollouts
+        .setup_complete(Some(output.path().to_str().unwrap()), rollouts_dir)
+        .unwrap();
+    assert_eq!(sdk_lines(&output), [setup_complete_event()]);
+    let mut new_rollouts = NewRollouts::of(rollouts);
+    new_rollouts.take();
+    touch(&dir.path().join(ROLLOUT_FILE));
+    assert!(new_rollouts.take());
 }

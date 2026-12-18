@@ -1,5 +1,0 @@
-error: unknown hook "antithesis:run:teardown"; expected one of antithesis:run:setup, antithesis:timeline:setup
- --> tests/ui/concurrent_state_machine_unknown_hook.rs:7:12
-  |
-7 |     #[hook("antithesis:run:teardown")]
-  |            ^^^^^^^^^^^^^^^^^^^^^^^^^

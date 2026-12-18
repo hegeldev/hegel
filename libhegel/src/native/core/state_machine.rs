@@ -280,10 +280,8 @@ pub struct NativeStateMachine {
     /// budget.
     rounds_rejected: i64,
     workers: Vec<WorkerState>,
-    hooks: super::hooks::Hooks,
-    /// The Antithesis side of the hooks and of re-randomizing on new
-    /// rollouts.
-    lifecycle: crate::antithesis::Lifecycle,
+    /// The Antithesis rollouts that force a re-randomize.
+    new_rollouts: crate::antithesis::NewRollouts,
 }
 
 impl NativeStateMachine {
@@ -321,39 +319,14 @@ impl NativeStateMachine {
             rounds_started: 0,
             rounds_rejected: 0,
             workers: Vec::new(),
-            hooks: super::hooks::Hooks::new(),
-            lifecycle: crate::antithesis::Lifecycle::from_process(),
+            new_rollouts: crate::antithesis::NewRollouts::of_process(),
         })
     }
 
-    /// Replace the Antithesis lifecycle read from the process, for tests.
-    #[cfg(all(test, unix))]
-    pub(crate) fn set_lifecycle(&mut self, lifecycle: crate::antithesis::Lifecycle) {
-        self.lifecycle = lifecycle;
-    }
-
-    /// Declare the callback `name` for the hook `hook`; see
-    /// [`super::hooks::Hooks::add`].
-    /// [`Self::next_hook`] hands the callbacks out.
-    pub fn add_hook(&mut self, hook: &str, name: &str) -> Result<(), EngineError> {
-        if self.started {
-            return Err(EngineError::InvalidArgument(format!(
-                "state machine hook callback {name:?} added after the machine was started"
-            )));
-        }
-        self.hooks.add(hook, name)
-    }
-
-    /// The index of the next declared callback to run, or `None` once every
-    /// one has run and the machine may [`Self::start`]; see
-    /// [`super::hooks::Hooks::next`]. Draws nothing.
-    pub fn next_hook(&mut self) -> Result<Option<i64>, EngineError> {
-        if self.started {
-            return Err(EngineError::InvalidArgument(
-                "state machine hooks requested after the machine was started".to_string(),
-            ));
-        }
-        self.hooks.next(&self.lifecycle)
+    /// Replace the process's rollouts with `rollouts`, for tests.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn set_rollouts(&mut self, rollouts: crate::antithesis::NewRollouts) {
+        self.new_rollouts = rollouts;
     }
 
     /// Declare the next rule: its index is the number of rules declared
@@ -441,13 +414,6 @@ impl NativeStateMachine {
             !self.rule_weights.is_empty(),
             "Stateful testing: there must be at least one rule"
         );
-        if !self.hooks.finished() {
-            return Err(EngineError::InvalidArgument(
-                "state machine started before its hooks ran: call next_hook until it reports \
-                 that every hook has run"
-                    .to_string(),
-            ));
-        }
         let concurrency = draw_concurrency(ntc, self.min_concurrency, self.max_concurrency)?;
         let active = draw_active_workers(ntc, concurrency, self.max_concurrency)?;
         let num_rules = self.rule_weights.len();
@@ -467,7 +433,7 @@ impl NativeStateMachine {
         self.workers = workers;
         self.concurrency = concurrency;
         self.started = true;
-        self.lifecycle.take_rerandomize();
+        self.new_rollouts.take();
         Ok(self.max_concurrency)
     }
 
@@ -549,7 +515,7 @@ impl NativeStateMachine {
         if !ntc.weighted_precise(P_CONTINUE, forced)? {
             return Ok(None);
         }
-        let forced = self.lifecycle.take_rerandomize().then_some(true);
+        let forced = self.new_rollouts.take().then_some(true);
         draws::spanned(ntc, draws::LABEL_RERANDOMIZE, |ntc| {
             if ntc.weighted(P_RERANDOMIZE, forced)? {
                 self.rerandomize(ntc)?;
@@ -777,14 +743,6 @@ impl NativeStateMachine {
             BigInt::from(k as i64),
         )?;
         Ok(members[k] as i64)
-    }
-}
-
-impl Drop for NativeStateMachine {
-    /// Resume fault injection when the machine goes away in the middle of a
-    /// timeline setup callback, such as one that failed.
-    fn drop(&mut self) {
-        self.hooks.abandon(&self.lifecycle);
     }
 }
 

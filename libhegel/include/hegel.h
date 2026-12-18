@@ -205,8 +205,7 @@
  when the calling worker's round budget is exhausted (stop running rules
  and wait for the next group / join point), and to `*out_group_id` by
  `hegel_state_machine_next_group` when the whole state machine is done
- (run no further rounds), and to `*out_hook_index` by
- `hegel_state_machine_next_hook` once every hook has run.
+ (run no further rounds).
  */
 #define HEGEL_STATE_MACHINE_DONE INT64_MIN
 
@@ -3306,75 +3305,6 @@ hegel_result_t hegel_state_machine_add_invariant(hegel_context_t *ctx,
                                                  bool always_check);
 
 /*
- Declare a callback for one of a state machine's hooks, before the
- machine's hooks begin to run. `hook` names the hook:
-
- - `antithesis:run:setup` callbacks run first. Inside Antithesis, Hegel
-   then reports setup complete, so they run once, before Antithesis
-   snapshots the system.
- - `antithesis:timeline:setup` callbacks run once Antithesis has started
-   the first rollout, so every timeline runs them afresh, each with
-   fault injection paused. Re-randomize anything that should differ
-   between timelines here.
-
- The callback's index — the value `hegel_state_machine_next_hook` later
- hands out for it — is the number of hooks declared before it, so hooks
- are numbered in declaration order from 0 across both kinds. `name` is a
- UTF-8 name for the callback, used in error messages.
-
- Returns `HEGEL_OK`; `HEGEL_E_INVALID_ARG` if `hook` is not one of the
- hook names, `hook` or `name` is null or not UTF-8, or the machine's
- hooks have begun to run or it has started.
- */
-hegel_result_t hegel_state_machine_add_hook(hegel_context_t *ctx,
-                                            hegel_test_case_t *tc,
-                                            hegel_state_machine_t *state_machine,
-                                            hegel_string_t hook,
-                                            hegel_string_t name);
-
-/*
- Write the index of the state machine's next hook callback to run into
- `*out_hook_index`, or `HEGEL_STATE_MACHINE_DONE` once every declared
- callback has run. Call it on the root test-case handle after declaring
- the machine, running each callback it hands out, until it reports
- `HEGEL_STATE_MACHINE_DONE`; then call `hegel_state_machine_start`. A
- machine with hooks cannot start before that.
-
- The `antithesis:run:setup` callbacks come first, then the
- `antithesis:timeline:setup` callbacks, each kind in declaration order.
- The engine owns everything between them. Inside Antithesis:
-
- - The first call starts watching `/opt/antithesis/rollouts` for
-   rollouts.
- - After the last run setup callback, the call reports setup complete to
-   Antithesis and blocks until Antithesis starts the first rollout:
-   Antithesis sets the modification time of
-   `/opt/antithesis/rollouts/new` to 0 at boot and touches the file at
-   the start of every rollout, so the call blocks while that time is 0.
-   A process started after the snapshot finds it already touched and
-   does not block.
-   Release any runtime lock (Python's GIL, OCaml's domain lock) around
-   it.
- - Fault injection is paused from the call that hands out the first
-   timeline setup callback until the call after the last, or until the
-   machine is freed if a callback fails.
-
- Without `/opt/antithesis/rollouts`, outside Antithesis or under
- `snouty validate`, there is one timeline: the callbacks are handed out
- back to back, with a warning inside Antithesis when timeline setup
- callbacks are declared (Antithesis provides the directory from version
- 69.2). Any error is final: later calls fail too. Draws nothing.
-
- Returns `HEGEL_OK`; `HEGEL_E_INVALID_ARG` if `out_hook_index` is null,
- the machine has started, or an Antithesis step fails
- (`hegel_context_last_error` says which).
- */
-hegel_result_t hegel_state_machine_next_hook(hegel_context_t *ctx,
-                                             hegel_test_case_t *tc,
-                                             hegel_state_machine_t *state_machine,
-                                             int64_t *out_hook_index);
-
-/*
  Seal a state machine's declared rules and invariants and draw its
  concurrency level, writing `max_concurrency` into `*out_concurrency`: the
  caller must run exactly that many workers, indexed `0 .. concurrency`,
@@ -3387,9 +3317,7 @@ hegel_result_t hegel_state_machine_next_hook(hegel_context_t *ctx,
  requested.
 
  Returns `HEGEL_OK`; `HEGEL_E_INVALID_ARG` if no rule was declared,
- the machine was already started, `out_concurrency` is null, or the
- machine declares hooks and `hegel_state_machine_next_hook` has not yet
- reported that every one has run; or
+ the machine was already started, or `out_concurrency` is null; or
  `HEGEL_E_STOP_TEST` when the engine's choice budget is exhausted (the
  caller should abort the body and call `hegel_mark_complete` with
  `HEGEL_STATUS_OVERRUN`).
@@ -3417,9 +3345,7 @@ hegel_result_t hegel_state_machine_start(hegel_context_t *ctx,
  handed rules this round, and the rest get `HEGEL_STATE_MACHINE_DONE`
  from `hegel_state_machine_next_rule`. Each round redraws, with
  probability 1/50, the level, the active workers, every
- worker's swarm parameters, and the test case's value distribution. On
- the first round after Antithesis starts a new rollout, it always
- redraws, once a machine with hooks in the process watches for rollouts.
+ worker's swarm parameters, and the test case's value distribution.
 
  Call this on the root test-case handle (the handle used for
  hegel_new_state_machine) at every join point — after each worker's
@@ -3568,6 +3494,36 @@ hegel_result_t hegel_pause_faults(hegel_context_t *ctx, hegel_test_case_t *tc);
  program and what went wrong.
  */
 hegel_result_t hegel_unpause_faults(hegel_context_t *ctx, hegel_test_case_t *tc);
+
+/*
+ Tell [Antithesis](https://antithesis.com/) that setup is over, then
+ block until Antithesis starts the first rollout from the snapshot it
+ takes. Call it once the system under test is up: everything before it
+ runs once and is shared by every timeline, and everything after it runs
+ afresh in each timeline, so per-timeline setup (anything that should
+ differ between timelines) and the test itself come after it.
+
+ Inside Antithesis this appends the setup complete event to
+ `$ANTITHESIS_OUTPUT_DIR/sdk.jsonl`. Antithesis sets the modification
+ time of `/opt/antithesis/rollouts/new` to 0 at boot and touches the file
+ at the start of every rollout, so the call then blocks while that time
+ is 0, and returns at once when it is not, as in a process started after
+ the snapshot or on a later call. Release any runtime lock (Python's GIL,
+ OCaml's domain lock) around it.
+
+ Outside Antithesis nothing happens. Without `/opt/antithesis/rollouts`,
+ as under `snouty validate`, setup complete is reported and the call
+ returns at once.
+
+ Once it has been called, the first round of every state machine in the
+ process after Antithesis starts a new rollout re-randomizes the
+ machine's swarm configuration.
+
+ Returns `HEGEL_OK`, or `HEGEL_E_INVALID_ARG` when the event could not be
+ written or the rollouts directory could not be watched;
+ `hegel_context_last_error` then says which.
+ */
+hegel_result_t hegel_antithesis_setup_complete(hegel_context_t *ctx);
 
 /*
  Release a state-machine handle from `hegel_new_state_machine`. Safe to

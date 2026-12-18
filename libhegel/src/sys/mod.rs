@@ -164,7 +164,7 @@ impl DirWatch {
     }
 
     /// Watch the directory at `dir`: unsupported off Linux.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
     pub fn new(_dir: &str) -> Result<DirWatch, Error> {
         Err(Error)
     }
@@ -179,7 +179,7 @@ impl DirWatch {
     }
 
     /// Block for a write: unsupported off Linux.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
     pub fn wait(&self, _names: &[&str]) -> Result<(), Error> {
         Err(Error)
     }
