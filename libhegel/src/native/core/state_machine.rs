@@ -320,7 +320,7 @@ impl NativeStateMachine {
             rounds_started: 0,
             rounds_rejected: 0,
             workers: Vec::new(),
-            new_rollouts: crate::antithesis::NewRollouts::of_process(),
+            new_rollouts: crate::antithesis::NewRollouts::new(),
         })
     }
 

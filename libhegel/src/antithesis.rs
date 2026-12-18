@@ -129,7 +129,9 @@ pub(crate) fn fuzz_source() -> Option<FuzzSource> {
 /// injected, so the inside-Antithesis path can be unit-tested with a
 /// stand-in library.
 fn fuzz_source_from(env: impl Fn(&str) -> Option<String>, path: &str) -> Option<FuzzSource> {
-    antithesis_output_dir_from(env)?;
+    if !antithesis_env_var_set_from(env) {
+        return None;
+    }
     crate::sys::fuzz_source(path, FUZZ_GET_RANDOM)
 }
 
@@ -408,15 +410,14 @@ pub(crate) struct NewRollouts {
 }
 
 impl NewRollouts {
-    /// The rollouts of this process: none outside Antithesis.
-    pub(crate) fn of_process() -> NewRollouts {
-        NewRollouts::of(
-            antithesis_output_dir_from(crate::sys::env_var).map(|_| String::from(ROLLOUT_FILE)),
-        )
+    /// The rollouts of this process: those [`ROLLOUT_FILE`] reports inside
+    /// Antithesis, none outside it.
+    pub(crate) fn new() -> NewRollouts {
+        NewRollouts::watching(antithesis_env_var_set().then(|| String::from(ROLLOUT_FILE)))
     }
 
     /// The rollouts reported by `rollout_file`, or none.
-    pub(crate) fn of(rollout_file: Option<String>) -> NewRollouts {
+    pub(crate) fn watching(rollout_file: Option<String>) -> NewRollouts {
         let modified = rollout_file.as_deref().and_then(modified);
         NewRollouts {
             rollout_file,

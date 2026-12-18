@@ -1391,8 +1391,9 @@ fn rerandomize_draws(ntc: &NativeTestCase) -> Vec<(bool, bool)> {
 #[cfg(unix)]
 fn machine_watching(dir: &std::path::Path) -> NativeStateMachine {
     let mut sm = NativeStateMachine::new(1, 1, 50).unwrap();
-    sm.new_rollouts =
-        crate::antithesis::NewRollouts::of(Some(dir.join("new").to_str().unwrap().to_string()));
+    sm.new_rollouts = crate::antithesis::NewRollouts::watching(Some(
+        dir.join("new").to_str().unwrap().to_string(),
+    ));
     sm.add_rule(1.0, &[0]).unwrap();
     sm
 }
