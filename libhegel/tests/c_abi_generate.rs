@@ -585,6 +585,40 @@ fn float_draws_respect_spec_and_validate_arguments() {
                 ),
                 HEGEL_E_INVALID_ARG
             );
+            assert_eq!(
+                hegel_generate_float(
+                    ctx,
+                    tc,
+                    64,
+                    0.0,
+                    1e-310,
+                    false,
+                    false,
+                    true,
+                    false,
+                    f64::MIN_POSITIVE,
+                    &mut out,
+                ),
+                HEGEL_E_INVALID_ARG
+            );
+            assert!(last_error(ctx).contains("smallest_nonzero_magnitude"));
+            assert_eq!(
+                hegel_generate_float(
+                    ctx,
+                    tc,
+                    64,
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    false,
+                    true,
+                    true,
+                    false,
+                    f64::from_bits(1),
+                    &mut out,
+                ),
+                HEGEL_E_INVALID_ARG
+            );
+            assert!(last_error(ctx).contains("exclude_min"));
 
             let overran = 'draws: {
                 let check = |rc: hegel_c::hegel_result_t| match rc {

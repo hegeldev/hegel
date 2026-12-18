@@ -73,6 +73,142 @@ fn bounds_leaving_only_an_infinity_without_infinity_are_an_invalid_argument() {
     assert_eq!(generate_float(&mut ntc, &spec).unwrap(), f64::INFINITY);
 }
 
+fn mirror_float_spec(spec: &FloatSpec) -> FloatSpec {
+    FloatSpec {
+        width: spec.width,
+        min_value: -spec.max_value,
+        max_value: -spec.min_value,
+        allow_nan: spec.allow_nan,
+        allow_infinity: spec.allow_infinity,
+        exclude_min: spec.exclude_max,
+        exclude_max: spec.exclude_min,
+        smallest_nonzero_magnitude: spec.smallest_nonzero_magnitude,
+    }
+}
+
+#[test]
+fn exclusive_infinite_bounds_are_an_invalid_argument() {
+    let mut ntc = NativeTestCase::new_random(EngineRng::seeded(3)).unwrap();
+    for width in [32, 64] {
+        for allow_nan in [false, true] {
+            let mut min_inf = float_spec(width, f64::INFINITY, f64::INFINITY);
+            min_inf.allow_nan = allow_nan;
+            min_inf.allow_infinity = true;
+            min_inf.exclude_min = true;
+            let max_neg_inf = mirror_float_spec(&min_inf);
+            for (spec, expected_field) in [(min_inf, "exclude_min"), (max_neg_inf, "exclude_max")] {
+                let EngineError::InvalidArgument(msg) =
+                    generate_float(&mut ntc, &spec).unwrap_err()
+                else {
+                    panic!("expected InvalidArgument");
+                };
+                assert!(msg.contains(expected_field), "unexpected message: {msg}");
+            }
+        }
+    }
+
+    let mut excl_neg_inf = float_spec(64, f64::NEG_INFINITY, -f64::MAX);
+    excl_neg_inf.exclude_min = true;
+    assert_eq!(generate_float(&mut ntc, &excl_neg_inf).unwrap(), -f64::MAX);
+    assert_eq!(
+        generate_float(&mut ntc, &mirror_float_spec(&excl_neg_inf)).unwrap(),
+        f64::MAX
+    );
+}
+
+#[test]
+fn smallest_nonzero_magnitude_rejects_empty_intervals() {
+    let mut ntc = NativeTestCase::new_random(EngineRng::seeded(5)).unwrap();
+
+    let mut excl_zero_64 = float_spec(64, 0.0, 1e-310);
+    excl_zero_64.exclude_min = true;
+    excl_zero_64.smallest_nonzero_magnitude = f64::MIN_POSITIVE;
+
+    let mut excl_threshold_64 = float_spec(64, f64::MIN_POSITIVE / 2.0, f64::MIN_POSITIVE);
+    excl_threshold_64.exclude_max = true;
+    excl_threshold_64.smallest_nonzero_magnitude = f64::MIN_POSITIVE;
+
+    let mut closed_inside_64 = float_spec(64, 0.1, 0.5);
+    closed_inside_64.smallest_nonzero_magnitude = 1.0;
+
+    let mut excl_zero_32 = float_spec(32, 0.0, f64::from(1e-40_f32));
+    excl_zero_32.exclude_min = true;
+    excl_zero_32.smallest_nonzero_magnitude = f64::from(f32::MIN_POSITIVE);
+
+    let mut sub_ulp_snm_32 = float_spec(32, 1.0, 1.0);
+    sub_ulp_snm_32.smallest_nonzero_magnitude = 1.0_f64.next_up();
+
+    let mut clamped_f32_max = float_spec(32, 1.0, f64::INFINITY);
+    clamped_f32_max.smallest_nonzero_magnitude = 2.0_f64.powi(128);
+
+    let mut excl_inf_f32_max = float_spec(32, 1.0, f64::INFINITY);
+    excl_inf_f32_max.allow_infinity = true;
+    excl_inf_f32_max.exclude_max = true;
+    excl_inf_f32_max.smallest_nonzero_magnitude = 2.0_f64.powi(128);
+
+    for pos in [
+        excl_zero_64,
+        excl_threshold_64,
+        closed_inside_64,
+        excl_zero_32,
+        sub_ulp_snm_32,
+        clamped_f32_max,
+        excl_inf_f32_max,
+    ] {
+        let neg = mirror_float_spec(&pos);
+        for spec in [pos, neg] {
+            let EngineError::InvalidArgument(msg) = generate_float(&mut ntc, &spec).unwrap_err()
+            else {
+                panic!("expected InvalidArgument");
+            };
+            assert!(
+                msg.contains("smallest_nonzero_magnitude"),
+                "unexpected message: {msg}"
+            );
+        }
+    }
+}
+
+#[test]
+fn smallest_nonzero_magnitude_accepts_intervals_with_a_valid_float() {
+    let mut ntc = NativeTestCase::new_random(EngineRng::seeded(5)).unwrap();
+
+    let mut zero_only = float_spec(64, 0.0, 0.5);
+    zero_only.smallest_nonzero_magnitude = 1.0;
+    assert_eq!(generate_float(&mut ntc, &zero_only).unwrap(), 0.0);
+    assert_eq!(
+        generate_float(&mut ntc, &mirror_float_spec(&zero_only)).unwrap(),
+        0.0
+    );
+    let mut zero_straddle = float_spec(64, -0.5, 0.5);
+    zero_straddle.smallest_nonzero_magnitude = 1.0;
+    assert_eq!(generate_float(&mut ntc, &zero_straddle).unwrap(), 0.0);
+
+    let mut at_snm = float_spec(64, 0.5, 1.0_f64.next_up());
+    at_snm.exclude_max = true;
+    at_snm.smallest_nonzero_magnitude = 1.0;
+    assert_eq!(generate_float(&mut ntc, &at_snm).unwrap(), 1.0);
+    assert_eq!(
+        generate_float(&mut ntc, &mirror_float_spec(&at_snm)).unwrap(),
+        -1.0
+    );
+
+    for (width, max_finite, snm) in [
+        (32, f64::from(f32::MAX), 2.0_f64.powi(128)),
+        (64, f64::MAX, f64::MAX),
+    ] {
+        let mut inf_only = float_spec(width, max_finite, f64::INFINITY);
+        inf_only.allow_infinity = true;
+        inf_only.exclude_min = true;
+        inf_only.smallest_nonzero_magnitude = snm;
+        assert_eq!(generate_float(&mut ntc, &inf_only).unwrap(), f64::INFINITY);
+        assert_eq!(
+            generate_float(&mut ntc, &mirror_float_spec(&inf_only)).unwrap(),
+            f64::NEG_INFINITY
+        );
+    }
+}
+
 #[test]
 fn narrow_to_f32_keeps_overflowing_finite_draws_finite() {
     let snm = f64::from(f32::from_bits(1));
