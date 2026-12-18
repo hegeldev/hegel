@@ -1,82 +1,55 @@
 # OCaml generator printing
 
-We propose letting OCaml and OxCaml tests draw from any generator.
-Separately, Hegel can share one representation of each draw between display
-and observability. Existing `with_printer` calls keep their syntax.
-When a collection draws from several branches, each element uses the
-printer of the branch that produced it.
+When a generator selects a branch, use that branch's printer for the value
+it draws. Capture the choice during generation and share one representation
+between the failure report and observability.
 
-## 1. Remove `printable` and `unprintable`
+## 1. Propagate the inner generator's printer through `flat_map`
 
-Today `map` returns a `('b, unprintable) generator` because the mapping
-function can change the result type. Callers must supply a printer or use
-`draw_silent`. Even `lists (just 42) ()` fails to type-check because `lists`
-requires a printable element.
+Today [`flat_map`](../frontends/ocaml/lib/generators/generators_core.ml.in)
+discards the inner generator's printer. Hegel can print a list of integers,
+but choosing its length with `flat_map` makes it unprintable.
 
-### Public API
-
-Drop the second type parameter and both witnesses. Draw labels, locations,
-and OxCaml modes stay the same and are omitted here.
+Return the inner generator's printability `'q`. The input's printability
+`'p` is independent because the input only selects the next generator.
+The signatures omit OxCaml modes. Provide portable and nonportable versions
+with the same mode requirements as the corresponding combinators.
 
 ```ocaml
-type 'a generator
-
-val draw : test_case -> 'a generator -> 'a
-val draw_silent : test_case -> 'a generator -> 'a
-val with_printer : ('a -> Sexplib0.Sexp.t) -> 'a generator -> 'a generator
-val printer : 'a generator -> 'a -> Sexplib0.Sexp.t
+val flat_map
+  :  ('a -> ('b, 'q) generator)
+  -> ('a, 'p) generator
+  -> ('b, 'q) generator
 ```
 
-`Generators.printer gen` always returns a function. `with_printer` attaches
-or replaces a printer without affecting generation, span labels, or shrinking.
+This lets a test draw the list directly, even if the length has no printer.
 
 ```ocaml
-let draw_inputs tc =
-  let doubled = map (fun n -> n * 2) (integers ()) in
-  let shown = with_printer [%sexp_of: int] doubled in
-  let n = draw tc shown in
-  let pair = draw tc (tuples2 (integers ()) (just 42)) in
-  let hidden = draw_silent tc doubled in
-  n, pair, hidden
+let draw_numbers tc =
+  let numbers =
+    flat_map
+      (fun n -> lists (integers ()) ~min_size:n ~max_size:n ())
+      (sampled_from [ 2; 4; 8 ])
+  in
+  draw tc numbers
 ```
 
-On a failing replay, the first draw shows the doubled integer and the second
-shows a pair such as `(7 <opaque>)`. The third produces no draw line.
+Draw the length silently, call the function once, and use the resulting
+list generator for both the draw and its representation. If the function
+returns `just n` instead, `draw` rejects the result at compile time. The
+caller must supply a printer or use `draw_silent`.
 
-### Missing printers
+If a test explicitly annotates that list generator as `unprintable`, change
+the annotation to `printable` or let the compiler infer it. An observed
+`draw_silent` will now record the list where it previously recorded
+`"<opaque>"`. It still produces no draw line.
 
-Keep `<opaque>` in S-expressions and `"<opaque>"` in JSON to preserve silent
-observations and generated function traces. `Core.Quickcheck.test` uses `_`
-when callers omit `~sexp_of`.
+`map` can change the type, so its input printer may be unable to print the
+result. Attach a printer for the result or use `draw_silent`.
 
-- Accept `just`, `sampled_from`, `map`, `flat_map`, and `composite` without a
-  printer. Hegel makes no attempt to infer result types at runtime. Part 2
-  lets `flat_map` use the printer of the generator it selects.
-- Lists, tuples, and options preserve their shape and mark only values
-  without printers as opaque. `filter` keeps its source printer.
-- `draw_silent` suppresses the draw line. Observations still include the
-  outermost argument.
-- A derived record can fall back to a field's `sexp_of` if its generator
-  lacks a printer. Explicitly opaque fields stay redacted.
-
-### Implementation and migration
-
-Replace the [generator GADT](../frontends/ocaml/lib/generators/generators_core.ml.in)
-with an ordinary variant. Store the renderer alongside the core when present.
-This avoids wrapping each renderer in `Some` and lets the
-[record renderer](../frontends/ocaml/lib/generators/generators.ml.in)
-distinguish a missing printer from deliberate redaction. Keep `Sexp_only`
-and `Observed` in this phase.
-
-OCaml requires a fixed arity for each type name. In annotations, aliases,
-and module signatures, replace `(point, printable) Hegel.generator` with
-`point Hegel.generator`. Tests that rely on inference should need no edits.
-The compiler will no longer flag missing printers.
-
-Update PPX signatures, stateful pools, and the Jane Street and Async
-interfaces together. Rebuild derived code with the matching PPX. Preserve
-`~portable`, the generator's contention guarantees, and the portable and
-nonportable printer APIs. OxCaml users should need no new annotations.
+```ocaml
+let keys = map Key.of_int (integers ()) |> with_printer Key.sexp_of_t
+```
 
 ## 2. Share one representation across output formats
 
@@ -96,12 +69,16 @@ and JSONL schema unchanged.
 
 ### Public API
 
-Keep the S-expression APIs and add `with_string_printer` for verbatim text,
-including OCaml expressions and diagnostics such as durations in milliseconds.
+Add `with_string_printer` for verbatim text, including OCaml expressions
+and diagnostics such as durations in milliseconds.
 
 ```ocaml
-val with_string_printer : ('a -> string) -> 'a generator -> 'a generator
-val ocaml_printer : 'a generator -> 'a -> string
+val with_string_printer
+  :  ('a -> string)
+  -> ('a, 'p) generator
+  -> ('a, printable) generator
+
+val ocaml_printer : ('a, printable) generator -> 'a -> string
 ```
 
 ```ocaml
@@ -132,7 +109,7 @@ Both `with_printer` and `with_string_printer` override the setting.
 | Built-in or derived | Existing printer conventions | OCaml syntax where supported | Existing typed encoding |
 | `with_printer` | User S-expression | User S-expression | Atoms become strings and lists become arrays |
 | `with_string_printer` | Verbatim text | Verbatim text | String containing the text |
-| Missing | `<opaque>` | `<opaque>` | `"<opaque>"` |
+| Unprintable silent draw | No draw line | No draw line | `"<opaque>"` |
 
 If the element printer is `Printf.sprintf "%dms"`, the list displays as
 `(3ms 5ms)` under `Sexp` and `[3ms; 5ms]` under `Ocaml`. Both produce
@@ -149,6 +126,10 @@ the `Ocaml` rendering of a supplied value. Neither accessor receives a draw
 history. Preserve `one_of`'s existing fallback for these calls (first branch
 before a draw, last selected branch afterwards). Never use that shared
 state for reports or observations.
+
+For `flat_map`, the finished value alone cannot identify the inner generator.
+Standalone accessors return `<opaque>` unless the caller attached a result
+printer. During a draw, Hegel uses the selected generator's printer.
 
 To make values reusable in regression tests, quote strings and characters
 and respect OCaml precedence. Functions, opaque values, and custom output
@@ -247,14 +228,26 @@ type 'a capture =
   | From_value
   | Structural of (test_case -> 'a * pending)
 
-type 'a generator =
-  | Opaque of 'a core
-  | Printable of { core : 'a core; repr : 'a -> Value.t; capture : 'a capture }
+type ('a, 'p) generator =
+  | Opaque : 'a core -> ('a, unprintable) generator
+  | Printable :
+      { core : 'a core
+      ; repr : 'a -> Value.t
+      ; capture : 'a capture
+      }
+      -> ('a, printable) generator
+  | Dependent :
+      { core : 'a core
+      ; draw_inner : test_case -> 'a * pending
+      }
+      -> ('a, 'p) generator
 
-let repr gen x =
-  match gen with
-  | Opaque _ -> Value.Opaque
-  | Printable { repr; _ } -> repr x
+let core_of : type a p. (a, p) generator -> a core = function
+  | Opaque core | Printable { core; _ } | Dependent { core; _ } -> core
+
+let repr : type a. (a, printable) generator -> a -> Value.t = function
+  | Printable { repr; _ } -> repr
+  | Dependent _ -> fun _ -> Value.Opaque
 
 let with_printer sexp_of gen =
   Printable
@@ -274,6 +267,12 @@ let printer gen x = Value.to_sexp (repr gen x)
 let ocaml_printer gen x = Value.to_ocaml (repr gen x)
 ```
 
+`flat_map` constructs `Dependent` because it cannot inspect the inner
+generator until it draws the input. Its public signature ties the result's
+printability to the inner generator. `draw_inner` captures that generator's
+result, including for nested `flat_map` calls. An explicit `with_printer`
+on the result bypasses inner printing.
+
 `From_value` draws with child capture off and defers the printer for the
 finished value. An override on a whole list therefore skips every element
 printer. Built-in leaves can return `Ready (Value.Int n)` directly after
@@ -285,7 +284,7 @@ logic with the ordinary draw path. Never draw a value twice.
 | Generator | What the parent keeps |
 |---|---|
 | `one_of` | The selected branch's pending result for this occurrence. |
-| `flat_map` | Only the inner generator's result. Draw the input silently and call the mapping function once. |
+| `flat_map` | The selected inner generator's result. |
 | Lists, tuples, options, derived records | Each child's result in element or field order. Finish each child once when assembling the parent. |
 | `filter`, unique lists, tables | Only accepted results. Compare original values or keys for uniqueness. Discard pending work on retry or exception. |
 | `map`, `just`, `sampled_from`, user composites | The explicit printer for the final value, or `Value.Opaque`. Suppress inner output. |
@@ -305,9 +304,11 @@ their parent without creating separate draw lines or observation entries.
 ```ocaml
 let finish = function Ready value -> value | Later build -> build ()
 
-let draw_captured tc gen =
+let draw_captured : type a p. test_case -> (a, p) generator -> a * pending =
+  fun tc gen ->
   match gen with
   | Opaque core -> do_draw core tc, Ready Value.Opaque
+  | Dependent { draw_inner; _ } -> draw_inner tc
   | Printable { capture = Structural draw; _ } -> draw tc
   | Printable { core; repr; capture = From_value } ->
     let x = do_draw core tc in
@@ -359,10 +360,15 @@ An observed silent draw preserved the argument. A whole-list override
 skipped all element printers. The probe did not measure performance or
 implement the fast path for disabled output.
 
-For each phase, compile the shipped examples unchanged on OCaml and OxCaml.
-Check migrated annotations and portable PPX overrides. Compare failure
-snapshots, callback arguments, and JSONL for nested records, redacted fields,
-silent draws, and partially printable containers.
+Compile the shipped examples and portable PPX overrides on OCaml and
+OxCaml. Check that `draw` accepts a printable inner `flat_map` result and
+rejects an unprintable one, even when the input is printable. Verify that
+`map` passes the mapped value to the result printer exactly once per
+rendered draw. Test negative numbers and nested constructors for correct
+parentheses.
+
+Compare failure snapshots, callback arguments, and JSONL for nested records,
+redacted fields, silent draws, and containers with mixed branch printers.
 
 Test both custom printers in both formats, on elements and whole containers.
 Check that switching formats preserves JSON arguments. Verify one printer
