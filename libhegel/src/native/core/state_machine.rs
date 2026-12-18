@@ -428,7 +428,6 @@ impl NativeStateMachine {
         self.workers = workers;
         self.concurrency = concurrency;
         self.started = true;
-        self.new_rollouts.take();
         Ok(self.max_concurrency)
     }
 
@@ -511,7 +510,7 @@ impl NativeStateMachine {
             return Ok(None);
         }
         let new_rollout = self.new_rollouts.take();
-        let forced = (new_rollout && !ntc.next_draw_may_replay()).then_some(true);
+        let forced = (new_rollout && !ntc.must_ask_replay()).then_some(true);
         draws::spanned(ntc, draws::LABEL_RERANDOMIZE, |ntc| {
             if ntc.weighted(P_RERANDOMIZE, forced)? {
                 self.rerandomize(ntc)?;

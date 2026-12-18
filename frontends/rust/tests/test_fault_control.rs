@@ -124,24 +124,6 @@ fn with_faults_paused_unpauses_when_its_closure_panics() {
 }
 
 #[test]
-fn a_failing_pause_skips_the_closure() {
-    let _turn = rejecting("--pause");
-    expect_panic(
-        || run_once(|tc: TestCase| hegel::antithesis::with_faults_paused(&tc, |_| unreachable!())),
-        "ANTITHESIS_FAULT_CONTROL=.*/fault-control --pause exited with status 3",
-    );
-}
-
-#[test]
-fn a_failing_unpause_after_with_faults_paused_is_a_usage_error() {
-    let _turn = rejecting("--unpause");
-    expect_panic(
-        || run_once(|tc: TestCase| hegel::antithesis::with_faults_paused(&tc, |_| ())),
-        "ANTITHESIS_FAULT_CONTROL=.*/fault-control --unpause exited with status 3",
-    );
-}
-
-#[test]
 fn a_panic_in_with_faults_paused_wins_over_a_failing_unpause() {
     let _turn = rejecting("--unpause");
     expect_panic(

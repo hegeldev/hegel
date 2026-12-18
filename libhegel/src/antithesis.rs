@@ -187,7 +187,7 @@ fn report_with(sink: Option<Sink>, location: &TestLocation, passed: bool, output
 /// Where events for Antithesis go: libvoidstar's `fuzz_json_data`, as the
 /// Antithesis SDKs send them, or, when it cannot be loaded, the fallback
 /// SDK's `sdk.jsonl` file at this path.
-pub(crate) enum Sink {
+enum Sink {
     Voidstar(crate::sys::JsonSink),
     File(String),
 }
@@ -379,15 +379,10 @@ fn setup_complete_in(sink: Option<Sink>, dir: &str) {
         return;
     }
     let rollout_file = format!("{dir}/{ROLLOUT_FILE}");
-    if modified(&rollout_file).is_none() {
+    if modified(&rollout_file) != Some(0) {
         return;
     }
-    let waited = crate::sys::DirWatch::new(dir).and_then(|watch| {
-        while modified(&rollout_file) == Some(0) {
-            watch.wait()?;
-        }
-        Ok(())
-    });
+    let waited = crate::sys::wait_in_dir(dir, || modified(&rollout_file) == Some(0));
     waited.unwrap_or_else(|_| crate::sys::stderr_line(&watch_failed(dir)));
 }
 
@@ -428,15 +423,16 @@ impl NewRollouts {
 
     /// The rollouts reported by `rollout_file`, or none.
     pub(crate) fn of(rollout_file: Option<String>) -> NewRollouts {
+        let modified = rollout_file.as_deref().and_then(modified);
         NewRollouts {
             rollout_file,
-            modified: None,
+            modified,
         }
     }
 
     /// Whether the rollout file's modification time has changed since the
-    /// last call: whether a rollout has started since then. The first call
-    /// reports any rollout so far.
+    /// last call, or since construction: whether a rollout has started
+    /// since then.
     pub(crate) fn take(&mut self) -> bool {
         let Some(rollout_file) = &self.rollout_file else {
             return false;

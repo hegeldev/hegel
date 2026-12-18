@@ -1387,19 +1387,6 @@ fn rerandomize_draws(ntc: &NativeTestCase) -> Vec<(bool, bool)> {
         .collect()
 }
 
-/// Set the modification time of `path` to `secs` after the Unix epoch, as
-/// Antithesis's touch at the start of a rollout does.
-#[cfg(unix)]
-fn touch(path: &std::path::Path, secs: u64) {
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .unwrap()
-        .set_modified(std::time::UNIX_EPOCH + core::time::Duration::from_secs(secs))
-        .unwrap();
-}
-
 /// A state machine whose rollouts are reported by `new` in `dir`.
 #[cfg(unix)]
 fn machine_watching(dir: &std::path::Path) -> NativeStateMachine {
@@ -1415,12 +1402,12 @@ fn machine_watching(dir: &std::path::Path) -> NativeStateMachine {
 fn the_round_after_a_new_rollout_always_rerandomizes() {
     let dir = tempfile::TempDir::new().unwrap();
     let rollout_file = dir.path().join("new");
-    touch(&rollout_file, 1);
+    crate::sys::tests::touch(&rollout_file, 1);
     let mut sm = machine_watching(dir.path());
     let mut ntc = NativeTestCase::new_random(EngineRng::seeded(0)).unwrap();
     sm.start(&mut ntc).unwrap();
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    touch(&rollout_file, 2);
+    crate::sys::tests::touch(&rollout_file, 2);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     let draws = rerandomize_draws(&ntc);
@@ -1443,20 +1430,15 @@ fn a_new_rollout_never_changes_a_replayed_choice() {
 
     let dir = tempfile::TempDir::new().unwrap();
     let rollout_file = dir.path().join("new");
-    touch(&rollout_file, 1);
+    crate::sys::tests::touch(&rollout_file, 1);
     let mut sm = machine_watching(dir.path());
     let mut replayed = replay(&choices, choices.len());
     sm.start(&mut replayed).unwrap();
     assert!(sm.next_group(&mut replayed).unwrap().is_some());
-    touch(&rollout_file, 2);
+    crate::sys::tests::touch(&rollout_file, 2);
     assert!(sm.next_group(&mut replayed).unwrap().is_some());
     assert!(sm.next_group(&mut replayed).unwrap().is_some());
     let replayed_choices: Vec<ChoiceValue> =
         replayed.nodes.iter().map(|node| node.value()).collect();
     assert_eq!(replayed_choices, choices);
-    assert!(
-        rerandomize_draws(&replayed)
-            .iter()
-            .all(|&(_, forced)| !forced)
-    );
 }

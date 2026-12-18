@@ -5587,9 +5587,7 @@ pub unsafe extern "C" fn hegel_unpause_faults(
 /// be loaded, appended to `$ANTITHESIS_OUTPUT_DIR/sdk.jsonl`. On tenants
 /// running Antithesis 69 or later it then returns once the first
 /// Antithesis rollout starts, which marks the start of the fuzzing
-/// campaign: Antithesis sets the modification time of
-/// `/opt/antithesis/rollouts/new` to 0 at boot and touches the file at the
-/// start of every rollout, so the call blocks while that time is 0. A
+/// campaign. A
 /// later call, or one from a process started after the first rollout,
 /// returns at once. Release any runtime lock (Python's GIL, OCaml's domain
 /// lock) around it.

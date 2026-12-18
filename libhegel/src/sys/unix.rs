@@ -187,29 +187,22 @@ pub(super) fn modified(path: &str) -> Result<i128, Error> {
     Ok(i128::from(stat.st_mtime) * 1_000_000_000 + i128::from(stat.st_mtime_nsec))
 }
 
-/// An inotify watch for files in one directory being written or having
-/// their metadata changed.
 #[cfg(target_os = "linux")]
-pub(super) struct DirWatch {
-    fd: rustix::fd::OwnedFd,
+pub(super) fn wait_in_dir(dir: &str, mut waiting: impl FnMut() -> bool) -> Result<(), Error> {
+    use rustix::fs::inotify::{CreateFlags, Reader, WatchFlags, add_watch, init};
+    let fd = init(CreateFlags::CLOEXEC)?;
+    add_watch(&fd, dir, WatchFlags::CLOSE_WRITE | WatchFlags::ATTRIB)?;
+    let mut buf = [core::mem::MaybeUninit::uninit(); 4096];
+    let mut reader = Reader::new(&fd, &mut buf);
+    while waiting() {
+        retry_intr(|| reader.next().map(drop))?;
+    }
+    Ok(())
 }
 
-#[cfg(target_os = "linux")]
-impl DirWatch {
-    pub(super) fn new(dir: &str) -> Result<DirWatch, Error> {
-        use rustix::fs::inotify::{CreateFlags, WatchFlags, add_watch, init};
-        let fd = init(CreateFlags::CLOEXEC)?;
-        add_watch(&fd, dir, WatchFlags::CLOSE_WRITE | WatchFlags::ATTRIB)?;
-        Ok(DirWatch { fd })
-    }
-
-    /// Block until the kernel has events for the watch, then read them.
-    pub(super) fn wait(&self) -> Result<(), Error> {
-        let mut buf = [core::mem::MaybeUninit::uninit(); 4096];
-        let mut reader = rustix::fs::inotify::Reader::new(&self.fd, &mut buf);
-        retry_intr(|| reader.next().map(drop))?;
-        Ok(())
-    }
+#[cfg(not(target_os = "linux"))]
+pub(super) fn wait_in_dir(_dir: &str, _waiting: impl FnMut() -> bool) -> Result<(), Error> {
+    Err(Error)
 }
 
 /// Nanoseconds on the monotonic clock (`CLOCK_MONOTONIC`).

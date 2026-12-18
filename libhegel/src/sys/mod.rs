@@ -144,44 +144,13 @@ pub mod fs {
     }
 }
 
-/// A watch on one directory for any of its files being written or having
-/// their metadata (such as their modification time) changed. Linux only:
-/// elsewhere [`DirWatch::new`] fails.
+/// Block while `waiting()` holds, re-checking it whenever a file in `dir`
+/// is written or has its metadata (such as its modification time)
+/// changed. The watch starts before the first check, so no change is
+/// missed. Linux only: elsewhere it fails.
 #[cfg(unix)]
-pub struct DirWatch {
-    #[cfg(target_os = "linux")]
-    inner: imp::DirWatch,
-}
-
-#[cfg(unix)]
-impl DirWatch {
-    /// Watch the directory at `dir`. Events from before this call are not
-    /// seen.
-    #[cfg(target_os = "linux")]
-    pub fn new(dir: &str) -> Result<DirWatch, Error> {
-        Ok(DirWatch {
-            inner: imp::DirWatch::new(dir)?,
-        })
-    }
-
-    /// Watch the directory at `dir`: unsupported off Linux.
-    #[cfg(all(unix, not(target_os = "linux")))]
-    pub fn new(_dir: &str) -> Result<DirWatch, Error> {
-        Err(Error)
-    }
-
-    /// Block until the directory has an event, consuming the events then
-    /// queued.
-    #[cfg(target_os = "linux")]
-    pub fn wait(&self) -> Result<(), Error> {
-        self.inner.wait()
-    }
-
-    /// Block for an event: unsupported off Linux.
-    #[cfg(all(unix, not(target_os = "linux")))]
-    pub fn wait(&self) -> Result<(), Error> {
-        Err(Error)
-    }
+pub fn wait_in_dir(dir: &str, waiting: impl FnMut() -> bool) -> Result<(), Error> {
+    imp::wait_in_dir(dir, waiting)
 }
 
 /// A point on the OS monotonic clock, used for deadlines and elapsed-time
@@ -336,7 +305,6 @@ pub type FlushFn = unsafe extern "C" fn();
 /// A channel for JSON events resolved from a shared library: each event
 /// goes to its data function, followed by a flush, as the Antithesis SDKs
 /// send them to libvoidstar.
-#[derive(Debug, Clone, Copy)]
 pub struct JsonSink {
     json_data: JsonDataFn,
     flush: FlushFn,

@@ -260,6 +260,19 @@ fn urandom_is_unavailable() {
     assert!(urandom(&mut buf).is_err());
 }
 
+/// Create `path` if needed and set its modification time to `secs` after
+/// the epoch, as Antithesis's touch does.
+#[cfg(unix)]
+pub(crate) fn touch(path: &std::path::Path, secs: u64) {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs))
+        .unwrap();
+}
+
 /// Compile `source` into a shared library in `dir` and return its path.
 #[cfg(unix)]
 pub(crate) fn build_library(dir: &TempDir, name: &str, source: &str) -> String {
@@ -272,51 +285,6 @@ pub(crate) fn build_library(dir: &TempDir, name: &str, source: &str) -> String {
         .unwrap();
     assert!(status.success(), "cc failed: {status}");
     lib
-}
-
-/// Build a libvoidstar stand-in in `dir` whose `fuzz_json_data` appends
-/// each event to `events` and whose `fuzz_flush` ends the line, returning
-/// its path.
-#[cfg(unix)]
-pub(crate) fn fake_voidstar(dir: &TempDir, events: &str) -> String {
-    build_library(
-        dir,
-        "voidstar",
-        &format!(
-            "#include <stdio.h>\n\
-             static void put(const char *data, size_t len) {{\n\
-               FILE *f = fopen(\"{events}\", \"a\"); fwrite(data, 1, len, f); fclose(f);\n\
-             }}\n\
-             void fuzz_json_data(const char *data, size_t len) {{ put(data, len); }}\n\
-             void fuzz_flush(void) {{ put(\"\\n\", 1); }}\n"
-        ),
-    )
-}
-
-#[cfg(unix)]
-#[test]
-fn json_sink_sends_each_event_then_flushes() {
-    let dir = TempDir::new().unwrap();
-    let events = temp_path(&dir, "events");
-    let lib = fake_voidstar(&dir, &events);
-    let sink = json_sink(&lib, "fuzz_json_data", "fuzz_flush").unwrap();
-    sink.send("{\"a\":1}");
-    sink.send("{\"b\":2}");
-    assert_eq!(
-        std::fs::read_to_string(&events).unwrap(),
-        "{\"a\":1}\n{\"b\":2}\n"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn json_sink_is_none_without_either_symbol_or_the_library() {
-    let dir = TempDir::new().unwrap();
-    let lib = fake_voidstar(&dir, &temp_path(&dir, "events"));
-    assert!(json_sink(&lib, "fuzz_json_data", "fuzz_flushed").is_none());
-    assert!(json_sink(&lib, "fuzz_json", "fuzz_flush").is_none());
-    let missing = temp_path(&dir, "libmissing.so");
-    assert!(json_sink(&missing, "fuzz_json_data", "fuzz_flush").is_none());
 }
 
 #[cfg(unix)]

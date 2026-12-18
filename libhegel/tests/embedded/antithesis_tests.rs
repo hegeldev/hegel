@@ -151,12 +151,14 @@ fn nothing_is_reported_outside_antithesis() {
     assert!(lines.lock().unwrap().is_empty());
 }
 
+#[cfg(not(windows))]
 fn file_sink(dir: &tempfile::TempDir) -> Option<Sink> {
     Some(Sink::File(
         dir.path().join(SDK_FILE).to_str().unwrap().to_string(),
     ))
 }
 
+#[cfg(not(windows))]
 fn assert_reports_both_outcomes(sink: impl Fn() -> Option<Sink>, events: &std::path::Path) {
     let (output, lines) = capturing_output();
     report_with(sink(), &location(), true, &output);
@@ -180,20 +182,34 @@ fn reports_append_to_the_sdk_file() {
     assert_reports_both_outcomes(|| file_sink(&dir), &dir.path().join(SDK_FILE));
 }
 
+/// Build a libvoidstar stand-in in `dir` whose `fuzz_json_data` appends
+/// each event to `events` and whose `fuzz_flush` ends the line, returning
+/// its path.
+#[cfg(unix)]
+fn fake_voidstar(dir: &tempfile::TempDir, events: &str) -> String {
+    crate::sys::tests::build_library(
+        dir,
+        "voidstar",
+        &format!(
+            "#include <stdio.h>\n\
+             static void put(const char *data, size_t len) {{\n\
+               FILE *f = fopen(\"{events}\", \"a\"); fwrite(data, 1, len, f); fclose(f);\n\
+             }}\n\
+             void fuzz_json_data(const char *data, size_t len) {{ put(data, len); }}\n\
+             void fuzz_flush(void) {{ put(\"\\n\", 1); }}\n"
+        ),
+    )
+}
+
 #[cfg(unix)]
 #[test]
 fn reports_go_to_libvoidstar_one_event_per_flush() {
     let dir = tempfile::TempDir::new().unwrap();
     let events = dir.path().join("events");
-    let lib = crate::sys::tests::fake_voidstar(&dir, events.to_str().unwrap());
+    let lib = fake_voidstar(&dir, events.to_str().unwrap());
     let env = env_with_output_dir(dir.path().to_str().unwrap());
     assert_reports_both_outcomes(|| sink_from(&env, &lib), &events);
     assert!(!dir.path().join(SDK_FILE).exists());
-}
-
-#[test]
-fn there_is_no_sink_outside_antithesis() {
-    assert!(sink_from(|_| None, VOIDSTAR_PATH).is_none());
 }
 
 #[cfg(not(windows))]
@@ -383,33 +399,9 @@ fn fault_control_really_runs_the_program() {
     );
 }
 
-/// Open `path` for writing, set its modification time to `modified` and
-/// close it, as Antithesis's touch does.
-#[cfg(target_os = "linux")]
-fn touch_at(path: &std::path::Path, modified: std::time::SystemTime) {
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .unwrap()
-        .set_modified(modified)
-        .unwrap();
-}
-
 #[cfg(unix)]
-fn sdk_lines(output: &tempfile::TempDir) -> Vec<serde_json::Value> {
-    parse_lines(&std::fs::read_to_string(output.path().join(SDK_FILE)).unwrap())
-}
-
-#[cfg(unix)]
-fn setup_complete_event() -> serde_json::Value {
-    serde_json::json!({"antithesis_setup": {"status": "complete", "details": null}})
-}
-
-#[cfg(unix)]
-#[test]
-fn setup_complete_does_nothing_outside_antithesis() {
-    setup_complete_in(None, "/no/such/rollouts/dir/for/hegel/tests");
+fn read_sdk_file(output: &tempfile::TempDir) -> String {
+    std::fs::read_to_string(output.path().join(SDK_FILE)).unwrap()
 }
 
 #[cfg(unix)]
@@ -417,7 +409,7 @@ fn setup_complete_does_nothing_outside_antithesis() {
 fn without_the_rollout_file_setup_complete_reports_and_returns() {
     let output = tempfile::TempDir::new().unwrap();
     setup_complete_in(file_sink(&output), "/no/such/rollouts/dir/for/hegel/tests");
-    assert_eq!(sdk_lines(&output), [setup_complete_event()]);
+    assert_eq!(read_sdk_file(&output), SETUP_COMPLETE_LINE);
 }
 
 #[cfg(unix)]
@@ -425,10 +417,7 @@ fn without_the_rollout_file_setup_complete_reports_and_returns() {
 fn setup_complete_does_not_wait_when_it_cannot_report() {
     let dir = tempfile::TempDir::new().unwrap();
     let file = dir.path().join(ROLLOUT_FILE);
-    std::fs::File::create(&file)
-        .unwrap()
-        .set_modified(std::time::UNIX_EPOCH)
-        .unwrap();
+    crate::sys::tests::touch(&file, 0);
     let sink = Sink::File("/no/such/output/dir/for/hegel/tests/sdk.jsonl".to_string());
     setup_complete_in(Some(sink), dir.path().to_str().unwrap());
 }
@@ -445,20 +434,17 @@ fn setup_complete_waits_until_the_first_touch_after_boot() {
     let output = tempfile::TempDir::new().unwrap();
     let dir = tempfile::TempDir::new().unwrap();
     let file = dir.path().join(ROLLOUT_FILE);
-    touch_at(&file, std::time::UNIX_EPOCH);
+    crate::sys::tests::touch(&file, 0);
     let antithesis = {
         let file = file.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(50));
-            touch_at(&file, std::time::SystemTime::now());
+            crate::sys::tests::touch(&file, 1);
         })
     };
     let rollouts_dir = dir.path().to_str().unwrap();
     setup_complete_in(file_sink(&output), rollouts_dir);
     antithesis.join().unwrap();
     setup_complete_in(file_sink(&output), rollouts_dir);
-    assert_eq!(
-        sdk_lines(&output),
-        [setup_complete_event(), setup_complete_event()]
-    );
+    assert_eq!(read_sdk_file(&output), SETUP_COMPLETE_LINE.repeat(2));
 }

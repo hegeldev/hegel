@@ -3319,7 +3319,7 @@ impl NativeTestCase {
         self.pre_choice()?;
 
         let idx = self.nodes.len();
-        let replayed = if self.must_ask_replay(idx) {
+        let replayed = if self.must_ask_replay() {
             self.resolve_choice_replayed(
                 idx,
                 || kind.simplest(),
@@ -3497,7 +3497,7 @@ impl NativeTestCase {
 
         let idx = self.nodes.len();
 
-        if self.must_ask_replay(idx) {
+        if self.must_ask_replay() {
             if let Some(decided) = self.resolve_choice_replayed(idx, simplest, unit, from_prefix)? {
                 return Ok(decided);
             }
@@ -3510,19 +3510,13 @@ impl NativeTestCase {
         Ok((random(rng)?, false))
     }
 
-    /// Whether the next draw may be answered by the replay or the trailing
-    /// template rather than drawn afresh; see [`Self::must_ask_replay`].
-    pub(crate) fn next_draw_may_replay(&self) -> bool {
-        self.must_ask_replay(self.nodes.len())
-    }
-
-    /// Whether the draw at `idx` has to ask the replay or the trailing
+    /// Whether the next draw has to ask the replay or the trailing
     /// template for its value: it does before the position the replay
     /// leaves every draw to the RNG from, and whenever a trailing
     /// template stands ready to answer draws past it.
     #[inline]
-    fn must_ask_replay(&self, idx: usize) -> bool {
-        idx < self.replay.plain_from() || self.trailing_template.is_some()
+    pub(crate) fn must_ask_replay(&self) -> bool {
+        self.nodes.len() < self.replay.plain_from() || self.trailing_template.is_some()
     }
 
     /// [`Self::resolve_choice`] for a draw at `idx` the replay or the
