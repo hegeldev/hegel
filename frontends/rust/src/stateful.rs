@@ -742,8 +742,11 @@ fn note_panic_trailer(tc: &TestCase, e: &(dyn std::any::Any + Send), trailer: &s
 /// Run an invariant body, with fault injection paused around it when the
 /// invariant asks for that (see [`Invariant::pause_faults`]).
 fn apply_invariant(tc: &TestCase, pause_faults: bool, body: impl FnOnce()) {
-    let _paused = pause_faults.then(|| crate::antithesis::FaultsPaused::new(tc));
-    body();
+    if pause_faults {
+        crate::antithesis::with_faults_paused(tc, |_| body());
+    } else {
+        body();
+    }
 }
 
 /// Run invariants at a join point. With a machine, each invariant runs only
