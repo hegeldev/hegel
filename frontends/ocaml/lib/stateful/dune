@@ -1,0 +1,59 @@
+(rule
+ (target concurrency.ml)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:concurrency.ml.in})))
+
+(rule
+ (target concurrency.mli)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:concurrency.mli.in})))
+
+(rule
+ (target concurrency_internal.ml)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:concurrency_internal.ml.in})))
+
+(rule
+ (target concurrency_internal.mli)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:concurrency_internal.mli.in})))
+
+(rule
+ (target stateful.ml)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:stateful.ml.in})))
+
+(rule
+ (target stateful.mli)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:stateful.mli.in})))

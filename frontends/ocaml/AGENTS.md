@@ -90,13 +90,15 @@ lib/                         # Library source
                              #   — `#ifdef OXCAML` compiler compat — into the
                              #   .ml/.mli the library builds from. Most .mli and
                              #   several .ml are .in now: see OxCaml portability)
-  locked.mli.in              # Locked: mutex-guarded shared data. dune `select`
+  compat/                    # Compiler-specific data structures selected by Dune
+    locked.mli.in            # Locked: mutex-guarded shared data. dune `select`
     locked.mutex.ml          #   picks locked.capsule.ml (capsule0, OxCaml) or
     locked.capsule.ml        #   locked.mutex.ml (Mutex + value). Core-free.
                              #   locked.capsule.ml is OxCaml syntax and listed in
                              #   .ocamlformat-ignore
+    immutable_array.*.ml     # Array on upstream OCaml, Iarray on OxCaml
   ffi/                       # bindings to native libhegel (NOT instrumented)
-    ffi.ml                   # dlopen + 1:1 C-ABI wrappers; settings/run/test_case
+    ffi.ml.in                # dlopen + 1:1 C-ABI wrappers; settings/run/test_case
                              #   handles; typed draws + string-generator handles;
                              #   events; the pretty-printer document (printer_*,
                              #   test_case_printer, note); the temporal draws,
@@ -117,45 +119,54 @@ lib/                         # Library source
                              #   calls, through dlsym'd function pointers
     loader.ml                # locate libhegel at runtime (env > site > the
                              #   checkout's in-tree target/ build (libhegel_c.<ext>))
-  cli.ml / cli.mli           # Hegel.main: cmdliner flags (--profile applied
+  runner/                    # Test execution and configuration
+    cli.ml / cli.mli         # Hegel.main: cmdliner flags (--profile applied
                              #   first, through set_default_profile, before the
                              #   caller's settings thunk runs), single_test_case
                              #   (test_cases = 1, Too_slow + Test_cases_too_large
                              #   suppressed, which lifts the choice limit), and
                              #   main (Cmd.eval ~catch:false, then exit).
                              #   Doc-hidden re-export Hegel.Cli for tests
-  settings.ml / settings.mli # Hegel.Settings: the settings record (type t), its
+    settings.ml/.mli.in      # Hegel.Settings: the settings record (type t), its
                              #   verbosity/database/phase/health_check/backend enums,
                              #   default ()/from_profile/create materialized from
                              #   the engine's settings profiles (to_ffi/of_ffi)
-  internal.ml.in             # Test runner + run lifecycle + typed-draw wrappers on
+    internal.ml.in           # Test runner + run lifecycle + typed-draw wrappers on
                              #   top of Hegel_ffi.Ffi; note/print_line/render_sexp
                              #   (engine-side output, see Pretty printing); events
                              #   (cppo → internal.ml)
-  generators.ml.in           # Re-export shim: include the generators_* modules,
-                             #   plus module Temporal = Generators_temporal
-                             #   (cppo → generators.ml; generators.mli.in likewise)
-  generators_core.ml         # generator type; draw/draw_silent, map/flat_map/filter,
-                             #   composite, span labels — the discriminated union
-  generators_primitives.ml   # integers, booleans, floats, text, binary, just, formats
-  generators_collections.ml  # lists, assoc_lists, hash_tables (+ the table-agnostic
-                             #   make_hash_tables), and the collection protocol
-  generators_combinators.ml  # sampled_from, one_of, tuples2/3/4
-  generators_functions.ml    # functions/functions2/functions3: memoized
-                             #   function generators (Claessen's show/shrink,
-                             #   but no trie — the engine shrinks results)
-  generators_temporal.ml.in  # Hegel.Temporal: dates/times/datetimes/instants/
-                             #   offsets/zones/zoned_datetimes/durations/spans,
-                             #   a module per value type (text from the
-                             #   engine's hegel_format_*), the marshalling to
-                             #   and from Ffi (saturation, enum codes, tag
-                             #   masks, zone data, callback guards),
-                             #   Zone_source, the process default source and the
-                             #   resolve/offset_at/info queries (cppo → .ml)
-  derive.ml                  # Hegel.Derive: scope-resolved names derived code
-                             #   refers to (hegel_generator_int/…/char/list/
-                             #   option + the Sexplib0 sexp_of_* converters)
-  stateful.ml.in             # Stateful testing: Pool (shared by both machine kinds),
+    io.ml / io.mli           # Hegel.Io + Hegel.Make: the functor over how a body
+                             #   returning ['a t] is waited on (run_loop hands the
+                             #   engine loop a [wait]). Make's run_hegel_test and
+                             #   sequential Stateful wrap each body with [wait] and
+                             #   call the existing runners; Hegel itself does not
+                             #   use it. Private module, re-exported from hegel.ml
+  generators/                # Generators and derivation support
+    generators.ml.in              # Re-export shim: include the generators_* modules,
+                                  #   plus module Temporal = Generators_temporal
+                                  #   (cppo → generators.ml; generators.mli.in likewise)
+    generators_core.ml.in         # generator type; draw/draw_silent, map/flat_map/filter,
+                                  #   composite, span labels — the discriminated union
+    generators_primitives.ml.in   # integers, booleans, floats, text, binary, just, formats
+    generators_collections.ml.in  # lists, assoc_lists, hash_tables (+ the table-agnostic
+                                  #   make_hash_tables), and the collection protocol
+    generators_combinators.ml.in  # sampled_from, one_of, tuples2/3/4
+    generators_functions.ml.in    # functions/functions2/functions3: memoized
+                                  #   function generators (Claessen's show/shrink,
+                                  #   but no trie — the engine shrinks results)
+    generators_temporal.ml.in     # Hegel.Temporal: dates/times/datetimes/instants/
+                                  #   offsets/zones/zoned_datetimes/durations/spans,
+                                  #   a module per value type (text from the
+                                  #   engine's hegel_format_*), the marshalling to
+                                  #   and from Ffi (saturation, enum codes, tag
+                                  #   masks, zone data, callback guards),
+                                  #   Zone_source, the process default source and the
+                                  #   resolve/offset_at/info queries (cppo → .ml)
+    derive.ml                     # Hegel.Derive: scope-resolved names derived code
+                                  #   refers to (hegel_generator_int/…/char/list/
+                                  #   option + the Sexplib0 sexp_of_* converters)
+  stateful/                  # State machines and their worker pools
+    stateful.ml.in           # Stateful testing: Pool (shared by both machine kinds),
                              #   Rule (sequential, plain mutating step), Concurrent_rule
                              #   (?groups, portable step taking the worker's ctx),
                              #   Invariant, State_machine + run tc (module M) ~init,
@@ -171,15 +182,10 @@ lib/                         # Library source
                              #   run_internal/run_concurrent_internal take the lists
                              #   directly and are what the PPX-generated run calls.
                              #   Rule and invariant bodies run on indent-2 block handles
-  io.ml / io.mli             # Hegel.Io + Hegel.Make: the functor over how a body
-                             #   returning ['a t] is waited on (run_loop hands the
-                             #   engine loop a [wait]). Make's run_hegel_test and
-                             #   sequential Stateful wrap each body with [wait] and
-                             #   call the existing runners; Hegel itself does not
-                             #   use it. Private module, re-exported from hegel.ml
-  concurrency.ml.in/.mli.in  # Hegel.Concurrency: the capability record
-                             #   (spawn_join_n), threads (the default) and, upstream
-                             #   only (#ifndef OXCAML), the pooled domains
+    concurrency.ml.in/.mli.in # Hegel.Concurrency: the capability record
+                              #   (spawn_join_n), threads (the default) and, upstream
+                              #   only (#ifndef OXCAML), the pooled domains
+    concurrency_internal.*.in # Thread and domain pool implementation
   jane/                      # Optional hegel.jane sublibrary ((optional) in dune).
     hegel_jane.ml/.mli.in    #   Core.Hashtbl hash_tables + pool helpers
     test/                    #   (.mli.in: cppo, the OxCaml portable default)
@@ -242,17 +248,14 @@ ppx/                         # PPX rewriters and derivers
     expect_tests/            # ppx_expect tests (dev-only, disabled in release profile)
                              # (one of the three is copied to ppx_compat.ml = ppx_hegel_compat lib)
 
-test/                        # hegel's own test suite (one executable: test_hegel,
-  dune                       #   Alcotest, package hegel — runs under `-p hegel`;
-                             #   no PPX preprocessing beyond the ppx_js_style linter)
+test/                        # Alcotest suites, grouped like lib/
+  dune                       # Builds test_hegel and test_lazy_load
   test_hegel.ml              # Top-level Alcotest runner
-  test_helpers.ml            # Shared test utilities (+ the test-only parallel and
-                             #   sequential Concurrency capabilities)
-  test_concurrency.ml.in     # Concurrency tests (cppo: the domains tests exist
-                             #   upstream only)
-  test_client.ml             # Internal config + run lifecycle tests (real engine)
-  test_generators_*.ml       # Generator core / primitives / collections / combinators
-  test_stateful.ml           # Stateful testing tests
+  test_helpers.ml            # Shared utilities and test-only Concurrency capabilities
+  ffi/                       # Native library discovery and lazy loading
+  generators/                # Generator families, temporal values and legacy dates
+  runner/                    # Run lifecycle, configuration, cloning and the CLI
+  stateful/                  # State machines and concurrency (cppo for upstream-only domains)
 
 docs/                        # Tutorial and guide documents
   getting-started.md         # Getting Started tutorial (OCaml translation)
@@ -515,7 +518,7 @@ into an inline-tests backend or auto-discovery — the user always writes the
 `dune runtest`-facing entry point themselves, exactly as they would for a
 handwritten property test built on `Hegel.run_hegel_test` directly.
 
-### Type-Directed Derivation (ppx/ + lib/derive.ml)
+### Type-Directed Derivation (ppx/ + lib/generators/derive.ml)
 
 The `ppx_hegel_generator` PPX deriver synthesizes a printable generator from
 type declarations annotated with `[@@deriving hegel_generator]`. It follows
@@ -581,7 +584,7 @@ the base_quickcheck conventions:
    `open Hegel_jane.Derive` replaces `open Hegel.Derive`.
 
 See `GAPS.md` for the deriver's remaining gaps versus base_quickcheck
-(recursion, type parameters, polymorphic variants, …). Note `lib/derive.ml`
+(recursion, type parameters, polymorphic variants, …). Note `lib/generators/derive.ml`
 previously held qualified runtime helpers (`generate_option`/`generate_list`);
 that module was deleted and the filename now hosts `Hegel.Derive`, the
 scope-resolution module described above.
@@ -829,7 +832,7 @@ unlike `hegel.toml`). Invalid UTF-8 in any string is `HEGEL_E_INVALID_ARG` →
 `Settings.register_profile` (`to_ffi ~database_key:None`) never sets one, and
 `Settings.t` has no field for it.
 
-### Settings (lib/settings.ml)
+### Settings (lib/runner/settings.ml)
 
 `Hegel.Settings` is a plain record (`Settings.t`) in the base_quickcheck
 `Test.Config.t` style: `Settings.default ()` is the engine's resolved
@@ -871,7 +874,7 @@ can now fail (an unknown default profile, a malformed `hegel.toml`): it raises
 process, so `test_client.ml` exercises it in a child process
 (`HEGEL_TEST_CONFIG_CHILD`, dispatched at the top of `test_hegel.ml`).
 
-### Test Runner (lib/internal.ml.in)
+### Test Runner (lib/runner/internal.ml.in)
 
 `run_hegel_test` builds an `Ffi.settings` from the OCaml settings, calls
 `Ffi.run_start`, then loops on `Ffi.next_test_case` until it returns `None`. Each
@@ -928,7 +931,7 @@ the print path: `run_rules` calls a rule body from two lines depending on
 `should_print`, so a rule that raises from a tail call used to get two
 origins. With backtrace recording off the origin is `<Exn> at :0`.
 
-### Concurrent stateful testing (lib/stateful.ml.in, lib/concurrency.ml.in)
+### Concurrent stateful testing (lib/stateful/stateful.ml.in, lib/stateful/concurrency.ml.in)
 
 Two runners share `run_machine` and `run_rules`, mirroring hegel-rust's
 `Rule`/`ConcurrentRule` split. Both kinds of rule mutate their state in
@@ -1147,7 +1150,7 @@ guards the syntax upstream cannot parse (`@ m`, kind annotations).
   `capsule0`, `concurrent`, and `parallel` from `../../.github/ocaml/oxcaml-ci.opam`, in
   the same `opam install` as the with-test deps (a second solver call can
   drop packages the first one installed). ocamlformat cannot parse OxCaml
-  syntax: `.in` files are outside `dune fmt`, and `lib/locked.capsule.ml` is
+  syntax: `.in` files are outside `dune fmt`, and `lib/compat/locked.capsule.ml` is
   in `.ocamlformat-ignore`.
 
 ## Key Patterns and Conventions

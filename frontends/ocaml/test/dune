@@ -1,3 +1,5 @@
+(include_subdirs unqualified)
+
 (test
  (name test_hegel)
  (package hegel)
@@ -41,16 +43,3 @@
  (libraries hegel hegel_ffi alcotest core core_unix)
  (preprocess
   (pps ppx_js_style -- -allow-unannotated-ignores)))
-
-; test_concurrency.ml.in is cppo-preprocessed: the Concurrency.domains tests
-; exist only where Concurrency.domains does (not under OxCaml).
-
-(rule
- (target test_concurrency.ml)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:../lib/cppo-flags}
-   -o
-   %{target}
-   %{dep:test_concurrency.ml.in})))
