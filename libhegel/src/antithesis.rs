@@ -334,15 +334,11 @@ fn check_antithesis_output_dir(output_dir: &str) -> Result<(), RunError> {
     Ok(())
 }
 
-/// The directory Antithesis mounts in every container, holding the files
-/// that report its rollouts.
-const ROLLOUTS_DIR: &str = "/opt/antithesis/rollouts";
-
-/// The file in [`ROLLOUTS_DIR`] that Antithesis touches (opens for
-/// writing, sets its modification time and closes) at the start of every
-/// rollout. Antithesis sets its modification time to 0 at boot, so a
-/// later one means the setup complete snapshot has been taken.
-const ROLLOUT_FILE: &str = "new";
+/// The file Antithesis touches (opens for writing, sets its modification
+/// time and closes) at the start of every rollout. Antithesis sets its
+/// modification time to 0 at boot, so a later one means the setup
+/// complete snapshot has been taken.
+const ROLLOUT_FILE: &str = "/opt/antithesis/rollouts/new";
 
 /// The lifecycle event telling Antithesis that setup is over, so it may
 /// snapshot the system and start timelines from it.
@@ -358,16 +354,16 @@ const SETUP_COMPLETE_LINE: &str =
 /// report or to watch is logged, and ends the call without waiting.
 #[cfg(unix)]
 pub(crate) fn setup_complete() {
-    setup_complete_in(sink(), ROLLOUTS_DIR);
+    setup_complete_in(sink(), ROLLOUT_FILE);
 }
 
 #[cfg(not(unix))]
 pub(crate) fn setup_complete() {}
 
-/// [`setup_complete`] with the sink and the rollouts directory `dir`
-/// injected, for tests.
+/// [`setup_complete`] with the sink and the rollout file injected, for
+/// tests.
 #[cfg(unix)]
-fn setup_complete_in(sink: Option<Sink>, dir: &str) {
+fn setup_complete_in(sink: Option<Sink>, rollout_file: &str) {
     let Some(sink) = sink else {
         return;
     };
@@ -378,18 +374,17 @@ fn setup_complete_in(sink: Option<Sink>, dir: &str) {
         ));
         return;
     }
-    let rollout_file = format!("{dir}/{ROLLOUT_FILE}");
-    if modified(&rollout_file) != Some(0) {
+    if modified(rollout_file) != Some(0) {
         return;
     }
-    let waited = crate::sys::wait_in_dir(dir, || modified(&rollout_file) == Some(0));
-    waited.unwrap_or_else(|_| crate::sys::stderr_line(&watch_failed(dir)));
+    let waited = crate::sys::wait_for_change(rollout_file, || modified(rollout_file) == Some(0));
+    waited.unwrap_or_else(|_| crate::sys::stderr_line(&watch_failed(rollout_file)));
 }
 
-/// The message for a failure to watch, or read the watch on, `dir`.
+/// The message for a failure to watch, or read the watch on, `path`.
 #[cfg(unix)]
-fn watch_failed(dir: &str) -> String {
-    format!("Could not watch {dir} for Antithesis rollouts, so not waiting for the first rollout")
+fn watch_failed(path: &str) -> String {
+    format!("Could not watch {path} for Antithesis rollouts, so not waiting for the first rollout")
 }
 
 /// The modification time of the file at `path` in nanoseconds since the
@@ -416,8 +411,7 @@ impl NewRollouts {
     /// The rollouts of this process: none outside Antithesis.
     pub(crate) fn of_process() -> NewRollouts {
         NewRollouts::of(
-            antithesis_output_dir_from(crate::sys::env_var)
-                .map(|_| format!("{ROLLOUTS_DIR}/{ROLLOUT_FILE}")),
+            antithesis_output_dir_from(crate::sys::env_var).map(|_| String::from(ROLLOUT_FILE)),
         )
     }
 

@@ -144,13 +144,14 @@ pub mod fs {
     }
 }
 
-/// Block while `waiting()` holds, re-checking it whenever a file in `dir`
-/// is written or has its metadata (such as its modification time)
-/// changed. The watch starts before the first check, so no change is
-/// missed. Linux only: elsewhere it fails.
+/// Block while `waiting()` holds, re-checking it whenever the file at
+/// `path` is written or has its metadata (such as its modification time
+/// or its link count, as when it is deleted) changed. The watch starts
+/// before the first check, so no change is missed. Linux only: elsewhere
+/// it fails.
 #[cfg(unix)]
-pub fn wait_in_dir(dir: &str, waiting: impl FnMut() -> bool) -> Result<(), Error> {
-    imp::wait_in_dir(dir, waiting)
+pub fn wait_for_change(path: &str, waiting: impl FnMut() -> bool) -> Result<(), Error> {
+    imp::wait_for_change(path, waiting)
 }
 
 /// A point on the OS monotonic clock, used for deadlines and elapsed-time

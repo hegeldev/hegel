@@ -188,10 +188,10 @@ pub(super) fn modified(path: &str) -> Result<i128, Error> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn wait_in_dir(dir: &str, mut waiting: impl FnMut() -> bool) -> Result<(), Error> {
+pub(super) fn wait_for_change(path: &str, mut waiting: impl FnMut() -> bool) -> Result<(), Error> {
     use rustix::fs::inotify::{CreateFlags, Reader, WatchFlags, add_watch, init};
     let fd = init(CreateFlags::CLOEXEC)?;
-    add_watch(&fd, dir, WatchFlags::CLOSE_WRITE | WatchFlags::ATTRIB)?;
+    add_watch(&fd, path, WatchFlags::MODIFY | WatchFlags::ATTRIB)?;
     let mut buf = [core::mem::MaybeUninit::uninit(); 4096];
     let mut reader = Reader::new(&fd, &mut buf);
     while waiting() {
@@ -201,7 +201,7 @@ pub(super) fn wait_in_dir(dir: &str, mut waiting: impl FnMut() -> bool) -> Resul
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn wait_in_dir(_dir: &str, _waiting: impl FnMut() -> bool) -> Result<(), Error> {
+pub(super) fn wait_for_change(_path: &str, _waiting: impl FnMut() -> bool) -> Result<(), Error> {
     Err(Error)
 }
 

@@ -408,7 +408,10 @@ fn read_sdk_file(output: &tempfile::TempDir) -> String {
 #[test]
 fn without_the_rollout_file_setup_complete_reports_and_returns() {
     let output = tempfile::TempDir::new().unwrap();
-    setup_complete_in(file_sink(&output), "/no/such/rollouts/dir/for/hegel/tests");
+    setup_complete_in(
+        file_sink(&output),
+        "/no/such/rollouts/dir/for/hegel/tests/new",
+    );
     assert_eq!(read_sdk_file(&output), SETUP_COMPLETE_LINE);
 }
 
@@ -416,35 +419,50 @@ fn without_the_rollout_file_setup_complete_reports_and_returns() {
 #[test]
 fn setup_complete_does_not_wait_when_it_cannot_report() {
     let dir = tempfile::TempDir::new().unwrap();
-    let file = dir.path().join(ROLLOUT_FILE);
+    let file = dir.path().join("new");
     crate::sys::tests::touch(&file, 0);
     let sink = Sink::File("/no/such/output/dir/for/hegel/tests/sdk.jsonl".to_string());
-    setup_complete_in(Some(sink), dir.path().to_str().unwrap());
+    setup_complete_in(Some(sink), file.to_str().unwrap());
 }
 
 #[cfg(unix)]
 #[test]
-fn a_failed_watch_names_the_directory() {
-    assert!(watch_failed("/some/rollouts/dir").contains("/some/rollouts/dir"));
+fn a_failed_watch_names_the_file() {
+    assert!(watch_failed("/some/rollouts/new").contains("/some/rollouts/new"));
 }
 
+/// Run setup complete against a rollout file with modification time 0
+/// while `antithesis` changes it from another thread, returning what was
+/// reported.
 #[cfg(target_os = "linux")]
-#[test]
-fn setup_complete_waits_until_the_first_touch_after_boot() {
+fn setup_complete_while(antithesis: fn(&std::path::Path)) -> String {
     let output = tempfile::TempDir::new().unwrap();
     let dir = tempfile::TempDir::new().unwrap();
-    let file = dir.path().join(ROLLOUT_FILE);
+    let file = dir.path().join("new");
     crate::sys::tests::touch(&file, 0);
     let antithesis = {
         let file = file.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(50));
-            crate::sys::tests::touch(&file, 1);
+            antithesis(&file);
         })
     };
-    let rollouts_dir = dir.path().to_str().unwrap();
-    setup_complete_in(file_sink(&output), rollouts_dir);
+    setup_complete_in(file_sink(&output), file.to_str().unwrap());
     antithesis.join().unwrap();
-    setup_complete_in(file_sink(&output), rollouts_dir);
-    assert_eq!(read_sdk_file(&output), SETUP_COMPLETE_LINE.repeat(2));
+    setup_complete_in(file_sink(&output), file.to_str().unwrap());
+    read_sdk_file(&output)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_complete_waits_until_the_first_touch_after_boot() {
+    let reported = setup_complete_while(|file| crate::sys::tests::touch(file, 1));
+    assert_eq!(reported, SETUP_COMPLETE_LINE.repeat(2));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_complete_stops_waiting_when_the_rollout_file_is_deleted() {
+    let reported = setup_complete_while(|file| std::fs::remove_file(file).unwrap());
+    assert_eq!(reported, SETUP_COMPLETE_LINE.repeat(2));
 }
