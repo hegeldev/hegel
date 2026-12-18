@@ -26,6 +26,12 @@
       <artifactId>hegel-lowlevel</artifactId>
       <version>${project.version}</version>
     </dependency>
+    <!-- The libhegel shared libraries the binding loads. -->
+    <dependency>
+      <groupId>dev.hegel</groupId>
+      <artifactId>hegel-natives</artifactId>
+      <version>${project.version}</version>
+    </dependency>
     <dependency>
       <groupId>net.java.dev.jna</groupId>
       <artifactId>jna</artifactId>
@@ -50,11 +56,6 @@
       <plugin>
         <groupId>org.codehaus.mojo</groupId>
         <artifactId>build-helper-maven-plugin</artifactId>
-      </plugin>
-
-      <plugin>
-        <groupId>org.codehaus.mojo</groupId>
-        <artifactId>exec-maven-plugin</artifactId>
       </plugin>
 
       <plugin>

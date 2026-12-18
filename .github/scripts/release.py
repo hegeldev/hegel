@@ -207,10 +207,11 @@ JAVA = Component(
     manifests=(
         "frontends/java/pom.xml",
         "frontends/java/hegel-lowlevel/pom.xml",
+        "frontends/java/hegel-natives/pom.xml",
         "frontends/java/hegel/pom.xml",
         "frontends/java/hegel-jna/pom.xml",
     ),
-    crates=("hegel-parent", "hegel-lowlevel", "hegel", "hegel-jna"),
+    crates=("hegel-parent", "hegel-lowlevel", "hegel-natives", "hegel", "hegel-jna"),
     source_dirs=(
         "frontends/java/shared/src/main/",
         "frontends/java/hegel-lowlevel/src/main/",
@@ -218,6 +219,7 @@ JAVA = Component(
         "frontends/java/hegel-jna/src/main/",
         "frontends/java/pom.xml",
         "frontends/java/hegel-lowlevel/pom.xml",
+        "frontends/java/hegel-natives/pom.xml",
         "frontends/java/hegel/pom.xml",
         "frontends/java/hegel-jna/pom.xml",
     ),
