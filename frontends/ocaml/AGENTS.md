@@ -186,6 +186,9 @@ lib/                         # Library source
                               #   (spawn_join_n), threads (the default) and, upstream
                               #   only (#ifndef OXCAML), the pooled domains
     concurrency_internal.*.in # Thread and domain pool implementation
+  observability/             # Observation records and callbacks
+    observability.ml/.mli.in      # Public types and observer registration
+    observability_internal.ml.in  # Per-case data collection and decoding
   jane/                      # Optional hegel.jane sublibrary ((optional) in dune).
     hegel_jane.ml/.mli.in    #   Core.Hashtbl hash_tables + pool helpers
     test/                    #   (.mli.in: cppo, the OxCaml portable default)
@@ -249,11 +252,12 @@ ppx/                         # PPX rewriters and derivers
                              # (one of the three is copied to ppx_compat.ml = ppx_hegel_compat lib)
 
 test/                        # Alcotest suites, grouped like lib/
-  dune                       # Builds test_hegel and test_lazy_load
+  dune                       # Builds test_hegel, test_lazy_load and test_observation_choices
   test_hegel.ml              # Top-level Alcotest runner
   test_helpers.ml            # Shared utilities and test-only Concurrency capabilities
   ffi/                       # Native library discovery and lazy loading
   generators/                # Generator families, temporal values and legacy dates
+  observability/             # Callback and file output, including the separate choices test
   runner/                    # Run lifecycle, configuration, cloning and the CLI
   stateful/                  # State machines and concurrency (cppo for upstream-only domains)
 
@@ -328,7 +332,9 @@ allocation before libhegel does any work, so the calls made on every draw, test
 case or state-machine step bypass it: `generate_integer`/`boolean`/`float`,
 `start_span`, `stop_span`, `new_collection`, `collection_more`,
 `collection_free`, `next_test_case`, `test_case_wants_output`,
-`test_case_wants_detail`, `mark_complete`, `test_case_free`,
+`test_case_wants_detail`, `test_case_wants_observation`, `mark_complete`, `test_case_free`,
+`test_case_printer`, `printer_text`, `printer_hard_break`, `printer_free`,
+`test_case_set_observation_data`, `test_case_set_observation_metadata`,
 `state_machine_next_group`, `state_machine_next_rule`,
 `state_machine_rule_rejected`, `state_machine_should_check_invariant`,
 `pause_faults`, `unpause_faults` and `generate_string` (with
@@ -364,7 +370,7 @@ depopt that gates the `(optional)` sublibrary
 container or renderer a Jane Street type used to provide, the dependency is
 refunctionalized — the code takes the operations as closures/parameters, and
 each side instantiates them:
-- pools: `Int_pool` (an `Int_table` of values, no lock: a sequential machine runs its rules one at a time) and `Int_pool_concurrent` (the same table behind a `Locked`) are the client-side pools; `resolve_pool_draw` (find/remove closures) is the shared id-resolution step
+- pools: `Int_pool` and `Int_pool_concurrent` share `resolve_pool_draw`. Both use `Pool_table`, with a `Locked` wrapper for concurrent access. An empty pool rejects the draw. Duplicate or missing variable ids raise `Internal_error`.
 - hash tables: `make_hash_tables ~of_pairs ~sexp_of_t` ← `hash_tables` (Stdlib.Hashtbl) / `Hegel_jane.hash_tables` (Hashtbl.Poly)
 - chars: `make_characters ~of_char ~sexp_of` ← `chars` / `Hegel_jane.chars`. `Core.Char.t = char`, so both sides draw the same value and only the printer differs (`sexp_of_char` vs `Core.Char.sexp_of_t`) — unlike the other refunctionalized pairs, `of_char` is `Fun.id` on both sides, kept only for symmetry with `make_hash_tables`'s `~of_pairs`
 
@@ -410,7 +416,7 @@ Generators are a discriminated union:
 - **Filtered** — wraps source + predicate. Up to `max_filter_attempts` retries before `assume false`; see **Values** for a consuming pool source.
 - **CompositeList** — lists of any element core. Uses the collection protocol (with_collection / collection_more) to generate elements one at a time.
 - **Composite** — a `generate_fn` thunk run inside a labeled span; used by tuples, one_of, `lists ~unique`, and hash tables (all of which now always drive the collection protocol / draw sub-values directly — there is no schema fast path).
-- **Values** — the engine-pool core behind `Stateful.Pool` and `Concurrent_pool`: `{ pool; consume; select : test_case -> filter:(label * predicate) option -> 'a }`, where `select ~filter:None` draws an id from the engine pool and resolves it against the client table. On a consuming pool, `filter` calls `select ~filter:(Some _)`, which runs the attempts itself (`filter_consumed`, given the pool's `size`/`take`/`keep`; the concurrent pool runs the predicate between lock sections): every id an attempt takes stays consumed until the attempts end, then all but the accepted one go back through `hegel_pool_restore` (libhegel 0.45.13), on every exit including a raising predicate, so filtering consumes only the value the test receives. A filter over a filter folds both predicates into one round of attempts (`do_draw_filtered`), as hegel-rust does. `Generators.Int_pool_concurrent` does that under the pool's `Locked`, so the table never disagrees with the engine about which ids exist while workers share it; the sequential `Generators.Int_pool` needs no lock. Both are doc-hidden client sides over `Int_table`; `resolve_pool_draw` is the shared id-resolution step. `hash_tables` is refunctionalized at the API level: `make_hash_tables ~of_pairs ~sexp_of_t` is table-agnostic, `hash_tables` closes it over `Stdlib.Hashtbl`, `Hegel_jane.hash_tables` over `Core.Hashtbl.Poly`.
+- **Values** — the engine-pool core behind `Stateful.Pool` and `Concurrent_pool`: `{ pool; consume; select : test_case -> filter:(label * predicate) option -> 'a }`, where `select ~filter:None` draws an id from the engine pool and resolves it against the client table. On a consuming pool, `filter` calls `select ~filter:(Some _)`, which runs the attempts itself (`filter_consumed`, given the pool's `size`/`take`/`keep`; the concurrent pool runs the predicate between lock sections): every id an attempt takes stays consumed until the attempts end, then all but the accepted one go back through `hegel_pool_restore` (libhegel 0.45.13), on every exit including a raising predicate, so filtering consumes only the value the test receives. A filter over a filter folds both predicates into one round of attempts (`do_draw_filtered`), as hegel-rust does. `Generators.Int_pool_concurrent` does that under the pool's `Locked`, so the table never disagrees with the engine about which ids exist while workers share it; the sequential `Generators.Int_pool` needs no lock. Both use the private `Pool_table` module and resolve ids with `resolve_pool_draw`. `hash_tables` is refunctionalized at the API level: `make_hash_tables ~of_pairs ~sexp_of_t` is table-agnostic, `hash_tables` closes it over `Stdlib.Hashtbl`, `Hegel_jane.hash_tables` over `Core.Hashtbl.Poly`.
 - **Span labels** (libhegel 0.39.0) — a label is an opaque `uint64_t` (OCaml `int64`) identifying the generator that opened a span; the engine treats two spans with the same label as coming from the same generator when it shrinks and mutates, and does nothing else with it. There are no predefined label constants in the ABI any more. `Generators_core.Labels.from_name`/`combine` compute the engine's own hashes (64-bit FNV-1a over the name's bytes / over the labels' little-endian bytes in order — `hegel_label_from_name`/`hegel_label_combine`, pinned equal by `test_labels_match_engine` through the `Ffi.label_*` bindings) so no context is needed at generator construction. Every core stores its `label`, fixed at construction: a `Leaf` from its primitive's name (`leaf ~name:"integers"` → `hegel_ocaml.integers`), and everything built from other generators as `combine [own kind; components' labels…]` (`lists (integers ())` ≠ `lists (text ())`; `map` on a leaf stays a leaf but combines `Labels.mapped` in; `with_printer` leaves the label alone; `Values` is the constant `Labels.pool`). `label_of_core`/`Ppx_internal.label_of` read it back. The deriver emits `combine [fixed_dict|enum_variant; from_name "<type name>"]` so two derived types of the same shape stay distinct. Names are prefixed `hegel_ocaml.` to keep clear of libhegel's own `hegel.<kind>` spans.
 - **Function** — a generated function (`functions`/`functions2`/`functions3`). `build ~name` returns a fresh per-test-case memoized function that draws each result from `returns` on first application (memoized on the argument via structural hash/equality — a polymorphic `Stdlib.Hashtbl` — so `sexp_of_arg` is display-only and an omitted one shows `<opaque>` without collapsing the key) and shows applied pairs as `name arg = result` in the print region of a printing case. Only *top-level* applications print — a pair applied at draw depth > 0 (inside a span) is suppressed, like a nested draw. A distinct core so `draw_silent_named` / `draw_named` can thread the draw-site binding name into the function (see the PPX note below); the name threads even when the function is drawn nested. Result draws are wrapped in a span labelled `combine [Labels.function_result; label of returns]`.
 
@@ -747,11 +753,12 @@ failure report to stderr itself. A failing case passes
 except for `Assert_failure`/`Match_failure`, which carry their own location)
 when `wants_output`, and a `detail` (`render_detail`: `Exception: <exn>` plus
 the recorded backtrace) when `wants_detail`; the engine prints the summary
-after the case's lines in a verbose run and the detail in a debug run. Both
-gates are the engine's (`hegel_test_case_wants_output` /
-`hegel_test_case_wants_detail`, read once per case; `should_print` returns
-`wants_output`): under Quiet, or at Normal a case the engine did not stamp,
-nothing is appended or rendered. `Ffi.mark_complete` raises `Internal_error`
+after the case's lines in a verbose run and the detail in a debug run.
+Observed cases and cases that need detail always request output. The runner
+checks `hegel_test_case_wants_output` first. Only cases that request output
+get a draw-name table and a call to `hegel_test_case_wants_observation`.
+The runner checks `hegel_test_case_wants_detail` only if such a case fails.
+`Ffi.mark_complete` raises `Internal_error`
 when the engine rejects the call. The engine also prints a verbose run's
 "Test case stopped" lines.
 Clones write into their own region, anchored where the clone was made, so
@@ -885,7 +892,7 @@ setting the engine could reject, is now a `Stateful.run ?step_count` argument
 validated by `hegel_new_state_machine`); only the initial `hegel_settings_new`
 can, on a bad profile configuration, raising `Usage_error`.
 Exceptions map to
-`Ffi.mark_complete` statuses: VALID, INVALID (`Assume_rejected`/`Flaky_strategy`),
+`Ffi.mark_complete` statuses: VALID, INVALID (`Assume_rejected`),
 OVERRUN (`Stop_test`, the engine's stop signal during a primitive), INTERESTING
 (any other exception, with a location-derived origin from `extract_origin`).
 
@@ -1068,8 +1075,9 @@ guards the syntax upstream cannot parse (`@ m`, kind annotations).
   from, which the template instance records. A record built from portable
   fields is portable, so each portable instance is compiler-checked with no
   cast. `Internal.test_case` crosses portability and contention: handles cross (see
-  below), `test_aborted`/`draw_depth` are `Atomic.t`, the draw-name table and
-  the `owned` record are `Locked.t` (declared `value mod portable contended`
+  below), `test_aborted`/`draw_depth` are `Atomic.t`, and the first clone or
+  pool installs a shared resource list in the `owned` atomic cell. The
+  draw-name table and resource list use `Locked.t` (declared `value mod portable contended`
   in `locked.mli.in`; `protect`'s result type must cross since it leaves the
   lock). `Concurrent_rule.t.step` is
   `(test_case -> 'ctx @ local -> 'state @ contended -> unit) @@ portable`, so a
@@ -1231,8 +1239,10 @@ from and freed for that one draw.
 ### PPX Deriver Implementation
 
 1. **PPX generates printable generators**: The deriver emits `sexp_of_<t>`
-   (through ppx_sexp_conv's expander library) and wraps the generator in
-   `with_printer sexp_of_<t>`, yielding a `(t, printable) generator` named by
+   (through ppx_sexp_conv's expander library). Records use
+   `Ppx_internal.with_record_printer` to render named fields in observations.
+   Other declarations and records with custom field-level S-expression
+   attributes use `with_printer sexp_of_<t>`. Both yield a `(t, printable) generator` named by
    the quickcheck convention (`hegel_generator` for `t`,
    `hegel_generator_foo` otherwise). A field whose type cannot sexp needs
    `[@sexp.opaque]`; that is the one way bare deriving can fail to compile.

@@ -14,9 +14,8 @@
     - [@hegel.generator] overrides on any type occurrence
     - [@hegel.do_not_generate] on variant constructors
     - always-printable derived generators: the deriver also derives
-      [sexp_of_<t>] (via ppx_sexp_conv's expander) and bakes it in with
-      [with_printer]; [[@sexp.opaque]] is the escape hatch for un-sexpable
-      fields
+      [sexp_of_<t>] via ppx_sexp_conv's expander. [[@sexp.opaque]] hides
+      fields from both the printer and observations
     - [~portable], which draws the same values as the plain derivation *)
 
 open! Core
@@ -481,6 +480,109 @@ let%hegel_test test_opaque_field_e2e tc =
 [@@settings Hegel.Settings.create ~test_cases:20 ~seed:0 ()]
 ;;
 
+let observe_draw generator =
+  let cases = ref [] in
+  let collect = function
+    | Observation.Test_case case -> cases := case :: !cases
+    | Info _ -> ()
+  in
+  let settings = Settings.create ~test_cases:1 ~seed:0 () in
+  let loc = { Stdlib.Lexing.dummy_pos with pos_fname = "example.ml"; pos_lnum = 7 } in
+  let value = ref None in
+  observe ~f:collect (fun () ->
+    run_hegel_test ~settings (fun tc ->
+      value := Some (draw ~loc ~label:"record" tc generator)));
+  match !value, !cases with
+  | Some value, [ { arguments = [ ("record", argument) ]; representation; _ } ] ->
+    let sexp =
+      String.chop_prefix_exn representation ~prefix:"record @ example.ml:7 = "
+      |> Sexp.of_string
+    in
+    Alcotest.(check string)
+      "unchanged representation"
+      (Sexp.to_string (Generators.printer generator value))
+      (Sexp.to_string sexp);
+    value, argument
+  | _ -> Alcotest.fail "expected one record argument"
+;;
+
+let test_record_observation () =
+  let point, argument = observe_draw hegel_generator_point in
+  match argument with
+  | Object [ ("x", Int x); ("y", Int y) ] ->
+    Alcotest.(check (pair int int)) "coordinates" (point.x, point.y) (x, y)
+  | _ -> Alcotest.fail "expected a point with integer coordinates"
+;;
+
+let test_nested_record_observation () =
+  let record, argument = observe_draw Portable_derived.hegel_generator_record in
+  let open Observation in
+  let expected =
+    Object
+      [ "l", Object [ "a", Int record.l.a ]
+      ; ( "o"
+        , match record.o with
+          | None -> Null
+          | Some s -> String s )
+      ; "xs", List (List.map record.xs ~f:(fun n -> Int n))
+      ]
+  in
+  assert (Poly.equal argument expected)
+;;
+
+type credentials =
+  { active : bool
+  ; level : (int[@hegel.generator just 42])
+  ; secret : (int[@sexp.opaque])
+  }
+[@@deriving hegel_generator ~portable]
+
+let test_override_observation () =
+  let value, argument = observe_draw hegel_generator_credentials in
+  match argument with
+  | Object
+      [ ("active", Bool active); ("level", Int level); ("secret", String "<opaque>") ] ->
+    assert (Bool.equal value.active active);
+    Alcotest.(check int) "custom generator" value.level level
+  | _ -> Alcotest.fail "expected the secret to remain opaque"
+;;
+
+type account =
+  { name : (string[@hegel.generator just "alice"])
+  ; password : string [@sexp_drop_if fun _ -> true]
+  }
+[@@deriving hegel_generator]
+
+let test_omitted_field () =
+  match snd (observe_draw hegel_generator_account) with
+  | List [ List [ String "name"; String "alice" ] ] -> ()
+  | _ -> Alcotest.fail "expected the printer to omit the password"
+;;
+
+module Custom = struct
+  type t = int
+
+  let sexp_of_t = sexp_of_int
+  let hegel_generator = just 7
+end
+
+type measurements =
+  { first : (int option[@hegel.generator just (Some 1)])
+  ; second : (float * bool[@hegel.generator just (1.5, false)])
+  ; third : Custom.t
+  }
+[@@deriving hegel_generator]
+
+let test_composite_fields () =
+  match snd (observe_draw hegel_generator_measurements) with
+  | Object
+      [ ("first", Int 1)
+      ; ("second", List [ Float 1.5; Bool false ])
+      ; ("third", String "7")
+      ] -> ()
+  | _ -> Alcotest.fail "expected typed components and the custom field printer"
+;;
+
 let () =
   Alcotest.run
     "hegel-ppx-derive"
@@ -509,6 +611,17 @@ let () =
             `Quick
             test_do_not_generate_nullary_e2e
         ; Alcotest.test_case "do_not_generate (data)" `Quick test_do_not_generate_data_e2e
+        ; Alcotest.test_case "record observation" `Quick test_record_observation
+        ; Alcotest.test_case
+            "nested portable record"
+            `Quick
+            test_nested_record_observation
+        ; Alcotest.test_case
+            "field override and opaque data"
+            `Quick
+            test_override_observation
+        ; Alcotest.test_case "omitted record field" `Quick test_omitted_field
+        ; Alcotest.test_case "composite fields" `Quick test_composite_fields
         ; Alcotest.test_case "default printer" `Quick test_printer_e2e
         ; Alcotest.test_case "opaque field escape hatch" `Quick test_opaque_field_e2e
         ; Alcotest.test_case

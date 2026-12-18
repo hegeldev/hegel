@@ -6,23 +6,7 @@
 open! Core
 module Loader = Hegel_ffi.Loader
 
-let rec remove_tree path =
-  if Stdlib.Sys.is_directory path
-  then (
-    Stdlib.Sys.readdir path
-    |> Array.iter ~f:(fun name -> remove_tree (Filename.concat path name));
-    Core_unix.rmdir path)
-  else Stdlib.Sys.remove path
-;;
-
-(* A tree under a fresh tempdir, removed (recursively, unlike
-   [Test_helpers.with_tempdir]'s flat cleanup) on exit. *)
-let with_tree ~f =
-  Test_helpers.with_tempdir ~prefix:"hegel-loader-test-" ~f:(fun dir ->
-    let root = Filename.concat dir "checkout" in
-    Core_unix.mkdir_p root;
-    Exn.protect ~finally:(fun () -> remove_tree root) ~f:(fun () -> f root))
-;;
+let with_tree = Test_helpers.with_temp_tree ~prefix:"hegel-loader-test-"
 
 let touch root rel =
   let path = Filename.concat root rel in

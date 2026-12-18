@@ -7,6 +7,8 @@
   test_hegel
   test_helpers
   test_client
+  test_observation
+  test_observation_files
   test_cli
   test_clone
   test_concurrency
@@ -32,7 +34,15 @@
   (pps ppx_js_style hegel.template -- -allow-unannotated-ignores))
  (foreign_stubs
   (language c)
-  (names unsetenv_stubs)))
+  (names unsetenv_stubs observation_stubs)))
+
+; The engine reads HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES once per process.
+
+(test
+ (name test_observation_choices)
+ (package hegel)
+ (modules test_observation_choices)
+ (libraries hegel alcotest unix))
 
 ; Runs on its own so nothing else in the process has loaded libhegel first.
 

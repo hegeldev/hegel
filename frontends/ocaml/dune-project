@@ -30,6 +30,7 @@
   (cppo :build)
   (ocaml
    (>= 5.1))
+  (yojson (>= 2.0))
   (sexplib0
    (>= v0.17))
   (ctypes

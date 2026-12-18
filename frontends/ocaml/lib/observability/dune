@@ -1,0 +1,19 @@
+(rule
+ (target observability.mli)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:observability.mli.in})))
+
+(rule
+ (target observability_internal.ml)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:observability_internal.ml.in})))
