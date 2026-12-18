@@ -49,6 +49,24 @@ let draw_association_pairs
     collect [])
 ;;
 
+let render_entries render values =
+  let rec loop sexps arguments = function
+    | [] -> Sexp.List (List.rev sexps), List.rev arguments
+    | value :: rest ->
+      let sexp, argument = render value in
+      loop (sexp :: sexps) (argument :: arguments) rest
+  in
+  loop [] [] values
+;;
+
+let render_list (type r) (output : r output) (render : 'a -> r) values : r =
+  match output with
+  | Sexp_only -> Sexp.List (List.map render values)
+  | Observed ->
+    let sexp, arguments = render_entries render values in
+    sexp, `List arguments
+;;
+
 (** [assoc_lists keys values ?min_size ?max_size ()] creates a generator for
     association lists over printable [keys] and [values]: [(key, value)] pairs,
     in generation order, whose keys are unique.
@@ -64,9 +82,7 @@ let%template assoc_lists
   : (('a * 'b) list, printable) generator MODE(m)
   =
   validate_size_bounds ~min_size ~max_size;
-  let pk = (printer [@mode m]) keys
-  and pv = (printer [@mode m]) values in
-  let sexp_of kvs = Sexp.List (List.map (fun (k, v) -> Sexp.List [ pk k; pv v ]) kvs) in
+  let render output pairs = render_list output (render_pair keys values output) pairs in
   let core =
     Composite
       { label = Labels.combine [ Labels.assoc_list; label_of keys; label_of values ]
@@ -74,25 +90,24 @@ let%template assoc_lists
           (fun data -> draw_association_pairs keys values ~min_size ~max_size data)
       }
   in
-  Printable { core; sexp_of }
+  Printable { core; render }
 [@@mode m = (nonportable, portable)]
 ;;
 
-(** [make_hash_tables ~of_pairs ~sexp_of_t keys values ?min_size ?max_size ()]
+(** [make_hash_tables ?to_pairs ~of_pairs ~sexp_of_t keys values ?min_size ?max_size ()]
     builds a hash-table generator over any table type ['t]. *)
 let%template make_hash_tables
+  ?(to_pairs : ('t -> ('a * 'b) list) option MODE(m))
   ~(of_pairs : (('a * 'b) list -> 't) MODE(m))
   ~(sexp_of_t : (('a -> Sexp.t) -> ('b -> Sexp.t) -> 't -> Sexp.t) MODE(m))
   (keys : ('a, printable) generator MODE(m))
   (values : ('b, printable) generator MODE(m))
   ?(min_size = 0)
-  ?(max_size : int option)
+  ?max_size
   ()
   : ('t, printable) generator MODE(m)
   =
   validate_size_bounds ~min_size ~max_size;
-  let pk = (printer [@mode m]) keys
-  and pv = (printer [@mode m]) values in
   let core =
     Composite
       { label = Labels.combine [ Labels.hash_table; label_of keys; label_of values ]
@@ -101,7 +116,25 @@ let%template make_hash_tables
             of_pairs (draw_association_pairs keys values ~min_size ~max_size data))
       }
   in
-  Printable { core; sexp_of = (fun table -> sexp_of_t pk pv table) }
+  let sexp_of table = sexp_of_t (printer keys) (printer values) table in
+  let render (type r) (output : r output) table : r =
+    match output, to_pairs with
+    | Observed, Some to_pairs ->
+      let render_entry (k, v) =
+        let key_sexp, key_json = render keys Observed k in
+        let value_sexp, value_json = render values Observed v in
+        let name =
+          match key_json with
+          | `String s -> s
+          | _ -> Observability_internal.utf8 (Sexp.to_string key_sexp)
+        in
+        Sexp.List [ key_sexp; value_sexp ], (name, value_json)
+      in
+      let sexp, fields = render_entries render_entry (to_pairs table) in
+      sexp, `Assoc fields
+    | _ -> render_sexp sexp_of output table
+  in
+  Printable { core; render }
 [@@mode m = (nonportable, portable)]
 ;;
 
@@ -116,6 +149,7 @@ let%template hash_tables
   : (('a, 'b) Stdlib.Hashtbl.t, printable) generator MODE(m)
   =
   (make_hash_tables [@mode m])
+    ~to_pairs:(fun table -> Stdlib.Hashtbl.fold (fun k v acc -> (k, v) :: acc) table [])
     ~of_pairs:(fun pairs ->
       let table = Stdlib.Hashtbl.create (List.length pairs) in
       List.iter (fun (k, v) -> Stdlib.Hashtbl.replace table k v) pairs;
@@ -146,9 +180,8 @@ let%template lists
   : ('a list, printable) generator MODE(m)
   =
   validate_size_bounds ~min_size ~max_size;
-  let elt = (printer [@mode m]) elements in
   let element_core = (core_of [@mode m]) elements in
-  let sexp_of xs = Sexp.List (List.map elt xs) in
+  let render output xs = render_list output (render elements output) xs in
   let core =
     if not unique
     then
@@ -182,6 +215,6 @@ let%template lists
                 collect []))
         }
   in
-  Printable { core; sexp_of }
+  Printable { core; render }
 [@@mode m = (nonportable, portable)]
 ;;

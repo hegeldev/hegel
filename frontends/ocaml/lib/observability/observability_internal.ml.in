@@ -1,0 +1,414 @@
+module Ffi = Hegel_ffi.Ffi
+
+#ifdef OXCAML
+#define LOCAL(x) (x @ local)
+let encode : Yojson.Safe.t -> string =
+  Obj.magic_portable (fun x -> Yojson.Safe.to_string x)
+;;
+
+#else
+#define LOCAL(x) x
+let encode = Yojson.Safe.to_string
+#endif
+
+let imported_at = Unix.gettimeofday ()
+
+(* escape only invalid bytes *)
+let utf8 s =
+  if String.is_valid_utf_8 s
+  then s
+  else (
+    let buffer = Buffer.create (String.length s) in
+    let rec copy offset =
+      if offset < String.length s
+      then (
+        let decoded = String.get_utf_8_uchar s offset in
+        let length = Uchar.utf_decode_length decoded in
+        if Uchar.utf_decode_is_valid decoded
+        then Buffer.add_substring buffer s offset length
+        else
+          for i = offset to offset + length - 1 do
+            Buffer.add_string buffer (Char.escaped s.[i])
+          done;
+        copy (offset + length))
+    in
+    copy 0;
+    Buffer.contents buffer)
+;;
+
+let rec json_of_sexp : Sexplib0.Sexp.t -> Yojson.Safe.t = function
+  | Atom s -> `String (utf8 s)
+  | List xs -> `List (List.map json_of_sexp xs)
+;;
+
+type data =
+  { names : (string, int) Hashtbl.t
+  ; mutable arguments : (string * Yojson.Safe.t) list
+  ; timing : (string, float) Hashtbl.t
+  ; predicates : (string, int * int) Hashtbl.t
+  }
+
+type step =
+  { rule_key : string option
+  ; mutable draw_time : float
+  }
+
+type t =
+  { data : data Locked.t
+  ; gc_start_time : float
+  ; step : step Locked.t option
+  }
+
+let create () =
+  { gc_start_time = Ffi.gc_cumulative_time ~start_case:true ()
+  ; data =
+      Locked.create (fun () ->
+        { names = Hashtbl.create 8
+        ; arguments = []
+        ; timing = Hashtbl.create 8
+        ; predicates = Hashtbl.create 4
+        })
+  ; step = None
+  }
+;;
+
+let record_predicate t location satisfied =
+  Locked.protect t.data (fun d ->
+    let key = "assume() at " ^ location in
+    let yes, no = Option.value ~default:(0, 0) (Hashtbl.find_opt d.predicates key) in
+    Hashtbl.replace d.predicates key (if satisfied then yes + 1, no else yes, no + 1))
+;;
+
+let argument_key t name =
+  Locked.protect t.data (fun d ->
+    let base = "generate:" ^ utf8 name in
+    match Hashtbl.find_opt d.names base with
+    | None ->
+      Hashtbl.add d.names base 1;
+      base
+    | Some previous ->
+      let rec next n =
+        let key = base ^ "_" ^ string_of_int n in
+        if Hashtbl.mem d.names key
+        then next (n + 1)
+        else (
+          Hashtbl.add d.names key 1;
+          Hashtbl.replace d.names base n;
+          key)
+      in
+      next (previous + 1))
+;;
+
+let add_time t key elapsed =
+  Locked.protect t.data (fun d ->
+    let total = Option.value ~default:0. (Hashtbl.find_opt d.timing key) in
+    Hashtbl.replace d.timing key (total +. elapsed))
+;;
+
+let draw t name LOCAL(generate) LOCAL(render) =
+  let key = argument_key t name in
+  let started = Ffi.non_gc_time () in
+  let value =
+    Fun.protect generate ~finally:(fun () ->
+      let elapsed = max 0. (Ffi.non_gc_time () -. started) in
+      let timing_key =
+        match t.step with
+        | None -> key
+        | Some step ->
+          Locked.protect step (fun s ->
+            s.draw_time <- s.draw_time +. elapsed;
+            Option.value s.rule_key ~default:key)
+      in
+      add_time t timing_key elapsed)
+  in
+  let sexp, argument = render value in
+  Locked.protect t.data (fun d -> d.arguments <- (key, argument) :: d.arguments);
+  value, sexp
+;;
+
+let start_step t ~name ~selection =
+  let rule_key =
+    Option.map
+      (fun elapsed ->
+        let key = "generate:rule:" ^ name in
+        add_time t key elapsed;
+        key)
+      selection
+  in
+  let step = Locked.create (fun () -> { rule_key; draw_time = 0. }) in
+  let key =
+    (if Option.is_some selection then "execute:rule:" else "execute:invariant:") ^ name
+  in
+  let started = Ffi.non_gc_time () in
+  ( { t with step = Some step }
+  , fun () ->
+      let elapsed = Ffi.non_gc_time () -. started in
+      let draw_time = Locked.protect step (fun s -> s.draw_time) in
+      add_time t key (max 0. (elapsed -. draw_time)) )
+;;
+
+let argv : [ `String of string ] list =
+  List.map (fun s -> `String (utf8 s)) (Array.to_list Sys.argv)
+;;
+
+let submit t ctx handle ~rejection =
+  let gc = Ffi.gc_cumulative_time () -. t.gc_start_time in
+  let arguments, metadata =
+    Locked.protect t.data (fun d ->
+      let timing =
+        Hashtbl.fold
+          (fun k v acc -> (utf8 k, `Float v) :: acc)
+          d.timing
+          [ "overall:gc", `Float gc ]
+      in
+      let predicates =
+        Hashtbl.fold
+          (fun k (yes, no) acc ->
+            (utf8 k, `Assoc [ "satisfied", `Int yes; "unsatisfied", `Int no ]) :: acc)
+          d.predicates
+          []
+      in
+      let fields =
+        [ "timing", `Assoc timing
+        ; "predicates", `Assoc predicates
+        ; "sys.argv", `List (argv :> Yojson.Safe.t list)
+        ; "imported_at", `Float imported_at
+        ]
+      in
+      let fields =
+        match rejection with
+        | None -> fields
+        | Some location ->
+          ("status_reason", `String "failed to satisfy an assumption")
+          :: ("status_reason_location", `String (utf8 location))
+          :: fields
+      in
+      ((encode (`Assoc d.arguments), encode (`Assoc fields)) : string * string))
+  in
+  Ffi.test_case_set_observation_data ctx handle arguments;
+  Ffi.test_case_set_observation_metadata ctx handle metadata
+;;
+
+module Observation = struct
+  type value =
+    | Null
+    | Bool of bool
+    | Int of int
+    | Intlit of string
+    | Float of float
+    | String of string
+    | List of value list
+    | Object of (string * value) list
+
+  type status =
+    | Passed
+    | Failed
+    | Gave_up
+
+  type predicate_counts =
+    { satisfied : int
+    ; unsatisfied : int
+    }
+
+  type shrink_kind =
+    | Full
+    | Probe
+
+  type shrink =
+    { pass : string
+    ; sweep : string
+    ; invocation : int
+    ; candidate : int
+    ; kind : shrink_kind
+    ; accepted : bool option
+    ; misaligned : bool option
+    }
+
+  type choice_node =
+    { kind : string
+    ; value : value
+    ; constraints : (string * value) list
+    ; was_forced : bool
+    }
+
+  type choice_span =
+    { label : string
+    ; start : int
+    ; end_ : int
+    ; discarded : bool
+    }
+
+  type metadata =
+    { traceback : string option
+    ; reproduction_blob : string option
+    ; notes : string list
+    ; predicates : (string * predicate_counts) list
+    ; backend : (string * value) list
+    ; sys_argv : string list
+    ; os_getpid : int
+    ; imported_at : float
+    ; data_status : int
+    ; phase : Settings.phase option
+    ; interesting_origin : string option
+    ; status_reason_location : string option
+    ; choice_nodes : choice_node list option
+    ; choice_spans : choice_span list option
+    ; shrink : shrink option
+    }
+
+  type test_case =
+    { property : string
+    ; run_start : float
+    ; status : status
+    ; status_reason : string
+    ; representation : string
+    ; arguments : (string * value) list
+    ; how_generated : string
+    ; features : (string * float option) list
+    ; coverage : (string * int list) list option
+    ; timing : (string * float) list
+    ; metadata : metadata
+    }
+
+  type info =
+    { property : string
+    ; run_start : float
+    ; title : string
+    ; content : string
+    }
+
+  type t =
+    | Test_case of test_case
+    | Info of info
+end
+
+module Decode = struct
+  open Observation
+  open Yojson.Safe.Util
+
+  let rec lookup key = function
+    | [] -> `Null
+    | (name, value) :: rest -> if String.equal key name then value else lookup key rest
+  ;;
+
+  let member key x = lookup key (to_assoc x)
+  let array f x = List.map f (to_list x)
+  let fields f x = List.map (fun (k, v) -> k, f v) (to_assoc x)
+
+  let optional f = function
+    | `Null -> None
+    | x -> Some (f x)
+  ;;
+
+  let rec value_of_json : Yojson.Safe.t -> value = function
+    | `Null -> Null
+    | `Bool b -> Bool b
+    | `Int n -> Int n
+    | `Intlit s -> Intlit s
+    | `Float x -> Float x
+    | `String s -> String s
+    | `List xs -> List (List.map value_of_json xs)
+    | x -> Object (fields value_of_json x)
+  ;;
+
+  let predicate x =
+    { satisfied = to_int (member "satisfied" x)
+    ; unsatisfied = to_int (member "unsatisfied" x)
+    }
+  ;;
+
+  let shrink x =
+    { pass = to_string (member "pass" x)
+    ; sweep = to_string (member "sweep" x)
+    ; invocation = to_int (member "invocation" x)
+    ; candidate = to_int (member "candidate" x)
+    ; kind = (if member "kind" x = `String "probe" then Probe else Full)
+    ; accepted = to_bool_option (member "accepted" x)
+    ; misaligned = to_bool_option (member "misaligned" x)
+    }
+  ;;
+
+  let node x =
+    { kind = to_string (member "type" x)
+    ; value = value_of_json (member "value" x)
+    ; constraints = fields value_of_json (member "constraints" x)
+    ; was_forced = to_bool (member "was_forced" x)
+    }
+  ;;
+
+  let span x =
+    { label = to_string (index 0 x)
+    ; start = to_int (index 1 x)
+    ; end_ = to_int (index 2 x)
+    ; discarded = to_bool (index 3 x)
+    }
+  ;;
+
+  let phase name =
+    List.find
+      (fun p -> String.equal (Settings.phase_to_string p) name)
+      Settings.all_phases
+  ;;
+
+  let metadata x =
+    { traceback = to_string_option (member "traceback" x)
+    ; reproduction_blob = to_string_option (member "reproduction_blob" x)
+    ; notes = array to_string (member "notes" x)
+    ; predicates = fields predicate (member "predicates" x)
+    ; backend = fields value_of_json (member "backend" x)
+    ; sys_argv = array to_string (member "sys.argv" x)
+    ; os_getpid = to_int (member "os.getpid()" x)
+    ; imported_at = to_number (member "imported_at" x)
+    ; data_status = to_int (member "data_status" x)
+    ; phase = Option.map phase (to_string_option (member "phase" x))
+    ; interesting_origin = to_string_option (member "interesting_origin" x)
+    ; status_reason_location = to_string_option (member "status_reason_location" x)
+    ; choice_nodes = optional (array node) (member "choice_nodes" x)
+    ; choice_spans = optional (array span) (member "choice_spans" x)
+    ; shrink = optional shrink (member "shrink" x)
+    }
+  ;;
+
+  let observation line =
+    let x = Yojson.Safe.from_string line in
+    let string key = to_string (member key x) in
+    let property = string "property" in
+    let run_start = to_number (member "run_start" x) in
+    if String.equal (string "type") "info"
+    then Info { property; run_start; title = string "title"; content = string "content" }
+    else (
+      let status =
+        match string "status" with
+        | "passed" -> Passed
+        | "failed" -> Failed
+        | _ -> Gave_up
+      in
+      Test_case
+        { property
+        ; run_start
+        ; status
+        ; status_reason = string "status_reason"
+        ; representation = string "representation"
+        ; arguments = fields value_of_json (member "arguments" x)
+        ; how_generated = string "how_generated"
+        ; features =
+            fields
+              (function
+                | `String "" -> None
+                | v -> Some (to_number v))
+              (member "features" x)
+        ; coverage = optional (fields (array to_int)) (member "coverage" x)
+        ; timing = fields to_number (member "timing" x)
+        ; metadata = metadata (member "metadata" x)
+        })
+  ;;
+end
+
+let with_observer ~all_threads f run =
+  let callback line =
+    try f (Decode.observation line) with
+    | exn ->
+      Printf.eprintf "Hegel observation callback raised %s\n%!" (Printexc.to_string exn)
+  in
+  Ffi.with_observer ~all_threads ~callback run
+;;

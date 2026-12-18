@@ -1,3 +1,5 @@
+(include_subdirs unqualified)
+
 (library
  (name hegel)
  (public_name hegel)
@@ -5,6 +7,7 @@
   cmdliner
   hegel_ffi
   ipaddr
+  yojson
   sexplib0
   threads.posix
   unix
@@ -12,19 +15,21 @@
   ; installable) it is a capsule, so portable code can use it; elsewhere a
   ; Mutex around the value. Neither variant depends on core.
   (select
-   locked.ml
+   compat/locked.ml
    from
-   (capsule0.prim capsule0.blocking_sync -> locked.capsule.ml)
-   (-> locked.mutex.ml))
+   (capsule0.prim capsule0.blocking_sync -> compat/locked.capsule.ml)
+   (-> compat/locked.mutex.ml))
   ; Immutable_array: an immutable array under OxCaml, so portable code can read
   ; it; elsewhere a plain array.
   (select
-   immutable_array.ml
+   compat/immutable_array.ml
    from
-   (stdlib_stable -> immutable_array.iarray.ml)
-   (-> immutable_array.array.ml)))
+   (stdlib_stable -> compat/immutable_array.iarray.ml)
+   (-> compat/immutable_array.array.ml)))
  (private_modules
   io
+  observability
+  observability_internal
   immutable_array
   locked
   hegel_version
@@ -60,16 +65,6 @@
     "case '%{ocaml_version}' in *+ox*) echo '-D';; *) echo '-U';; esac; echo OXCAML"))))
 
 (rule
- (target generators.mli)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:generators.mli.in})))
-
-(rule
  (target hegel.mli)
  (action
   (run
@@ -78,183 +73,3 @@
    -o
    %{target}
    %{dep:hegel.mli.in})))
-
-(rule
- (target generators.ml)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:generators.ml.in})))
-
-(rule
- (target internal.ml)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:internal.ml.in})))
-
-(rule
- (target concurrency.mli)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:concurrency.mli.in})))
-
-(rule
- (target concurrency.ml)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:concurrency.ml.in})))
-
-(rule
- (target concurrency_internal.mli)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:concurrency_internal.mli.in})))
-
-(rule
- (target concurrency_internal.ml)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:concurrency_internal.ml.in})))
-
-(rule
- (target internal.mli)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:internal.mli.in})))
-
-(rule
- (target stateful.mli)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:stateful.mli.in})))
-
-(rule
- (target settings.mli)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:settings.mli.in})))
-
-(rule
- (target derive.mli)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:derive.mli.in})))
-
-(rule
- (target generators_collections.ml)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:generators_collections.ml.in})))
-
-(rule
- (target generators_core.ml)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:generators_core.ml.in})))
-
-(rule
- (target locked.mli)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:locked.mli.in})))
-
-(rule
- (target generators_primitives.ml)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:generators_primitives.ml.in})))
-
-(rule
- (target generators_combinators.ml)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:generators_combinators.ml.in})))
-
-(rule
- (target generators_functions.ml)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:generators_functions.ml.in})))
-
-(rule
- (target generators_temporal.ml)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:generators_temporal.ml.in})))
-
-(rule
- (target stateful.ml)
- (action
-  (run
-   %{bin:cppo}
-   %{read-strings:cppo-flags}
-   -o
-   %{target}
-   %{dep:stateful.ml.in})))

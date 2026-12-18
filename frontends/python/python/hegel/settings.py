@@ -262,11 +262,11 @@ class Settings:
     ``phases``
         The :class:`Phase` members to run (default all).
     ``observability``
-        Where to write a JSON Lines record of each observed test case and
-        the run statistics: ``None`` (the default), ``"disabled"``,
-        ``"false"`` or ``"0"`` for no files, ``""``, ``"default"``,
-        ``"true"``, ``"1"`` (or ``True``) for the engine's default directory
-        (``.hegel/observed``), or a directory path.
+        Set to ``True`` to write observed cases and run statistics as JSON Lines
+        under ``.hegel/observed``. ``False`` (the default) or ``None`` disables file
+        output. Strings and :class:`os.PathLike` objects specify literal
+        directories, including ``"true"`` and ``"disabled"``. An empty string
+        selects the working directory.
     ``observability_phases``
         The :class:`Phase` members whose test cases are observed (default
         ``generate`` and ``target``). Each reproduced final failure gets a
@@ -327,7 +327,7 @@ class Settings:
     database: str | None
     suppress_health_check: frozenset[HealthCheck]
     phases: frozenset[Phase]
-    observability: str | None
+    observability: bool | str
     observability_phases: frozenset[Phase]
     report_multiple_failures: bool
     stop_on_first_failure: bool
@@ -513,17 +513,23 @@ def _check_database(field: str, value: Any) -> str | None:
     return None
 
 
-def _check_observability(field: str, value: Any) -> str | None:
-    if value is True:
-        return ""
-    if value is False or value is None:
-        return None
+def _check_observability(field: str, value: Any) -> bool | str:
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
     if isinstance(value, (str, os.PathLike)):
         return os.fspath(value)
-    raise InvalidArgument(
-        f'observability={value!r} must be a directory path, "" for the default '
-        "directory, or None to write no files"
-    )
+    raise InvalidArgument(f"observability={value!r} must be a directory path, True, False, or None")
+
+
+def _set_observability(native: _native.Settings, value: bool | str) -> None:
+    if isinstance(value, bool):
+        native.set_observability("" if value else None)
+    elif value in ("", "disabled", "false", "0", "default", "true", "1"):
+        native.set_observability(f"./{value}")
+    else:
+        native.set_observability(value)
 
 
 def _member(cls: type[E]) -> Any:
@@ -561,7 +567,7 @@ _SETTERS: dict[str, Any] = {
     "database": lambda n, v: n.set_database(v),
     "suppress_health_check": lambda n, v: n.set_suppress_health_check(_flags(v)),
     "phases": lambda n, v: n.set_phases(_flags(v)),
-    "observability": lambda n, v: n.set_observability(v),
+    "observability": _set_observability,
     "observability_phases": lambda n, v: n.set_observability_phases(_flags(v)),
     "report_multiple_failures": lambda n, v: n.set_report_multiple_failures(v),
     "stop_on_first_failure": lambda n, v: n.set_stop_on_first_failure(v),
@@ -574,6 +580,7 @@ _SETTERS: dict[str, Any] = {
 
 
 def _read_native(native: _native.Settings) -> dict[str, Any]:
+    observability = native.get_observability()
     return {
         "test_cases": native.get_test_cases(),
         "verbosity": Verbosity(native.get_verbosity()),
@@ -582,7 +589,7 @@ def _read_native(native: _native.Settings) -> dict[str, Any]:
         "database": native.get_database(),
         "suppress_health_check": _unflags(HealthCheck, native.get_suppress_health_check()),
         "phases": _unflags(Phase, native.get_phases()),
-        "observability": native.get_observability(),
+        "observability": {None: False, "": True}.get(observability, observability),
         "observability_phases": _unflags(Phase, native.get_observability_phases()),
         "report_multiple_failures": native.get_report_multiple_failures(),
         "stop_on_first_failure": native.get_stop_on_first_failure(),

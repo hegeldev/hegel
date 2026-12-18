@@ -392,9 +392,69 @@ let excluded_constructor_uses ~loc (td : type_declaration) : structure =
   | _ -> []
 ;;
 
-(** The main deriver. Emits the [sexp_of_<t>] definitions first (via
-    ppx_sexp_conv's expander), then one printable generator per type:
-    [with_printer sexp_of_<t>] around the derived generator. *)
+let is_sexp_attribute attr =
+  let name = attr.attr_name.txt in
+  String.equal name "opaque" || String.starts_with ~prefix:"sexp" name
+;;
+
+let custom_record_shape labels =
+  List.exists (fun ld -> List.exists is_sexp_attribute ld.pld_attributes) labels
+;;
+
+let rec field_renderer ~loc ~overridden ct =
+  let open Ast_builder.Default in
+  let printed () =
+    [%expr
+      Hegel.Generators.Ppx_internal.printed_field [%e Ppx_compat.sexp_of_core_type ct]]
+  in
+  let field gen =
+    [%expr
+      Hegel.Generators.Ppx_internal.field [%e gen] [%e Ppx_compat.sexp_of_core_type ct]]
+  in
+  let overridden =
+    overridden || Option.is_some (Attribute.get generator_override_attribute ct)
+  in
+  let component = field_renderer ~loc ~overridden in
+  if List.exists is_sexp_attribute ct.ptyp_attributes
+  then printed ()
+  else (
+    match ct.ptyp_desc with
+    | Ptyp_constr ({ txt = Lident "list"; _ }, [ element ]) ->
+      [%expr Hegel.Generators.Ppx_internal.list_field [%e component element]]
+    | Ptyp_constr ({ txt = Lident "option"; _ }, [ element ]) ->
+      [%expr Hegel.Generators.Ppx_internal.option_field [%e component element]]
+    | Ptyp_constr ({ txt = lid; _ }, []) when not overridden ->
+      field (pexp_ident ~loc (Located.mk ~loc (mangle_lid ~loc lid)))
+    | Ptyp_constr ({ txt = Lident (("int" | "float" | "bool") as name); _ }, []) ->
+      field (evar ~loc ("Hegel.Derive." ^ generator_name name))
+    | _ ->
+      (match Ppx_compat.extract_tuple_types ct with
+       | None -> printed ()
+       | Some components ->
+         let names = List.map (fun _ -> gen_symbol ~prefix:"_item" ()) components in
+         let fields =
+           List.map2
+             (fun ct name -> [%expr [%e component ct] [%e evar ~loc name]])
+             components
+             names
+         in
+         [%expr
+           fun [%p ppat_tuple ~loc (List.map (pvar ~loc) names)] ->
+             Hegel.Generators.Ppx_internal.tuple_field [%e elist ~loc fields]]))
+;;
+
+let record_fields ~loc labels =
+  let open Ast_builder.Default in
+  let record = gen_symbol ~prefix:"_record" () in
+  let field ld =
+    let name = ld.pld_name.txt in
+    let value = pexp_field ~loc (evar ~loc record) (Located.lident ~loc name) in
+    let render = field_renderer ~loc ~overridden:false ld.pld_type in
+    [%expr [%e estring ~loc name], [%e render] [%e value]]
+  in
+  [%expr fun [%p pvar ~loc record] -> [%e elist ~loc (List.map field labels)]]
+;;
+
 let generate_impl
       ~ctxt
       ((rec_flag, type_decls) : rec_flag * type_declaration list)
@@ -441,12 +501,24 @@ let generate_impl
                "ppx_hegel_generator: unsupported type kind in [@@deriving \
                 hegel_generator]"
          in
-         [%stri
-           let [%p Ast_builder.Default.pvar ~loc gen_name] =
-             [%e with_mode ~portable [%expr Hegel.with_printer]]
-               [%e sexp_of]
-               [%e generator_expr]
-           ;;])
+         let printable =
+           match td.ptype_kind with
+           | Ptype_record labels when not (custom_record_shape labels) ->
+             [%expr
+               [%e
+                 with_mode
+                   ~portable
+                   [%expr Hegel.Generators.Ppx_internal.with_record_printer]]
+                 [%e sexp_of]
+                 [%e record_fields ~loc labels]
+                 [%e generator_expr]]
+           | _ ->
+             [%expr
+               [%e with_mode ~portable [%expr Hegel.with_printer]]
+                 [%e sexp_of]
+                 [%e generator_expr]]
+         in
+         [%stri let [%p Ast_builder.Default.pvar ~loc gen_name] = [%e printable]])
       type_decls
   in
   sexp_items

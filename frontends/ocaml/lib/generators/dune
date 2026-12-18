@@ -1,0 +1,89 @@
+(rule
+ (target derive.mli)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:derive.mli.in})))
+
+(rule
+ (target generators.ml)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:generators.ml.in})))
+
+(rule
+ (target generators.mli)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:generators.mli.in})))
+
+(rule
+ (target generators_collections.ml)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:generators_collections.ml.in})))
+
+(rule
+ (target generators_combinators.ml)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:generators_combinators.ml.in})))
+
+(rule
+ (target generators_core.ml)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:generators_core.ml.in})))
+
+(rule
+ (target generators_functions.ml)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:generators_functions.ml.in})))
+
+(rule
+ (target generators_primitives.ml)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:generators_primitives.ml.in})))
+
+(rule
+ (target generators_temporal.ml)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:generators_temporal.ml.in})))

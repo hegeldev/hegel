@@ -62,8 +62,10 @@ let%template one_of (generators : ('a, printable) generator list MODE(m))
               do_draw (core_of (List.nth generators idx)) data)
         }
     in
-    Printable
-      { core; sexp_of = (fun v -> (printer (List.nth generators (Atomic.get drawn))) v) }
+    let render output value =
+      render (List.nth generators (Atomic.get drawn)) output value
+    in
+    Printable { core; render }
 [@@mode m = (nonportable, portable)]
 ;;
 
@@ -85,6 +87,15 @@ let%template optional_core (element : 'a core MODE(m))
 [@@mode m = (nonportable, portable)]
 ;;
 
+let render_observed_option render value =
+  let sexp_of = Sexplib0.Sexp_conv.sexp_of_option Fun.id in
+  match value with
+  | None -> sexp_of None, `Null
+  | Some value ->
+    let sexp, json = render value in
+    sexp_of (Some sexp), json
+;;
+
 (** [optional element] creates a generator that produces either [None] or
     [Some value] from [element].
 
@@ -94,10 +105,12 @@ let%template optional_core (element : 'a core MODE(m))
 let%template optional (element : ('a, printable) generator MODE(m))
   : ('a option, printable) generator MODE(m)
   =
-  Printable
-    { core = (optional_core [@mode m]) ((core_of [@mode m]) element)
-    ; sexp_of = (fun v -> Sexplib0.Sexp_conv.sexp_of_option (printer element) v)
-    }
+  let render (type r) (output : r output) value : r =
+    match output with
+    | Sexp_only -> Sexplib0.Sexp_conv.sexp_of_option (render element Sexp_only) value
+    | Observed -> render_observed_option (render element Observed) value
+  in
+  Printable { core = (optional_core [@mode m]) ((core_of [@mode m]) element); render }
 [@@mode m = (nonportable, portable)]
 ;;
 
@@ -143,9 +156,7 @@ let%template tuples2
   (g2 : (b, printable) generator MODE(m))
   : (a * b, printable) generator MODE(m)
   =
-  let p1 = (printer [@mode m]) g1
-  and p2 = (printer [@mode m]) g2 in
-  let sexp_of (a, b) = Sexp.List [ p1 a; p2 b ] in
+  let render output pair = render_pair g1 g2 output pair in
   let core =
     Composite
       { label = Labels.combine [ Labels.tuple; label_of g1; label_of g2 ]
@@ -156,7 +167,7 @@ let%template tuples2
             a, b)
       }
   in
-  Printable { core; sexp_of }
+  Printable { core; render }
 [@@mode m = (nonportable, portable)]
 ;;
 
@@ -169,10 +180,14 @@ let%template tuples3
   (g3 : (c, printable) generator MODE(m))
   : (a * b * c, printable) generator MODE(m)
   =
-  let p1 = (printer [@mode m]) g1
-  and p2 = (printer [@mode m]) g2
-  and p3 = (printer [@mode m]) g3 in
-  let sexp_of (a, b, c) = Sexp.List [ p1 a; p2 b; p3 c ] in
+  let render (type r) (output : r output) (a, b, c) : r =
+    let a = render g1 output a in
+    let b = render g2 output b in
+    let c = render g3 output c in
+    match output with
+    | Sexp_only -> Sexp.List [ a; b; c ]
+    | Observed -> Sexp.List [ fst a; fst b; fst c ], `List [ snd a; snd b; snd c ]
+  in
   let core =
     Composite
       { label = Labels.combine [ Labels.tuple; label_of g1; label_of g2; label_of g3 ]
@@ -184,7 +199,7 @@ let%template tuples3
             a, b, c)
       }
   in
-  Printable { core; sexp_of }
+  Printable { core; render }
 [@@mode m = (nonportable, portable)]
 ;;
 
@@ -198,11 +213,16 @@ let%template tuples4
   (g4 : (d, printable) generator MODE(m))
   : (a * b * c * d, printable) generator MODE(m)
   =
-  let p1 = (printer [@mode m]) g1
-  and p2 = (printer [@mode m]) g2
-  and p3 = (printer [@mode m]) g3
-  and p4 = (printer [@mode m]) g4 in
-  let sexp_of (a, b, c, d) = Sexp.List [ p1 a; p2 b; p3 c; p4 d ] in
+  let render (type r) (output : r output) (a, b, c, d) : r =
+    let a = render g1 output a in
+    let b = render g2 output b in
+    let c = render g3 output c in
+    let d = render g4 output d in
+    match output with
+    | Sexp_only -> Sexp.List [ a; b; c; d ]
+    | Observed ->
+      Sexp.List [ fst a; fst b; fst c; fst d ], `List [ snd a; snd b; snd c; snd d ]
+  in
   let core =
     Composite
       { label =
@@ -217,6 +237,6 @@ let%template tuples4
             a, b, c, d)
       }
   in
-  Printable { core; sexp_of }
+  Printable { core; render }
 [@@mode m = (nonportable, portable)]
 ;;

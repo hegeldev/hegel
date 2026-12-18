@@ -384,6 +384,10 @@ end
 
 module Settings = Settings
 
+(** {3 Observability} *)
+
+include module type of Observability NONPORTABLE
+
 (** {3 Running tests} *)
 
 (** A source location identifying a single test. It creates the test's key in

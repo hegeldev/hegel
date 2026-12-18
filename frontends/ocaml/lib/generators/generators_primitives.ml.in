@@ -15,25 +15,49 @@ open Generators_core
 let integers ?(min_value = Int.min_int) ?(max_value = Int.max_int) ()
   : _ MODE(portable)
   =
-  (leaf [@mode portable])
-    ~name:"integers"
-    ~draw:(fun tc -> Internal.generate_integer tc ~min_value ~max_value)
-    ~sexp_of:sexp_of_int
+  let core =
+    (leaf_core [@mode portable]) ~name:"integers" ~draw:(fun tc ->
+      Internal.generate_integer tc ~min_value ~max_value)
+  in
+  let render (type r) (output : r output) n : r =
+    let sexp = sexp_of_int n in
+    match output with
+    | Sexp_only -> sexp
+    | Observed -> sexp, `Int n
+  in
+  Printable { core; render }
 ;;
 
 (** [booleans ?p ()] creates a generator for boolean values, [true] with
     probability [p] (default [0.5]). *)
 let booleans ?(p = 0.5) () : _ MODE(portable) =
-  (leaf [@mode portable])
-    ~name:"booleans"
-    ~draw:(fun tc -> Internal.generate_boolean tc p None)
-    ~sexp_of:sexp_of_bool
+  let core =
+    (leaf_core [@mode portable]) ~name:"booleans" ~draw:(fun tc ->
+      Internal.generate_boolean tc p None)
+  in
+  let render (type r) (output : r output) b : r =
+    let sexp = sexp_of_bool b in
+    match output with
+    | Sexp_only -> sexp
+    | Observed -> sexp, `Bool b
+  in
+  Printable { core; render }
 ;;
 
 (** The smallest positive (subnormal) 64-bit float. Passed as
     [smallest_nonzero_magnitude] so the engine places no magnitude restriction
     on drawn floats. *)
 let smallest_nonzero_magnitude = 5e-324
+
+let json_of_float x : Yojson.Safe.t =
+  if Float.is_nan x
+  then `String "nan"
+  else if Float.is_finite x
+  then `Float x
+  else if x > 0.
+  then `String "inf"
+  else `String "-inf"
+;;
 
 (** [floats ?min_value ?max_value ?exclude_min ?exclude_max ?allow_nan ?allow_infinity ()] creates a generator for floating-point values.
 
@@ -68,9 +92,8 @@ let floats
   in
   let min_value = Option.value min_value ~default:neg_infinity in
   let max_value = Option.value max_value ~default:infinity in
-  (leaf [@mode portable])
-    ~name:"floats"
-    ~draw:(fun tc ->
+  let core =
+    (leaf_core [@mode portable]) ~name:"floats" ~draw:(fun tc ->
       Internal.generate_float
         tc
         ~min_value
@@ -80,7 +103,14 @@ let floats
         ~exclude_min
         ~exclude_max
         ~smallest_nonzero_magnitude)
-    ~sexp_of:sexp_of_float
+  in
+  let render (type r) (output : r output) x : r =
+    let sexp = sexp_of_float x in
+    match output with
+    | Sexp_only -> sexp
+    | Observed -> sexp, json_of_float x
+  in
+  Printable { core; render }
 ;;
 
 (** Unicode general categories that include surrogate codepoints. OCaml strings

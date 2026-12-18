@@ -1,7 +1,7 @@
 {0 Mode-annotated API}
 
-This page lists every public signature that has a mode in OxCaml. Only
-concurrent state machines need modes.
+This page lists Hegel's mode-annotated signatures in OxCaml. Concurrent
+state machines and callbacks that observe all threads require portable code.
 
 A concurrent rule body is portable. Each combinator has a portable version,
 which you select with [[@mode portable]]:
@@ -83,6 +83,22 @@ the {!Hegel_jane} generators other than {!Hegel_jane.hash_tables}.
 
 {!Hegel.Temporal.Zone_source.t} crosses portability and contention, so a
 portable generator can hold a zone source.
+
+{1 Observability}
+
+{[
+val observe
+  :  f:(Observation.t -> unit)
+  -> (unit -> 'a)
+  -> 'a
+  @@ nonportable
+
+val observe_all_threads
+  :  f:(int -> Observation.t -> unit) @ portable
+  -> (unit -> 'a)
+  -> 'a
+  @@ nonportable
+]}
 
 {1 Hegel.Stateful}
 

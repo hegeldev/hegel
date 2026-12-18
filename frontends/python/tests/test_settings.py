@@ -55,11 +55,11 @@ def test_coercions():
     assert settings.verbosity is Verbosity.verbose
     assert settings.backend is Backend.urandom
     assert Settings(database="/tmp/x").database == "/tmp/x"
-    assert Settings().observability is None
+    assert Settings().observability is False
     assert Settings().observability_phases == frozenset({Phase.generate, Phase.target})
-    assert Settings(observability=True).observability == ""
-    assert Settings(observability=False).observability is None
-    assert Settings(observability=None).observability is None
+    assert Settings(observability=True).observability is True
+    assert Settings(observability=False).observability is False
+    assert Settings(observability=None).observability is False
     assert Settings(observability="/tmp/x").observability == "/tmp/x"
 
 
@@ -88,6 +88,21 @@ def test_settings_can_be_copied_and_pickled(settings, duplicate):
     assert repr(duplicated) == repr(settings)
     assert duplicated.test_cases == settings.test_cases
     assert duplicated.replace(seed=1) == settings.replace(seed=1)
+
+
+@pytest.mark.parametrize(
+    "path", ["", "disabled", "false", "0", "default", "true", "1", Path("true")]
+)
+def test_observability_literal_paths(path, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    hegel.run(lambda tc: tc.draw(hegel.generators.booleans()), test_cases=1, observability=path)
+    assert list((tmp_path / path).glob("*_testcases.jsonl"))
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_observability_profile_round_trip(enabled):
+    Settings.register_profile("observe", observability=enabled)
+    assert Settings.from_profile("observe").observability is enabled
 
 
 def test_profiles():

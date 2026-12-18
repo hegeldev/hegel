@@ -15,10 +15,6 @@ exception Stop_test
 (** Raised when an assumption or engine draw rejects the case. *)
 exception Assume_rejected
 
-(** Raised when the client-side pool table diverges from the engine's pool (an
-    id the engine drew is unknown to the client). The case is marked invalid. *)
-exception Flaky_strategy
-
 (** An opaque per-test-case handle, threaded to the test function and to the
     drawing primitives. Created and owned by the run loop.
 
@@ -41,6 +37,25 @@ type test_location =
 (**/**)
 
 val is_high_verbosity : test_case -> bool
+val test_case_wants_observation : test_case -> bool
+val run_printer : ('a -> Sexplib0.Sexp.t) MODE(local) -> 'a -> Sexplib0.Sexp.t
+
+val test_case_observe_draw
+  :  test_case
+  -> string
+  -> (unit -> 'a) MODE(local)
+  -> ('a -> Sexplib0.Sexp.t * Yojson.Safe.t) MODE(local)
+  -> 'a * Sexplib0.Sexp.t
+
+val non_gc_time : unit -> float
+
+val state_machine_observe_step
+  :  test_case
+  -> name:string
+  -> selection:float option
+  -> (test_case -> 'a) MODE(local)
+  -> 'a
+
 val should_print : test_case -> bool
 val draw_depth : test_case -> int
 val incr_draw_depth : test_case -> unit
@@ -140,9 +155,7 @@ val generate_ipv6 : test_case -> string
 (**/**)
 
 (** [assume tc condition] rejects the current test case if [condition] is
-    [false]. The [tc] handle is accepted for API symmetry with the other
-    per-test-case primitives; the rejection is client-side (raising
-    {!Assume_rejected}) and does not consult [tc]. *)
+    [false]. Observed cases record the predicate at the call site. *)
 val assume : test_case -> bool -> unit
 
 (** [note tc message] appends [message] to the test case's output document,

@@ -176,14 +176,40 @@ let test_hash_tables_min_greater_than_max () =
     (Hegel_jane.hash_tables (integers ()) (booleans ()) ~min_size:5 ~max_size:3 ())
 ;;
 
-(* Hash tables render through [Hashtbl.Poly.sexp_of_t]; a single entry keeps the
-   iteration order deterministic. *)
+let test_observed_hash_table () =
+  let keys = integers ~min_value:1 ~max_value:2 () in
+  let table =
+    Hegel_jane.hash_tables keys (booleans ~p:1. ()) ~min_size:2 ~max_size:2 ()
+  in
+  let observed = ref None in
+  let collect = function
+    | Observation.Test_case case -> observed := Some case
+    | Info _ -> ()
+  in
+  let loc = { Lexing.dummy_pos with pos_fname = "example.ml"; pos_lnum = 7 } in
+  observe ~f:collect (fun () ->
+    run_hegel_test ~settings:(Settings.create ~test_cases:1 ~seed:0 ()) (fun tc ->
+      ignore (draw ~loc ~label:"table" tc table)));
+  match !observed with
+  | Some
+      { arguments =
+          [ ("table", Observation.Object [ ("1", Bool true); ("2", Bool true) ]) ]
+      ; representation
+      ; _
+      } ->
+    Alcotest.(check string)
+      "sorted keys"
+      "table @ example.ml:7 = ((1 true) (2 true))"
+      representation
+  | _ -> Alcotest.fail "expected a JSON object with both boolean values"
+;;
+
 let test_printer_hash_table () =
   check_printer
     "hash table"
     (Hegel_jane.hash_tables (integers ()) (integers ()) ())
-    (Core.Hashtbl.Poly.of_alist_exn [ 1, 2 ])
-    "((1 2))"
+    (Core.Hashtbl.Poly.of_alist_exn [ 2, 4; 1, 3 ])
+    "((1 3)(2 4))"
 ;;
 
 let () =
@@ -211,6 +237,7 @@ let () =
             "hash_tables min > max"
             `Quick
             test_hash_tables_min_greater_than_max
+        ; Alcotest.test_case "observed hash table" `Quick test_observed_hash_table
         ; Alcotest.test_case "printer hash table" `Quick test_printer_hash_table
         ]
         @ time_bounds_tests )

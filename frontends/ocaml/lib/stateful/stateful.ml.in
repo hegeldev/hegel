@@ -106,14 +106,26 @@ end
 
 let run_rules tc ~state_machine ~worker_index LOCAL_CTX ~heading ~rule =
   let rec loop LOCAL(ctx) rejected =
+    let started =
+      if Internal.test_case_wants_observation tc
+      then Some (Internal.non_gc_time ())
+      else None
+    in
     match Internal.state_machine_next_rule_for_worker tc ~state_machine ~worker_index with
     | None -> rejected
     | Some rule_index ->
       let name, body = rule rule_index in
+      let selection =
+        Option.map (fun start -> max 0. (Internal.non_gc_time () -. start)) started
+      in
       if Internal.should_print tc then Internal.note tc (heading name);
       (match
          if Internal.should_print tc
-         then Internal.with_block tc ~indent:2 (fun tc -> body tc ctx)
+         then
+           Internal.with_block tc ~indent:2 (fun tc ->
+             Internal.state_machine_observe_step tc ~name ~selection (fun tc ->
+               body tc ctx)
+             NONTAIL)
          else body tc ctx
        with
        | () -> loop ctx rejected
@@ -233,7 +245,7 @@ let reraise_worker_failure (outcomes : Concurrency.outcome list) =
     | _ -> false
   in
   let is_invalid = function
-    | Internal.Assume_rejected | Internal.Flaky_strategy -> true
+    | Internal.Assume_rejected -> true
     | _ -> false
   in
   let is_test_failure = Fun.const true in
@@ -272,7 +284,8 @@ let run_machine
   let print_state () =
     Option.iter
       (fun sexp_of ->
-        Internal.print_line tc (fun () -> [ Text "state = "; Value (sexp_of init) ]))
+        Internal.print_line tc (fun () ->
+          [ Text "state = "; Value (Internal.run_printer sexp_of init) ]))
       sexp_of_state
   in
   let check_invariants ~where ~sample =
@@ -287,7 +300,14 @@ let run_machine
           if invariant.pause_faults then Internal.pause_faults tc;
           match
             if Internal.should_print tc
-            then Internal.with_block tc ~indent:2 (fun tc -> check_invariant i tc)
+            then
+              Internal.with_block tc ~indent:2 (fun tc ->
+                Internal.state_machine_observe_step
+                  tc
+                  ~name:invariant.name
+                  ~selection:None
+                  (fun tc -> check_invariant i tc)
+                NONTAIL)
             else check_invariant i tc
           with
           | () -> if invariant.pause_faults then Internal.unpause_faults tc

@@ -718,16 +718,23 @@ aliases. The public
   `shared/src/main/`, a module's `src/main/` or a `pom.xml`. See
   the root `CONTRIBUTING.md` for the format and the semver rules (on 0.x,
   breaking changes are `minor`, everything else `patch`). CI checks this
-  (`.github/scripts/release.py check`); on merge to main the release job bumps
-  the version in the parent `pom.xml` and each module pom's `<parent>` and the
-  README's install snippet (which must name the current version, or the
-  release fails), moves the text into `CHANGELOG.md`, tags `frontends/java/<version>`, and the
-  `release-java` job publishes the three artifacts to Maven Central
+  (`.github/scripts/release.py check`). Unlike most components this frontend
+  does not release on merge: Maven Central limits how many releases and bytes
+  an organization publishes in a month, so the release files stay in
+  `RELEASE/` on main and `.github/workflows/weekly-release.yml` folds them
+  into one release each Monday (or when run by hand: Actions -> "weekly
+  release" -> Run workflow). Its `release` job bumps the version in the
+  parent `pom.xml` and each module pom's `<parent>` and the README's install
+  snippet (which must name the current version, or the release fails), moves
+  every pending entry into `CHANGELOG.md` and tags `frontends/java/<version>`;
+  its `java` job publishes the three artifacts to Maven Central
   (`.github/scripts/publish_java.py`: `mvn -P release deploy`, signed with
-  the Hegel release key, bundling the libhegel GitHub release's binaries). A
-  libhegel release re-releases this frontend too, with an auto-generated
-  engine-bump entry unless the PR writes a release file here. Never edit
-  `CHANGELOG.md` by hand.
+  the Hegel release key, bundling the libhegel GitHub release's binaries) and
+  `java-source-archive` attaches the source archive to a GitHub release on
+  the tag. Never edit `CHANGELOG.md` by hand.
+- A libhegel release does not re-release this frontend. It writes
+  `RELEASE/libhegel.md` (an engine-bump entry, overwritten by each libhegel
+  release), so the next weekly release ships and names the new engine.
 
 ## Conventions
 

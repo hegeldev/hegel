@@ -11,7 +11,7 @@ _coverage/
 *.o
 *.a
 # Prebuilt libhegel binaries are bundled into the opam release tarball by CI
-# (the archive job in ../../.github/workflows/ocaml-release.yml); they must never
+# (the archive job in ../../.github/workflows/weekly-release.yml); they must never
 # be committed.
 /prebuilt/
 /_build/

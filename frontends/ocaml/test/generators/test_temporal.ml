@@ -234,7 +234,7 @@ let test_order () =
 ;;
 
 let with_captured_failure f =
-  Test_stateful.with_captured_stderr (fun () ->
+  Test_helpers.with_captured_stderr (fun () ->
     match
       Hegel.run_hegel_test
         ~settings:
