@@ -593,3 +593,11 @@ mod reproduce {
         );
     }
 }
+
+#[cfg(feature = "coverage")]
+#[test]
+fn observability_names_its_directory() {
+    assert_eq!(Observability::Default.dir(), Some(".hegel/observed"));
+    assert_eq!(Observability::Disabled.dir(), None);
+    assert_eq!(Observability::Path("x".into()).dir(), Some("x"));
+}

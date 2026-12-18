@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Printed, make_settings_no_db, next_case, ok, start};
+use common::{Printed, complete_case, make_settings_no_db, next_case, ok, start};
 use hegel_c::hegel_phase_t::*;
 use hegel_c::hegel_result_t::*;
 use hegel_c::hegel_status_t::*;
@@ -1185,5 +1185,120 @@ fn printed_and_observed_statistics_share_one_report() {
             ok(hegel_settings_free(ctx, settings));
             ok(hegel_context_free(ctx));
         }
+    }
+}
+
+#[test]
+fn frontends_add_info_records_and_case_coverage() {
+    unsafe {
+        let ctx = hegel_context_new();
+        let s = make_settings_no_db(ctx);
+        ok(hegel_settings_set_test_location(
+            ctx,
+            s,
+            "observe.rs".into(),
+            10,
+            "suite".into(),
+            "covered".into(),
+        ));
+        ok(hegel_settings_set_test_cases(ctx, s, 2));
+        let run = start(ctx, s);
+        let printed = Printed::default();
+        let (callback, data) = printed.sink();
+        ok(hegel_run_set_observability_callback(
+            ctx, run, callback, data,
+        ));
+        assert_eq!(
+            hegel_run_add_observation_info(ctx, ptr::null_mut(), "t".into(), "{}".into()),
+            HEGEL_E_INVALID_HANDLE
+        );
+        assert_eq!(
+            hegel_run_add_observation_info(ctx, run, "t".into(), "{".into()),
+            HEGEL_E_INVALID_ARG
+        );
+        assert_eq!(
+            hegel_run_add_observation_info(
+                ctx,
+                run,
+                hegel_string_t {
+                    data: [0xffu8].as_ptr().cast(),
+                    len: 1
+                },
+                "{}".into()
+            ),
+            HEGEL_E_INVALID_ARG
+        );
+        ok(hegel_run_add_observation_info(
+            ctx,
+            run,
+            "Hegel Coverage".into(),
+            r#"{"status":"running"}"#.into(),
+        ));
+        loop {
+            let tc = next_case(ctx, run);
+            if tc.is_null() {
+                break;
+            }
+            ok(hegel_test_case_set_observation_metadata(
+                ctx,
+                tc,
+                r#"{"coverage":{"new_features":3}}"#.into(),
+            ));
+            ok(complete_case(
+                ctx,
+                tc,
+                HEGEL_STATUS_VALID as u32,
+                ptr::null(),
+            ));
+            ok(hegel_test_case_free(ctx, tc));
+        }
+        ok(hegel_run_add_observation_info(
+            ctx,
+            run,
+            "Hegel Coverage".into(),
+            r#"{"status":"finished"}"#.into(),
+        ));
+        ok(hegel_run_free(ctx, run));
+        ok(hegel_settings_free(ctx, s));
+        ok(hegel_context_free(ctx));
+        let rows: Vec<Value> = printed
+            .take()
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        let coverage: Vec<&Value> = rows
+            .iter()
+            .filter(|r| r["title"] == "Hegel Coverage")
+            .collect();
+        assert_eq!(coverage.len(), 2);
+        assert_eq!(coverage[0]["content"], json!({"status": "running"}));
+        assert_eq!(coverage[1]["content"], json!({"status": "finished"}));
+        assert_eq!(coverage[1]["property"], "suite::covered");
+        assert!(coverage[1]["run_start"].is_f64());
+        let cases: Vec<&Value> = rows.iter().filter(|r| r["type"] == "test_case").collect();
+        assert!(!cases.is_empty());
+        assert!(
+            cases
+                .iter()
+                .all(|r| r["metadata"]["coverage"] == json!({"new_features": 3}))
+        );
+    }
+}
+
+#[test]
+fn info_records_are_dropped_when_nothing_observes_the_run() {
+    unsafe {
+        let ctx = hegel_context_new();
+        let s = make_settings_no_db(ctx);
+        let run = start(ctx, s);
+        ok(hegel_run_add_observation_info(
+            ctx,
+            run,
+            "Hegel Coverage".into(),
+            "{}".into(),
+        ));
+        ok(hegel_run_free(ctx, run));
+        ok(hegel_settings_free(ctx, s));
+        ok(hegel_context_free(ctx));
     }
 }

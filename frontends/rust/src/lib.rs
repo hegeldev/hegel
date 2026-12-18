@@ -301,6 +301,8 @@
 pub mod backend;
 pub(crate) mod cli;
 pub(crate) mod control;
+#[cfg(feature = "coverage")]
+pub(crate) mod coverage;
 pub mod docs;
 #[doc(hidden)]
 pub mod explicit_test_case;

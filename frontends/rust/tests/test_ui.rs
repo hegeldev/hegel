@@ -136,6 +136,7 @@ const FEATURES: &[(&str, bool)] = &[
         cfg!(feature = "serde_json_raw_value"),
     ),
     ("static-engine", cfg!(feature = "static-engine")),
+    ("coverage", cfg!(feature = "coverage")),
 ];
 
 #[test]

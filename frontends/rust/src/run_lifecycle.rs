@@ -297,7 +297,17 @@ pub(crate) fn run_test_case(
 
     let c_tc = Arc::new(c_tc);
     let tc = TestCase::new(Arc::clone(&c_tc), wants_output, observation.clone());
+    #[cfg(feature = "coverage")]
+    if observation.is_some() {
+        crate::coverage::before_case();
+    }
     let result = with_test_context(|| catch_unwind(AssertUnwindSafe(|| test_fn(tc))));
+    #[cfg(feature = "coverage")]
+    if let Some(observation) = &observation {
+        if let Some(coverage) = crate::coverage::after_case() {
+            observation.lock().set_coverage(coverage);
+        }
+    }
 
     let mut summary = None;
     let mut detail = None;
@@ -638,7 +648,7 @@ pub(crate) fn drive<F>(
         Err(message) => panic!("RunError: {message}"), // nocov
     };
 
-    let generated = drive_run(run, &mut test_fn, settings, reproduce_attribute);
+    let generated = drive_run(run, &mut test_fn, settings, reproduce_attribute, true);
     if explicit_failures.is_empty() {
         match generated {
             Ok(failures) if failures.is_empty() => return,
@@ -705,14 +715,22 @@ pub(crate) struct ReportedFailure {
 /// inlined and panic backtraces lose the user closure's source location
 /// (pinned by `test_output`'s backtrace tests).
 #[inline(always)]
+#[cfg_attr(not(feature = "coverage"), allow(unused_variables))]
 fn drive_run<F: FnMut(TestCase)>(
     run: RunHandle,
     test_fn: &mut F,
     settings: &Settings,
     reproduce_attribute: Option<&str>,
+    collect_coverage: bool,
 ) -> Result<Vec<ReportedFailure>, String> {
     let quiet = settings.verbosity == Verbosity::Quiet;
     let mut payloads: HashMap<String, Box<dyn std::any::Any + Send>> = HashMap::new();
+    #[cfg(feature = "coverage")]
+    let _active = crate::coverage::activate(
+        collect_coverage
+            .then(|| crate::coverage::RunCoverage::start(&run, settings.observability.dir()))
+            .flatten(),
+    );
     while let Some(c_tc) = run.next_test_case() {
         let (tc_result, payload, wants_output) = run_test_case(c_tc, test_fn);
         if let TestCaseResult::Interesting(failure) = tc_result {
@@ -733,6 +751,8 @@ fn drive_run<F: FnMut(TestCase)>(
         }
     }
 
+    #[cfg(feature = "coverage")]
+    crate::coverage::finish(&run);
     let result = run.result();
     use crate::ffi::sys::hegel_run_status_t as RunStatus;
     match result.status() {
@@ -869,7 +889,7 @@ pub(crate) fn drive_blob_replay<F>(
     let mut failures = Vec::new();
     for blob in blobs {
         let run = RunHandle::start_blob(&c_settings, blob, output.sink());
-        match drive_run(run, &mut test_fn, settings, reproduce_attribute) {
+        match drive_run(run, &mut test_fn, settings, reproduce_attribute, false) {
             Ok(reproduced) => failures.extend(reproduced),
             Err(message) => panic!("{message}"),
         }
