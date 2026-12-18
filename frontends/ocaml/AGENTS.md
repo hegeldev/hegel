@@ -1239,8 +1239,10 @@ from and freed for that one draw.
 ### PPX Deriver Implementation
 
 1. **PPX generates printable generators**: The deriver emits `sexp_of_<t>`
-   (through ppx_sexp_conv's expander library) and wraps the generator in
-   `with_printer sexp_of_<t>`, yielding a `(t, printable) generator` named by
+   (through ppx_sexp_conv's expander library). Records use
+   `Ppx_internal.with_record_printer` to render named fields in observations.
+   Other declarations and records with custom field-level S-expression
+   attributes use `with_printer sexp_of_<t>`. Both yield a `(t, printable) generator` named by
    the quickcheck convention (`hegel_generator` for `t`,
    `hegel_generator_foo` otherwise). A field whose type cannot sexp needs
    `[@sexp.opaque]`; that is the one way bare deriving can fail to compile.

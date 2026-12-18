@@ -87,6 +87,15 @@ let%template optional_core (element : 'a core MODE(m))
 [@@mode m = (nonportable, portable)]
 ;;
 
+let render_observed_option render value =
+  let sexp_of = Sexplib0.Sexp_conv.sexp_of_option Fun.id in
+  match value with
+  | None -> sexp_of None, `Null
+  | Some value ->
+    let sexp, json = render value in
+    sexp_of (Some sexp), json
+;;
+
 (** [optional element] creates a generator that produces either [None] or
     [Some value] from [element].
 
@@ -97,15 +106,9 @@ let%template optional (element : ('a, printable) generator MODE(m))
   : ('a option, printable) generator MODE(m)
   =
   let render (type r) (output : r output) value : r =
-    let sexp_of = Sexplib0.Sexp_conv.sexp_of_option in
     match output with
-    | Sexp_only -> sexp_of (render element Sexp_only) value
-    | Observed ->
-      (match value with
-       | None -> sexp_of Fun.id None, `Null
-       | Some value ->
-         let sexp, json = render element Observed value in
-         sexp_of Fun.id (Some sexp), json)
+    | Sexp_only -> Sexplib0.Sexp_conv.sexp_of_option (render element Sexp_only) value
+    | Observed -> render_observed_option (render element Observed) value
   in
   Printable { core = (optional_core [@mode m]) ((core_of [@mode m]) element); render }
 [@@mode m = (nonportable, portable)]

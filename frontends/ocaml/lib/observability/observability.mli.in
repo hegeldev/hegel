@@ -196,6 +196,10 @@ module Observation : sig
       Integers, floats and booleans appear as JSON numbers and booleans. A NaN
       or infinite float appears as ["nan"], ["inf"] or ["-inf"]. Lists, tuples
       and association lists become JSON arrays, and [None] becomes [null].
+      Records derived with [\[@@deriving hegel_generator\]] become JSON objects
+      with named fields. For example, a point printed as [((x 1) (y 2))] appears as 
+      [{"x":1,"y":2}].
+
       The standard and Jane Street [hash_tables] generators produce JSON
       objects. String keys are used directly and other keys use their printed
       form. Other generators use their S-expression printer. Atoms become JSON

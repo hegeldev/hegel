@@ -21,6 +21,10 @@ Set `observability = Default` or `HEGEL_OBSERVABILITY=default` to write these
 records and run statistics to JSON Lines files in `.hegel/observed/`. To write
 to another directory, set `HEGEL_OBSERVABILITY` to its path.
 
+Records generated with `[@@deriving hegel_generator]` appear in observations
+as JSON objects with named fields. For example, a point printed as
+`((x 1) (y 2))` is recorded as `{"x":1,"y":2}`.
+
 Pass `~to_pairs` to `Hegel.make_hash_tables` to record custom tables as JSON
 objects with typed values. Existing calls still use the table's S-expression
 printer.
