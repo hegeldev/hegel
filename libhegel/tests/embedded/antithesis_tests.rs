@@ -385,9 +385,13 @@ fn setup_complete_event() -> serde_json::Value {
     serde_json::json!({"antithesis_setup": {"status": "complete", "details": null}})
 }
 
+fn rollouts() -> &'static Rollouts {
+    alloc::boxed::Box::leak(alloc::boxed::Box::new(Rollouts::new()))
+}
+
 #[test]
 fn setup_complete_does_nothing_outside_antithesis() {
-    let rollouts = Arc::new(Rollouts::default());
+    let rollouts = rollouts();
     rollouts
         .setup_complete(None, "/no/such/rollouts/dir/for/hegel/tests")
         .unwrap();
@@ -398,7 +402,7 @@ fn setup_complete_does_nothing_outside_antithesis() {
 #[test]
 fn without_the_rollouts_directory_setup_complete_reports_and_returns() {
     let output = tempfile::TempDir::new().unwrap();
-    let rollouts = Arc::new(Rollouts::default());
+    let rollouts = rollouts();
     for _ in 0..2 {
         rollouts
             .setup_complete(
@@ -417,7 +421,7 @@ fn without_the_rollouts_directory_setup_complete_reports_and_returns() {
 #[cfg(unix)]
 #[test]
 fn an_unwritable_sdk_file_fails_setup_complete() {
-    let message = Rollouts::default()
+    let message = rollouts()
         .setup_complete(
             Some("/no/such/output/dir/for/hegel/tests"),
             "/no/such/rollouts/dir/for/hegel/tests",
@@ -428,29 +432,18 @@ fn an_unwritable_sdk_file_fails_setup_complete() {
 
 #[test]
 fn a_failed_watch_names_the_directory() {
-    let message = watch_failed("/some/rollouts/dir")(crate::sys::Error);
-    assert!(message.contains("/some/rollouts/dir"));
-}
-
-#[test]
-fn a_machine_never_waits_behind_a_thread_holding_the_rollouts() {
-    let rollouts = Arc::new(Rollouts::default());
-    let mut new_rollouts = NewRollouts::of(Arc::clone(&rollouts));
-    let held = rollouts.state.lock();
-    assert!(!new_rollouts.take());
-    drop(held);
-    assert!(!new_rollouts.take());
+    assert!(watch_failed("/some/rollouts/dir").contains("/some/rollouts/dir"));
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn the_first_touch_after_boot_ends_the_wait_and_later_ones_are_new_rollouts() {
+fn the_first_touch_after_boot_ends_the_wait_and_later_touches_are_new_rollouts() {
     let output = tempfile::TempDir::new().unwrap();
     let dir = tempfile::TempDir::new().unwrap();
     let file = dir.path().join(ROLLOUT_FILE);
     touch_at_boot(&file);
-    let rollouts = Arc::new(Rollouts::default());
-    let mut new_rollouts = NewRollouts::of(Arc::clone(&rollouts));
+    let rollouts = rollouts();
+    let mut new_rollouts = NewRollouts::of(rollouts);
     let antithesis = {
         let file = file.clone();
         let sdk_file = output.path().join(SDK_FILE);
@@ -472,8 +465,7 @@ fn the_first_touch_after_boot_ends_the_wait_and_later_ones_are_new_rollouts() {
         .setup_complete(Some(output_dir), rollouts_dir)
         .unwrap();
     antithesis.join().unwrap();
-    new_rollouts.take();
-    assert!(!new_rollouts.take());
+    assert!(!new_rollouts.take(), "the first rollout is not a new one");
 
     rollouts
         .setup_complete(Some(output_dir), rollouts_dir)
@@ -484,6 +476,9 @@ fn the_first_touch_after_boot_ends_the_wait_and_later_ones_are_new_rollouts() {
     );
     std::fs::read(&file).unwrap();
     assert!(!new_rollouts.take(), "reading the file is not a rollout");
+    touch(&file);
+    assert!(new_rollouts.take());
+    assert!(!new_rollouts.take());
     touch(&file);
     touch(&file);
     assert!(new_rollouts.take());
@@ -500,7 +495,7 @@ fn creating_a_missing_rollout_file_ends_the_wait() {
         std::thread::sleep(std::time::Duration::from_millis(50));
         std::fs::write(&file, b"").unwrap();
     });
-    Rollouts::default()
+    rollouts()
         .setup_complete(
             Some(output.path().to_str().unwrap()),
             dir.path().to_str().unwrap(),
@@ -515,7 +510,7 @@ fn a_rollout_file_touched_since_boot_means_no_wait_even_after_a_failed_report() 
     let output = tempfile::TempDir::new().unwrap();
     let dir = tempfile::TempDir::new().unwrap();
     touch(&dir.path().join(ROLLOUT_FILE));
-    let rollouts = Arc::new(Rollouts::default());
+    let rollouts = rollouts();
     let rollouts_dir = dir.path().to_str().unwrap();
     assert!(
         rollouts
@@ -527,7 +522,7 @@ fn a_rollout_file_touched_since_boot_means_no_wait_even_after_a_failed_report() 
         .unwrap();
     assert_eq!(sdk_lines(&output), [setup_complete_event()]);
     let mut new_rollouts = NewRollouts::of(rollouts);
-    new_rollouts.take();
+    assert!(!new_rollouts.take());
     touch(&dir.path().join(ROLLOUT_FILE));
     assert!(new_rollouts.take());
 }

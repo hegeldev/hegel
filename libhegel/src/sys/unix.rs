@@ -182,13 +182,16 @@ pub(super) fn exists(path: &str) -> bool {
     rustix::fs::stat(path).is_ok()
 }
 
-pub(super) fn modified_at_epoch(path: &str) -> Result<bool, Error> {
+pub(super) fn modified(path: &str) -> Result<super::Modified, Error> {
     let stat = rustix::fs::stat(path)?;
-    Ok(stat.st_mtime == 0 && stat.st_mtime_nsec == 0)
+    Ok(super::Modified {
+        secs: i128::from(stat.st_mtime),
+        nanos: i128::from(stat.st_mtime_nsec),
+    })
 }
 
 /// An inotify watch for files in one directory being written, having their
-/// metadata changed or appearing.
+/// metadata changed or being created.
 #[cfg(target_os = "linux")]
 pub(super) struct DirWatch {
     fd: rustix::fd::OwnedFd,
@@ -199,65 +202,21 @@ impl DirWatch {
     pub(super) fn new(dir: &str) -> Result<DirWatch, Error> {
         use rustix::fs::inotify::{CreateFlags, WatchFlags, add_watch, init};
         let fd = init(CreateFlags::CLOEXEC)?;
-        let flags = WatchFlags::CLOSE_WRITE
-            | WatchFlags::ATTRIB
-            | WatchFlags::CREATE
-            | WatchFlags::MOVED_TO;
-        add_watch(&fd, dir, flags)?;
+        add_watch(
+            &fd,
+            dir,
+            WatchFlags::CLOSE_WRITE | WatchFlags::ATTRIB | WatchFlags::CREATE,
+        )?;
         Ok(DirWatch { fd })
     }
 
-    /// Block until the kernel has events for the watch, then report whether
-    /// any queued event names one of `names` or reports an overflow.
-    pub(super) fn wait(&self, names: &[&str]) -> Result<bool, Error> {
+    /// Block until the kernel has events for the watch, then read them.
+    pub(super) fn wait(&self) -> Result<(), Error> {
         let mut buf = [core::mem::MaybeUninit::uninit(); 4096];
         let mut reader = rustix::fs::inotify::Reader::new(&self.fd, &mut buf);
-        let mut found = false;
-        loop {
-            found |= retry_intr(|| reader.next().map(|event| watched_event(event, names)))?;
-            if reader.is_buffer_empty() {
-                break;
-            }
-        }
-        let mut drained = false;
-        for name in names {
-            drained |= self.drain(name)?;
-        }
-        Ok(drained || found)
+        retry_intr(|| reader.next().map(drop))?;
+        Ok(())
     }
-
-    /// Whether any queued event names `name` or reports an overflow,
-    /// without blocking: the drain ends at the first read that returns
-    /// nothing.
-    pub(super) fn drain(&self, name: &str) -> Result<bool, Error> {
-        rustix::io::ioctl_fionbio(&self.fd, true)?;
-        let mut buf = [core::mem::MaybeUninit::uninit(); 4096];
-        let mut reader = rustix::fs::inotify::Reader::new(&self.fd, &mut buf);
-        let mut found = false;
-        while let Ok(event) =
-            retry_intr(|| reader.next().map(|event| watched_event(event, &[name])))
-        {
-            found |= event;
-        }
-        rustix::io::ioctl_fionbio(&self.fd, false)?;
-        Ok(found)
-    }
-}
-
-/// Whether `event` is one of `names` being written, having its metadata
-/// changed or appearing, or the
-/// kernel reporting that its queue overflowed and dropped events, which
-/// may have included one.
-#[cfg(target_os = "linux")]
-fn watched_event(event: rustix::fs::inotify::Event<'_>, names: &[&str]) -> bool {
-    use rustix::fs::inotify::ReadFlags;
-    let named = event
-        .file_name()
-        .is_some_and(|file| names.iter().any(|name| file.to_bytes() == name.as_bytes()));
-    let written =
-        ReadFlags::CLOSE_WRITE | ReadFlags::ATTRIB | ReadFlags::CREATE | ReadFlags::MOVED_TO;
-    event.events().contains(ReadFlags::QUEUE_OVERFLOW)
-        || (named && event.events().intersects(written))
 }
 
 /// Nanoseconds on the monotonic clock (`CLOCK_MONOTONIC`).

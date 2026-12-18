@@ -39,9 +39,10 @@
 /// # Panics
 ///
 /// When setup complete cannot be reported, or the rollouts directory
-/// cannot be watched.
+/// cannot be watched. Inside a test this is a usage error, not a failing
+/// test case.
 pub fn setup_complete() {
     if let Err(message) = crate::ffi::antithesis_setup_complete() {
-        panic!("{message}");
+        crate::test_case::invalid_argument!("{message}");
     }
 }

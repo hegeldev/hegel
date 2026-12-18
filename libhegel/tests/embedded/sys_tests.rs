@@ -165,7 +165,7 @@ fn fs_rename_moves_and_replaces() {
 
 #[cfg(unix)]
 #[test]
-fn fs_modified_at_epoch_reads_the_modification_time() {
+fn fs_modified_reads_the_modification_time() {
     let dir = TempDir::new().unwrap();
     let file = temp_path(&dir, "file");
     fs::write(&file, b"x").unwrap();
@@ -178,12 +178,14 @@ fn fs_modified_at_epoch_reads_the_modification_time() {
             .unwrap();
     };
     set_modified(Duration::ZERO);
-    assert!(fs::modified_at_epoch(&file).unwrap());
+    assert!(fs::modified(&file).unwrap().is_epoch());
     set_modified(Duration::from_nanos(1));
-    assert!(!fs::modified_at_epoch(&file).unwrap());
+    assert!(!fs::modified(&file).unwrap().is_epoch());
     set_modified(Duration::from_secs(42));
-    assert!(!fs::modified_at_epoch(&file).unwrap());
-    assert!(fs::modified_at_epoch(&temp_path(&dir, "missing")).is_err());
+    let modified = fs::modified(&file).unwrap();
+    assert!(!modified.is_epoch());
+    assert_eq!((modified.secs, modified.nanos), (42, 0));
+    assert!(fs::modified(&temp_path(&dir, "missing")).is_err());
 }
 
 #[test]

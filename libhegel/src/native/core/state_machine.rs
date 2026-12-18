@@ -48,7 +48,8 @@ const MAX_ROUND_RULES: i64 = 5;
 /// `start` has only just drawn the settings, so that every round has the
 /// same shape and deleting the first round's choices leaves the next round
 /// aligned. The first round after Antithesis starts a new rollout forces
-/// the redraw, so every branch of a timeline explores new settings.
+/// the redraw, so every branch of a timeline explores new settings, unless
+/// the draw replays a recorded choice, which must keep its recorded value.
 const P_RERANDOMIZE: f64 = 1.0 / 50.0;
 
 /// Probability that [`draw_concurrency`] draws `max_value` outright rather
@@ -515,7 +516,8 @@ impl NativeStateMachine {
         if !ntc.weighted_precise(P_CONTINUE, forced)? {
             return Ok(None);
         }
-        let forced = self.new_rollouts.take().then_some(true);
+        let new_rollout = self.new_rollouts.take();
+        let forced = (new_rollout && !ntc.next_draw_may_replay()).then_some(true);
         draws::spanned(ntc, draws::LABEL_RERANDOMIZE, |ntc| {
             if ntc.weighted(P_RERANDOMIZE, forced)? {
                 self.rerandomize(ntc)?;

@@ -3510,6 +3510,12 @@ impl NativeTestCase {
         Ok((random(rng)?, false))
     }
 
+    /// Whether the next draw may be answered by the replay or the trailing
+    /// template rather than drawn afresh; see [`Self::must_ask_replay`].
+    pub(crate) fn next_draw_may_replay(&self) -> bool {
+        self.must_ask_replay(self.nodes.len())
+    }
+
     /// Whether the draw at `idx` has to ask the replay or the trailing
     /// template for its value: it does before the position the replay
     /// leaves every draw to the RNG from, and whenever a trailing

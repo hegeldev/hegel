@@ -29,10 +29,9 @@
 use crate::backend::RunError;
 use crate::settings::Output;
 use crate::sys::FuzzSource;
-use crate::sys::sync::{Lazy, Mutex};
+use crate::sys::sync::Mutex;
 use alloc::format;
 use alloc::string::String;
-use alloc::sync::Arc;
 
 /// The environment variable Antithesis sets for every process it runs.
 const OUTPUT_DIR_VAR: &str = "ANTITHESIS_OUTPUT_DIR";
@@ -303,6 +302,7 @@ fn check_antithesis_output_dir(output_dir: &str) -> Result<(), RunError> {
 /// that report its rollouts.
 const ROLLOUTS_DIR: &str = "/opt/antithesis/rollouts";
 
+#[cfg(not(target_family = "wasm"))]
 /// The file in [`ROLLOUTS_DIR`] that Antithesis touches (opens for
 /// writing, sets its modification time and closes) at the start of every
 /// rollout. Antithesis sets its modification time to 0 at boot, so a
@@ -316,7 +316,7 @@ const SETUP_COMPLETE_LINE: &str =
     "{\"antithesis_setup\":{\"status\":\"complete\",\"details\":null}}\n";
 
 /// The rollouts this process has seen, shared by every state machine in it.
-static PROCESS_ROLLOUTS: Lazy<Arc<Rollouts>> = Lazy::new(|| Arc::new(Rollouts::default()));
+static PROCESS_ROLLOUTS: Rollouts = Rollouts::new();
 
 /// Tell Antithesis that setup is over, then block until Antithesis starts
 /// the first rollout from the snapshot it takes. Outside Antithesis nothing
@@ -333,49 +333,52 @@ pub(crate) fn setup_complete() -> Result<(), String> {
     Ok(())
 }
 
-/// A watch on the rollout file, armed by the first [`setup_complete`], and
-/// a number that changes whenever a rollout has started.
+/// The rollout file once [`setup_complete`] has seen the first rollout,
+/// and a number that changes whenever its modification time does: when
+/// Antithesis starts another rollout.
 pub(crate) struct Rollouts {
     state: Mutex<RolloutState>,
 }
 
-impl Default for Rollouts {
-    fn default() -> Rollouts {
-        Rollouts {
-            state: Mutex::new(RolloutState::default()),
-        }
-    }
-}
-
-#[derive(Default)]
 struct RolloutState {
-    watch: Option<crate::sys::DirWatch>,
+    rollout_file: Option<String>,
+    modified: Option<crate::sys::Modified>,
     generation: u64,
 }
 
 /// The message for a failure to watch, or read the watch on, `dir`.
 #[cfg(not(target_family = "wasm"))]
-fn watch_failed(dir: &str) -> impl FnOnce(crate::sys::Error) -> String + '_ {
-    move |_| format!("Could not watch {dir} for Antithesis rollouts")
+fn watch_failed(dir: &str) -> String {
+    format!("Could not watch {dir} for Antithesis rollouts")
 }
 
-/// Whether Antithesis has started the first rollout: it has touched
-/// [`ROLLOUT_FILE`] in `dir` since setting its modification time to 0 at
-/// boot.
+/// The modification time of the file at `path`, if it can be read.
 #[cfg(unix)]
-fn first_rollout_started(dir: &str) -> bool {
-    crate::sys::fs::modified_at_epoch(&format!("{dir}/{ROLLOUT_FILE}")) == Ok(false)
+fn modified(path: &str) -> Option<crate::sys::Modified> {
+    crate::sys::fs::modified(path).ok()
 }
 
-#[cfg(all(not(unix), not(target_family = "wasm")))]
-fn first_rollout_started(_dir: &str) -> bool {
-    true
+#[cfg(not(unix))]
+fn modified(_path: &str) -> Option<crate::sys::Modified> {
+    None
 }
 
 impl Rollouts {
+    pub(crate) const fn new() -> Rollouts {
+        Rollouts {
+            state: Mutex::new(RolloutState {
+                rollout_file: None,
+                modified: None,
+                generation: 0,
+            }),
+        }
+    }
+
     /// [`setup_complete`] with the output directory and the rollouts
-    /// directory `dir` injected, for tests. The watch is armed before
-    /// setup complete is reported, so the first rollout cannot be missed.
+    /// directory `dir` injected, for tests. The watch starts before setup
+    /// complete is reported, so the first rollout cannot be missed: the
+    /// wait ends once Antithesis has touched [`ROLLOUT_FILE`] since setting
+    /// its modification time to 0 at boot.
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn setup_complete(&self, output_dir: Option<&str>, dir: &str) -> Result<(), String> {
         let Some(output_dir) = output_dir else {
@@ -384,37 +387,33 @@ impl Rollouts {
         if !crate::sys::fs::exists(dir) {
             return report_setup_complete(output_dir);
         }
+        let watch = crate::sys::DirWatch::new(dir).map_err(|_| watch_failed(dir))?;
+        report_setup_complete(output_dir)?;
+        let rollout_file = format!("{dir}/{ROLLOUT_FILE}");
+        while modified(&rollout_file).is_none_or(|modified| modified.is_epoch()) {
+            watch.wait().map_err(|_| watch_failed(dir))?;
+        }
         let mut state = self.state.lock();
-        let watch = match state.watch.take() {
-            Some(watch) => watch,
-            None => crate::sys::DirWatch::new(dir).map_err(watch_failed(dir))?,
-        };
-        let result = report_setup_complete(output_dir).and_then(|()| {
-            while !first_rollout_started(dir) {
-                watch.wait(&[ROLLOUT_FILE]).map_err(watch_failed(dir))?;
-            }
-            Ok(())
-        });
-        state.watch = Some(watch);
-        result
+        if state.rollout_file.is_none() {
+            state.modified = modified(&rollout_file);
+            state.rollout_file = Some(rollout_file);
+        }
+        Ok(())
     }
 
     /// A number that changes whenever a rollout has started since the last
-    /// call. It is not a count of rollouts: the kernel merges identical
-    /// queued events, so rollouts that start between two calls advance it
-    /// once. `None` while another thread holds the state, such as one
-    /// blocked in [`setup_complete`], so that a machine never waits behind
-    /// it; any rollout stays queued for a later call.
-    fn generation(&self) -> Option<u64> {
-        let mut state = self.state.try_lock()?;
-        let rolled_out = state
-            .watch
-            .as_ref()
-            .is_some_and(|watch| watch.drain(ROLLOUT_FILE).unwrap_or(false));
-        if rolled_out {
-            state.generation += 1;
+    /// call, once [`setup_complete`] has seen the first. It is not a count
+    /// of rollouts: rollouts that start between two calls advance it once.
+    fn generation(&self) -> u64 {
+        let mut state = self.state.lock();
+        if let Some(rollout_file) = &state.rollout_file {
+            let modified = modified(rollout_file);
+            if modified != state.modified {
+                state.modified = modified;
+                state.generation += 1;
+            }
         }
-        Some(state.generation)
+        state.generation
     }
 }
 
@@ -428,18 +427,18 @@ fn report_setup_complete(output_dir: &str) -> Result<(), String> {
 
 /// One state machine's view of the process's rollouts.
 pub(crate) struct NewRollouts {
-    rollouts: Arc<Rollouts>,
+    rollouts: &'static Rollouts,
     generation_seen: u64,
 }
 
 impl NewRollouts {
     /// A view of this process's rollouts.
     pub(crate) fn of_process() -> NewRollouts {
-        NewRollouts::of(PROCESS_ROLLOUTS.clone())
+        NewRollouts::of(&PROCESS_ROLLOUTS)
     }
 
     /// A view of `rollouts`.
-    pub(crate) fn of(rollouts: Arc<Rollouts>) -> NewRollouts {
+    pub(crate) fn of(rollouts: &'static Rollouts) -> NewRollouts {
         NewRollouts {
             rollouts,
             generation_seen: 0,
@@ -449,9 +448,7 @@ impl NewRollouts {
     /// Whether a rollout has started since the last call. The first call
     /// reports any rollout seen so far.
     pub(crate) fn take(&mut self) -> bool {
-        let Some(generation) = self.rollouts.generation() else {
-            return false;
-        };
+        let generation = self.rollouts.generation();
         let changed = generation != self.generation_seen;
         self.generation_seen = generation;
         changed

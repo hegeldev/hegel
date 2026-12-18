@@ -136,23 +136,39 @@ pub mod fs {
         imp::exists(path)
     }
 
-    /// Whether the modification time of the file at `path` is the Unix
-    /// epoch.
+    /// The modification time of the file at `path`.
     #[cfg(unix)]
-    pub fn modified_at_epoch(path: &str) -> Result<bool, Error> {
-        imp::modified_at_epoch(path)
+    pub fn modified(path: &str) -> Result<super::Modified, Error> {
+        imp::modified(path)
     }
 }
 
-/// A watch on one directory for its files being written (closed after a
-/// write, such as by `touch`), having their metadata changed (such as
-/// their modification time) or appearing (created or moved in). Linux
-/// only: elsewhere [`DirWatch::new`] fails.
+/// A file's modification time, as seconds and nanoseconds since the Unix
+/// epoch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Modified {
+    pub(crate) secs: i128,
+    pub(crate) nanos: i128,
+}
+
+impl Modified {
+    /// Whether this is the Unix epoch itself.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn is_epoch(&self) -> bool {
+        self.secs == 0 && self.nanos == 0
+    }
+}
+
+/// A watch on one directory for any of its files being written, having
+/// their metadata (such as their modification time) changed or being
+/// created. Linux only: elsewhere [`DirWatch::new`] fails.
+#[cfg(not(target_family = "wasm"))]
 pub struct DirWatch {
     #[cfg(target_os = "linux")]
     inner: imp::DirWatch,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl DirWatch {
     /// Watch the directory at `dir`. Events from before this call are not
     /// seen.
@@ -169,31 +185,16 @@ impl DirWatch {
         Err(Error)
     }
 
-    /// Block until one of the files `names` in the directory has been
-    /// written, had its metadata changed or has appeared since the last call, or the kernel's event
-    /// queue overflowed. Every queued event is consumed.
+    /// Block until the directory has an event, consuming the events then
+    /// queued.
     #[cfg(target_os = "linux")]
-    pub fn wait(&self, names: &[&str]) -> Result<(), Error> {
-        while !self.inner.wait(names)? {}
-        Ok(())
+    pub fn wait(&self) -> Result<(), Error> {
+        self.inner.wait()
     }
 
-    /// Block for a write: unsupported off Linux.
+    /// Block for an event: unsupported off Linux.
     #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
-    pub fn wait(&self, _names: &[&str]) -> Result<(), Error> {
-        Err(Error)
-    }
-
-    /// Whether the file `name` has been written, had its metadata changed
-    /// or has appeared since the last call, or the kernel's event queue overflowed, without blocking.
-    #[cfg(target_os = "linux")]
-    pub fn drain(&self, name: &str) -> Result<bool, Error> {
-        self.inner.drain(name)
-    }
-
-    /// Check for a write: unsupported off Linux.
-    #[cfg(not(target_os = "linux"))]
-    pub fn drain(&self, _name: &str) -> Result<bool, Error> {
+    pub fn wait(&self) -> Result<(), Error> {
         Err(Error)
     }
 }
