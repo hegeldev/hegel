@@ -30,10 +30,12 @@
 //! so register the listener before the run. A panic in a listener is
 //! printed to stderr and does not affect the run.
 
+use crate::control::hegel_internal_error;
 use crate::ffi::{CTestCase, ListenerHandle};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 use std::marker::PhantomData;
+use std::sync::OnceLock;
 
 /// A registered thread-local listener, removed when dropped. Returned by
 /// [`add_listener`].
@@ -81,10 +83,16 @@ pub fn add_global_listener(listener: impl Fn(&str, u64) + Send + Sync + 'static)
 /// every handle onto the case and sent once before it completes.
 #[derive(Default)]
 pub(crate) struct Observation {
-    arguments: BTreeMap<String, String>,
-    timing: BTreeMap<String, f64>,
+    draws: BTreeMap<String, Draw>,
     counts: HashMap<String, usize>,
-    keys: HashSet<String>,
+}
+
+/// One draw's contribution, under the key [`Observation::argument_key`]
+/// gave it: its time, and its representation once it has printed.
+#[derive(Default)]
+struct Draw {
+    seconds: f64,
+    representation: Option<String>,
 }
 
 impl Observation {
@@ -97,27 +105,42 @@ impl Observation {
         } else {
             format!("generate:{name}_{suffix}")
         };
-        while self.keys.contains(&key) {
+        while self.draws.contains_key(&key) {
             suffix += 1;
             key = format!("generate:{name}_{suffix}");
         }
-        self.counts.insert(name.to_string(), suffix);
-        self.keys.insert(key.clone());
+        match self.counts.get_mut(name) {
+            Some(count) => *count = suffix,
+            None => {
+                self.counts.insert(name.to_string(), suffix);
+            }
+        }
+        self.draws.insert(key.clone(), Draw::default());
         key
     }
 
     pub(crate) fn add_time(&mut self, key: &str, seconds: f64) {
-        *self.timing.entry(key.to_string()).or_insert(0.0) += seconds;
+        self.draw(key).seconds += seconds;
     }
 
-    pub(crate) fn record(&mut self, key: String, representation: String) {
-        self.arguments.insert(key, representation);
+    pub(crate) fn record(&mut self, key: &str, representation: String) {
+        self.draw(key).representation = Some(representation);
+    }
+
+    fn draw(&mut self, key: &str) -> &mut Draw {
+        self.draws
+            .get_mut(key)
+            .unwrap_or_else(|| hegel_internal_error!("no observed draw has the key {key:?}"))
     }
 
     /// Hand the collected data to the engine for `tc`'s observation.
     pub(crate) fn submit(&self, tc: &CTestCase) {
         let mut arguments = String::from("{");
-        for (i, (key, representation)) in self.arguments.iter().enumerate() {
+        let printed = self
+            .draws
+            .iter()
+            .filter_map(|(key, draw)| Some((key, draw.representation.as_ref()?)));
+        for (i, (key, representation)) in printed.enumerate() {
             if i > 0 {
                 arguments.push(',');
             }
@@ -127,26 +150,38 @@ impl Observation {
         }
         arguments.push('}');
 
-        let mut metadata = String::from("{\"sys.argv\":[");
-        for (i, arg) in std::env::args_os().enumerate() {
-            if i > 0 {
-                metadata.push(',');
-            }
-            push_json_string(&mut metadata, &arg.to_string_lossy());
-        }
-        metadata.push_str("],\"timing\":{");
-        for (i, (key, seconds)) in self.timing.iter().enumerate() {
+        let mut metadata = String::from("{\"sys.argv\":");
+        metadata.push_str(sys_argv_json());
+        metadata.push_str(",\"timing\":{");
+        for (i, (key, draw)) in self.draws.iter().enumerate() {
             if i > 0 {
                 metadata.push(',');
             }
             push_json_string(&mut metadata, key);
-            write!(metadata, ":{seconds}").unwrap();
+            write!(metadata, ":{}", draw.seconds).unwrap();
         }
         metadata.push_str("}}");
 
         tc.set_observation_data(&arguments);
         tc.set_observation_metadata(&metadata);
     }
+}
+
+/// The process's arguments as a JSON array, built on first use: they do not
+/// change while it runs.
+fn sys_argv_json() -> &'static str {
+    static SYS_ARGV: OnceLock<String> = OnceLock::new();
+    SYS_ARGV.get_or_init(|| {
+        let mut json = String::from("[");
+        for (i, arg) in std::env::args_os().enumerate() {
+            if i > 0 {
+                json.push(',');
+            }
+            push_json_string(&mut json, &arg.to_string_lossy());
+        }
+        json.push(']');
+        json
+    })
 }
 
 fn push_json_string(out: &mut String, s: &str) {

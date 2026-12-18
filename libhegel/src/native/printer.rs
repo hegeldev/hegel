@@ -280,6 +280,27 @@ impl Slots {
     }
 }
 
+/// The layout of `cmds` when they are all text, which is the texts in
+/// order: text never breaks, and a document of its own starts unindented.
+/// Most drawn values print as text alone, and this skips building a
+/// renderer for them.
+fn plain_text(cmds: &[Cmd]) -> Option<String> {
+    let mut len = 0;
+    for cmd in cmds {
+        match cmd {
+            Cmd::Text(s) => len += s.len(),
+            _ => return None,
+        }
+    }
+    let mut out = String::with_capacity(len);
+    for cmd in cmds {
+        if let Cmd::Text(s) = cmd {
+            out.push_str(s);
+        }
+    }
+    Some(out)
+}
+
 fn note_cmds(text: &str, line_prefix: Option<&str>) -> Vec<Cmd> {
     let mut cmds = Vec::new();
     for segment in text.split('\n') {
@@ -758,11 +779,19 @@ impl Printer {
             },
         }
         .ok_or(PrinterError::NoSpeculation)?;
+        match plain_text(buf) {
+            Some(text) => Ok(text),
+            None => self.render_alone(buf),
+        }
+    }
+
+    /// Lay out `cmds` as a document of their own at this printer's width.
+    fn render_alone(&self, cmds: &[Cmd]) -> Result<String, PrinterError> {
         let mut force = vec![false];
         let mut stack = Vec::new();
-        mark_comment_groups(&self.slots, buf, &mut force, &mut stack);
+        mark_comment_groups(&self.slots, cmds, &mut force, &mut stack);
         let mut renderer = Renderer::new(self.max_width, &self.slots, force, Carry::default());
-        renderer.run(buf)?;
+        renderer.run(cmds)?;
         Ok(renderer.finish())
     }
 

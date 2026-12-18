@@ -606,6 +606,38 @@ fn speculative_value_rejects_a_region_closing_an_outer_group() {
 }
 
 #[test]
+fn plain_text_lays_out_as_the_renderer_does() {
+    let alphabet = ["", "a", " ", "é", "宽", "\n", "  x  ", "0123456789"];
+    for seed in 0..300u64 {
+        let mut rng = SmallRng::seed_from_u64(seed);
+        let p = printer(rng.random_range(1..12));
+        let cmds: Vec<Cmd> = (0..rng.random_range(0..12))
+            .map(|_| Cmd::Text(alphabet[rng.random_range(0..alphabet.len())].to_string()))
+            .collect();
+        assert_eq!(
+            plain_text(&cmds).unwrap(),
+            p.render_alone(&cmds).unwrap(),
+            "seed {seed}: {cmds:?}"
+        );
+    }
+}
+
+#[test]
+fn plain_text_declines_anything_but_text() {
+    let cmds = [Cmd::Text("a".to_string()), Cmd::HardBreak];
+    assert_eq!(plain_text(&cmds), None);
+}
+
+#[test]
+fn speculative_value_reads_plain_text_without_the_renderer() {
+    let mut p = printer(3);
+    p.begin_speculative(M).unwrap();
+    p.text(M, "1234").unwrap();
+    p.text(M, "56").unwrap();
+    assert_eq!(p.speculative_value(M).unwrap(), "123456");
+}
+
+#[test]
 fn nested_slot_speculation_commits_into_outer_buffer() {
     let mut p = printer(79);
     let slot = p.deferred(M).unwrap();

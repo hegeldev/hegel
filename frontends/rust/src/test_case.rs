@@ -550,7 +550,7 @@ impl TestCase {
         let representation = region.printer().speculative_value();
         region.commit();
         if let Some(representation) = representation {
-            observation.lock().record(key, representation);
+            observation.lock().record(&key, representation);
         }
         value
     }

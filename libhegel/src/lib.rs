@@ -3830,6 +3830,15 @@ unsafe fn free_engine_buffer(data: *mut u8, len: usize) {
     drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(data, len)) });
 }
 
+/// Copy `s` into an engine-allocated buffer of exactly `s.len() + 1` bytes,
+/// NUL-terminated, for the caller to release with `free_engine_buffer`.
+fn nul_terminated_buffer(s: &str) -> *mut c_char {
+    let mut bytes = Vec::with_capacity(s.len() + 1);
+    bytes.extend_from_slice(s.as_bytes());
+    bytes.push(0);
+    Box::into_raw(bytes.into_boxed_slice()).cast::<c_char>()
+}
+
 /// Shared prologue/epilogue for the typed `hegel_generate_*` draws: clear
 /// the error channel, check the test-case handle, require a non-null out
 /// pointer (reporting "<fn_name>: out parameter is null"), run `draw`
@@ -8691,9 +8700,7 @@ pub unsafe extern "C" fn hegel_printer_speculative_value(
     match rendered {
         Ok(s) => {
             let len = s.len();
-            let mut bytes = s.into_bytes();
-            bytes.push(0);
-            let data = Box::into_raw(bytes.into_boxed_slice()).cast::<c_char>();
+            let data = nul_terminated_buffer(&s);
             unsafe { *out_result = hegel_printer_value_result_t { data, len } };
             HEGEL_OK
         }
@@ -8823,10 +8830,7 @@ pub unsafe extern "C" fn hegel_printer_value(
     match handle.inner.lock().value() {
         Ok(s) => {
             let len = s.len();
-            let mut bytes = s.as_bytes().to_vec();
-            bytes.push(0);
-            let boxed = bytes.into_boxed_slice();
-            let data = Box::into_raw(boxed).cast::<c_char>();
+            let data = nul_terminated_buffer(s);
             unsafe { *out_result = hegel_printer_value_result_t { data, len } };
             HEGEL_OK
         }
