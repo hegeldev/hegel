@@ -31,15 +31,10 @@ use crate::test_case::raise_for_rc;
 /// it reports setup complete and returns at once. Outside Antithesis it
 /// does nothing.
 ///
-/// # Panics
-///
-/// When setup complete cannot be reported, or the rollouts directory
-/// cannot be watched. Inside a test this is a usage error, not a failing
-/// test case.
+/// A failure to report setup complete, or to watch for the first rollout,
+/// is logged to stderr, and the call returns without waiting.
 pub fn setup_complete() {
-    if let Err(message) = crate::ffi::antithesis_setup_complete() {
-        crate::test_case::invalid_argument!("{message}");
-    }
+    crate::ffi::antithesis_setup_complete();
 }
 
 /// Run `f` with fault injection paused, as for a check that must observe

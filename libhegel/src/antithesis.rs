@@ -2,9 +2,11 @@
 //! process runs inside Antithesis, drawing entropy from its fuzzer, and
 //! reporting each test's verdict to it.
 //!
-//! Antithesis sets `ANTITHESIS_OUTPUT_DIR` for every process it runs and
-//! collects assertions from the `sdk.jsonl` file inside that directory, one
-//! JSON object per line in the format its language SDKs write. libhegel
+//! Antithesis sets `ANTITHESIS_OUTPUT_DIR` for every process it runs.
+//! libhegel sends it events (assertions, and setup complete) as its
+//! language SDKs do: through libvoidstar's `fuzz_json_data`, or, when that
+//! cannot be loaded, as the fallback SDK does, appended to the `sdk.jsonl`
+//! file inside that directory, one JSON object per line. libhegel
 //! reports every run whose settings carry a test location (see
 //! `hegel_settings_set_test_location`) as one `always` assertion named
 //! after the test — declared once and evaluated once, with the run's verdict
@@ -35,8 +37,8 @@ use alloc::string::String;
 /// The environment variable Antithesis sets for every process it runs.
 const OUTPUT_DIR_VAR: &str = "ANTITHESIS_OUTPUT_DIR";
 
-/// The file inside the output directory that Antithesis reads assertions
-/// from.
+/// The file inside the output directory that Antithesis reads events from
+/// when they cannot be sent through libvoidstar.
 const SDK_FILE: &str = "sdk.jsonl";
 
 /// Where Antithesis installs its instrumentation library, and where its
@@ -46,6 +48,11 @@ const VOIDSTAR_PATH: &str = "/usr/lib/libvoidstar.so";
 /// The library's function returning 64 fuzzer-controlled bits per call,
 /// the one every Antithesis SDK draws its randomness from.
 const FUZZ_GET_RANDOM: &str = "fuzz_get_random";
+
+/// The library's functions the Antithesis SDKs send each JSON event to,
+/// then flush it with.
+const FUZZ_JSON_DATA: &str = "fuzz_json_data";
+const FUZZ_FLUSH: &str = "fuzz_flush";
 
 /// The environment variable naming Antithesis's fault-control program.
 #[cfg(any(unix, test))]
@@ -159,28 +166,59 @@ impl Reporter {
     /// Report the test's verdict to Antithesis when running inside it;
     /// outside Antithesis this does nothing.
     pub(crate) fn report(&self, passed: bool) {
-        report_with(crate::sys::env_var, &self.location, passed, &self.output);
+        report_with(sink(), &self.location, passed, &self.output);
     }
 }
 
-/// [`Reporter::report`] with the environment read injected, so the
-/// inside-Antithesis path can be unit-tested without mutating the process
-/// environment.
-fn report_with(
-    env: impl Fn(&str) -> Option<String>,
-    location: &TestLocation,
-    passed: bool,
-    output: &Output,
-) {
-    let Some(output_dir) = antithesis_output_dir_from(env) else {
+/// [`Reporter::report`] with the sink injected, so the inside-Antithesis
+/// path can be unit-tested without mutating the process environment.
+fn report_with(sink: Option<Sink>, location: &TestLocation, passed: bool, output: &Output) {
+    let Some(sink) = sink else {
         return;
     };
-    let path = format!("{output_dir}/{SDK_FILE}");
-    if append(&path, &assertion_lines(location, passed)).is_err() {
+    if let Err(path) = sink.send(&assertion_lines(location, passed)) {
         output.line(&format!(
             "Failed to write the Antithesis assertion for {} to {path}",
             location.assertion_id()
         ));
+    }
+}
+
+/// Where events for Antithesis go: libvoidstar's `fuzz_json_data`, as the
+/// Antithesis SDKs send them, or, when it cannot be loaded, the fallback
+/// SDK's `sdk.jsonl` file at this path.
+pub(crate) enum Sink {
+    Voidstar(crate::sys::JsonSink),
+    File(String),
+}
+
+/// This process's sink inside Antithesis; `None` outside it.
+fn sink() -> Option<Sink> {
+    sink_from(crate::sys::env_var, VOIDSTAR_PATH)
+}
+
+/// [`sink`] with the environment read and the library path injected.
+fn sink_from(env: impl Fn(&str) -> Option<String>, voidstar_path: &str) -> Option<Sink> {
+    let output_dir = antithesis_output_dir_from(env)?;
+    Some(
+        match crate::sys::json_sink(voidstar_path, FUZZ_JSON_DATA, FUZZ_FLUSH) {
+            Some(sink) => Sink::Voidstar(sink),
+            None => Sink::File(format!("{output_dir}/{SDK_FILE}")),
+        },
+    )
+}
+
+impl Sink {
+    /// Send `events`, one JSON object per line. Fails with the path of the
+    /// file it could not append to.
+    fn send(&self, events: &str) -> Result<(), &str> {
+        match self {
+            Sink::Voidstar(sink) => {
+                events.lines().for_each(|event| sink.send(event));
+                Ok(())
+            }
+            Sink::File(path) => append(path, events).map_err(|_| path.as_str()),
+        }
     }
 }
 
@@ -316,45 +354,47 @@ const SETUP_COMPLETE_LINE: &str =
 /// Antithesis rollout starts, which marks the start of the fuzzing
 /// campaign (on tenants running Antithesis 69 or later). Outside
 /// Antithesis nothing happens, and without [`ROLLOUT_FILE`], as on older
-/// tenants or under `snouty validate`, there is no wait.
+/// tenants or under `snouty validate`, there is no wait. A failure to
+/// report or to watch is logged, and ends the call without waiting.
 #[cfg(unix)]
-pub(crate) fn setup_complete() -> Result<(), String> {
-    setup_complete_in(
-        antithesis_output_dir_from(crate::sys::env_var).as_deref(),
-        ROLLOUTS_DIR,
-    )
+pub(crate) fn setup_complete() {
+    setup_complete_in(sink(), ROLLOUTS_DIR);
 }
 
 #[cfg(not(unix))]
-pub(crate) fn setup_complete() -> Result<(), String> {
-    Ok(())
-}
+pub(crate) fn setup_complete() {}
 
-/// [`setup_complete`] with the output directory and the rollouts directory
-/// `dir` injected, for tests.
+/// [`setup_complete`] with the sink and the rollouts directory `dir`
+/// injected, for tests.
 #[cfg(unix)]
-fn setup_complete_in(output_dir: Option<&str>, dir: &str) -> Result<(), String> {
-    let Some(output_dir) = output_dir else {
-        return Ok(());
+fn setup_complete_in(sink: Option<Sink>, dir: &str) {
+    let Some(sink) = sink else {
+        return;
     };
-    let path = format!("{output_dir}/{SDK_FILE}");
-    append(&path, SETUP_COMPLETE_LINE)
-        .map_err(|_| format!("Failed to report setup complete to Antithesis in {path}"))?;
+    if let Err(path) = sink.send(SETUP_COMPLETE_LINE) {
+        crate::sys::stderr_line(&format!(
+            "Failed to report setup complete to Antithesis in {path}, so not waiting for \
+             the first rollout"
+        ));
+        return;
+    }
     let rollout_file = format!("{dir}/{ROLLOUT_FILE}");
     if modified(&rollout_file).is_none() {
-        return Ok(());
+        return;
     }
-    let watch = crate::sys::DirWatch::new(dir).map_err(|_| watch_failed(dir))?;
-    while modified(&rollout_file) == Some(0) {
-        watch.wait().map_err(|_| watch_failed(dir))?;
-    }
-    Ok(())
+    let waited = crate::sys::DirWatch::new(dir).and_then(|watch| {
+        while modified(&rollout_file) == Some(0) {
+            watch.wait()?;
+        }
+        Ok(())
+    });
+    waited.unwrap_or_else(|_| crate::sys::stderr_line(&watch_failed(dir)));
 }
 
 /// The message for a failure to watch, or read the watch on, `dir`.
 #[cfg(unix)]
 fn watch_failed(dir: &str) -> String {
-    format!("Could not watch {dir} for Antithesis rollouts")
+    format!("Could not watch {dir} for Antithesis rollouts, so not waiting for the first rollout")
 }
 
 /// The modification time of the file at `path` in nanoseconds since the

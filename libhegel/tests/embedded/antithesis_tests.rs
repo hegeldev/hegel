@@ -147,22 +147,23 @@ fn capturing_output() -> (Output, Arc<Mutex<Vec<String>>>) {
 #[test]
 fn nothing_is_reported_outside_antithesis() {
     let (output, lines) = capturing_output();
-    report_with(|_| None, &location(), false, &output);
+    report_with(None, &location(), false, &output);
     assert!(lines.lock().unwrap().is_empty());
 }
 
-#[cfg(not(windows))]
-#[test]
-fn reports_append_to_the_sdk_file() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let env = env_with_output_dir(dir.path().to_str().unwrap());
+fn file_sink(dir: &tempfile::TempDir) -> Option<Sink> {
+    Some(Sink::File(
+        dir.path().join(SDK_FILE).to_str().unwrap().to_string(),
+    ))
+}
+
+fn assert_reports_both_outcomes(sink: impl Fn() -> Option<Sink>, events: &std::path::Path) {
     let (output, lines) = capturing_output();
-    report_with(&env, &location(), true, &output);
-    report_with(&env, &location(), false, &output);
+    report_with(sink(), &location(), true, &output);
+    report_with(sink(), &location(), false, &output);
     assert!(lines.lock().unwrap().is_empty());
-    let text = std::fs::read_to_string(dir.path().join("sdk.jsonl")).unwrap();
     assert_eq!(
-        parse_lines(&text),
+        parse_lines(&std::fs::read_to_string(events).unwrap()),
         [
             expected_event(&location(), false, false),
             expected_event(&location(), true, true),
@@ -174,10 +175,43 @@ fn reports_append_to_the_sdk_file() {
 
 #[cfg(not(windows))]
 #[test]
+fn reports_append_to_the_sdk_file() {
+    let dir = tempfile::TempDir::new().unwrap();
+    assert_reports_both_outcomes(|| file_sink(&dir), &dir.path().join(SDK_FILE));
+}
+
+#[cfg(unix)]
+#[test]
+fn reports_go_to_libvoidstar_one_event_per_flush() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let events = dir.path().join("events");
+    let lib = crate::sys::tests::fake_voidstar(&dir, events.to_str().unwrap());
+    let env = env_with_output_dir(dir.path().to_str().unwrap());
+    assert_reports_both_outcomes(|| sink_from(&env, &lib), &events);
+    assert!(!dir.path().join(SDK_FILE).exists());
+}
+
+#[test]
+fn there_is_no_sink_outside_antithesis() {
+    assert!(sink_from(|_| None, VOIDSTAR_PATH).is_none());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn without_libvoidstar_the_sink_is_the_sdk_file() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let output_dir = dir.path().to_str().unwrap();
+    let missing = dir.path().join("libvoidstar.so");
+    let sink = sink_from(env_with_output_dir(output_dir), missing.to_str().unwrap());
+    assert!(matches!(sink, Some(Sink::File(path)) if path == format!("{output_dir}/{SDK_FILE}")));
+}
+
+#[cfg(not(windows))]
+#[test]
 fn an_unwritable_sdk_file_is_announced_on_the_output() {
-    let env = env_with_output_dir("/no/such/antithesis/output/dir/for/hegel/tests");
+    let sink = Sink::File("/no/such/antithesis/output/dir/for/hegel/tests/sdk.jsonl".to_string());
     let (output, lines) = capturing_output();
-    report_with(env, &location(), true, &output);
+    report_with(Some(sink), &location(), true, &output);
     let lines = lines.lock().unwrap();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
@@ -375,30 +409,28 @@ fn setup_complete_event() -> serde_json::Value {
 #[cfg(unix)]
 #[test]
 fn setup_complete_does_nothing_outside_antithesis() {
-    setup_complete_in(None, "/no/such/rollouts/dir/for/hegel/tests").unwrap();
+    setup_complete_in(None, "/no/such/rollouts/dir/for/hegel/tests");
 }
 
 #[cfg(unix)]
 #[test]
 fn without_the_rollout_file_setup_complete_reports_and_returns() {
     let output = tempfile::TempDir::new().unwrap();
-    setup_complete_in(
-        Some(output.path().to_str().unwrap()),
-        "/no/such/rollouts/dir/for/hegel/tests",
-    )
-    .unwrap();
+    setup_complete_in(file_sink(&output), "/no/such/rollouts/dir/for/hegel/tests");
     assert_eq!(sdk_lines(&output), [setup_complete_event()]);
 }
 
 #[cfg(unix)]
 #[test]
-fn an_unwritable_sdk_file_fails_setup_complete() {
-    let message = setup_complete_in(
-        Some("/no/such/output/dir/for/hegel/tests"),
-        "/no/such/rollouts/dir/for/hegel/tests",
-    )
-    .unwrap_err();
-    assert!(message.contains("/no/such/output/dir/for/hegel/tests/sdk.jsonl"));
+fn setup_complete_does_not_wait_when_it_cannot_report() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let file = dir.path().join(ROLLOUT_FILE);
+    std::fs::File::create(&file)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    let sink = Sink::File("/no/such/output/dir/for/hegel/tests/sdk.jsonl".to_string());
+    setup_complete_in(Some(sink), dir.path().to_str().unwrap());
 }
 
 #[cfg(unix)]
@@ -421,11 +453,10 @@ fn setup_complete_waits_until_the_first_touch_after_boot() {
             touch_at(&file, std::time::SystemTime::now());
         })
     };
-    let output_dir = output.path().to_str().unwrap();
     let rollouts_dir = dir.path().to_str().unwrap();
-    setup_complete_in(Some(output_dir), rollouts_dir).unwrap();
+    setup_complete_in(file_sink(&output), rollouts_dir);
     antithesis.join().unwrap();
-    setup_complete_in(Some(output_dir), rollouts_dir).unwrap();
+    setup_complete_in(file_sink(&output), rollouts_dir);
     assert_eq!(
         sdk_lines(&output),
         [setup_complete_event(), setup_complete_event()]

@@ -3502,24 +3502,25 @@ hegel_result_t hegel_unpause_faults(hegel_context_t *ctx, hegel_test_case_t *tc)
  timeline, and everything after it (per-timeline setup and the test
  itself) runs afresh in each timeline.
 
- Inside Antithesis this appends the setup complete event to
- `$ANTITHESIS_OUTPUT_DIR/sdk.jsonl`. On tenants running Antithesis 69 or
- later it then returns once the first Antithesis rollout starts, which
- marks the start of the fuzzing campaign: Antithesis sets the
- modification time of `/opt/antithesis/rollouts/new` to 0 at boot and
- touches the file at the start of every rollout, so the call blocks while
- that time is 0. A later call, or one from a process started after the
- first rollout, returns at once. Release any runtime lock (Python's GIL,
- OCaml's domain lock) around it.
+ Inside Antithesis this sends the setup complete event as the Antithesis
+ SDKs do: through libvoidstar's `fuzz_json_data`, or, when that cannot
+ be loaded, appended to `$ANTITHESIS_OUTPUT_DIR/sdk.jsonl`. On tenants
+ running Antithesis 69 or later it then returns once the first
+ Antithesis rollout starts, which marks the start of the fuzzing
+ campaign: Antithesis sets the modification time of
+ `/opt/antithesis/rollouts/new` to 0 at boot and touches the file at the
+ start of every rollout, so the call blocks while that time is 0. A
+ later call, or one from a process started after the first rollout,
+ returns at once. Release any runtime lock (Python's GIL, OCaml's domain
+ lock) around it.
 
  Outside Antithesis nothing happens. Without
  `/opt/antithesis/rollouts/new`, as on older tenants or under
  `snouty validate`, setup complete is reported and the call returns at
- once.
+ once. A failure to report setup complete or to watch the rollouts
+ directory is logged to stderr, and the call returns without waiting.
 
- Returns `HEGEL_OK`, or `HEGEL_E_INVALID_ARG` when the event could not be
- written or the rollouts directory could not be watched;
- `hegel_context_last_error` then says which.
+ Always returns `HEGEL_OK`.
  */
 hegel_result_t hegel_antithesis_setup_complete(hegel_context_t *ctx);
 

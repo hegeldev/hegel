@@ -149,11 +149,11 @@ pub(crate) fn last_error_string() -> String {
 }
 
 /// Report setup complete to Antithesis and wait for the first rollout
-/// (`hegel_antithesis_setup_complete`), returning libhegel's message on
-/// failure.
-pub(crate) fn antithesis_setup_complete() -> Result<(), String> {
-    let rc = with_context(|ctx| unsafe { hegel_c::hegel_antithesis_setup_complete(ctx) });
-    rc_to_unit(rc).map_err(|_| last_error_string())
+/// (`hegel_antithesis_setup_complete`).
+pub(crate) fn antithesis_setup_complete() {
+    require_ok(with_context(|ctx| unsafe {
+        hegel_c::hegel_antithesis_setup_complete(ctx)
+    }));
 }
 
 fn view(bytes: &[u8]) -> hegel_c::hegel_string_t {
