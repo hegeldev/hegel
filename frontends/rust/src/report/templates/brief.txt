@@ -1,0 +1,27 @@
+{% for p in report.properties %}
+{% set c = p.current %}
+{{ c.property }}: {{ c.outcome | upper }}{% if c.first_failure_at %} at test case {{ c.first_failure_at | num }} of {{ c.cases | num }}{% else %}, {{ c.cases | num }} test cases{% endif %}
+
+
+{% for f in p.flags %}
+  {{ f.kind | rpad(8) }} {{ f.message }}
+{% else %}
+  no flags
+{% endfor %}
+{% if p.previous %}
+
+  since the previous run:
+{% for ch in p.changes %}
+    {{ ch.measure }}: {{ ch.before }} -> {{ ch.after }}{% if ch.delta is not none %} ({{ ch.delta | signed }}){% endif %}
+
+{% endfor %}
+{% endif %}
+{% for f in c.failures %}
+
+  failure {{ loop.index }}: {{ f.origin }}
+    {{ f.message | clip(300) }}
+{{ f.minimal | indent(4, true) }}
+{% endfor %}
+
+
+{% endfor %}

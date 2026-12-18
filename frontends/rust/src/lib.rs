@@ -310,6 +310,9 @@ pub(crate) mod ffi;
 pub mod generators;
 pub mod observability;
 pub mod pretty;
+#[cfg(feature = "report")]
+#[cfg_attr(docsrs, doc(cfg(feature = "report")))]
+pub mod report;
 #[doc(hidden)]
 pub mod run_lifecycle;
 pub(crate) mod runner;
