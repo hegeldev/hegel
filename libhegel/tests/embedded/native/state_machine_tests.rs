@@ -1370,7 +1370,7 @@ fn a_worker_outside_the_active_set_sits_the_round_out_without_drawing() {
 
 /// Every boolean draw recorded inside a re-randomize span, as its value and
 /// whether it was forced.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn rerandomize_draws(ntc: &NativeTestCase) -> Vec<(bool, bool)> {
     ntc.spans
         .iter()
@@ -1387,47 +1387,40 @@ fn rerandomize_draws(ntc: &NativeTestCase) -> Vec<(bool, bool)> {
         .collect()
 }
 
-/// A state machine whose rollouts are those of a fresh process that has
-/// seen the first rollout, touching `rollout_file` starting another.
-#[cfg(target_os = "linux")]
-fn machine_after_the_first_rollout(rollouts_dir: &std::path::Path) -> NativeStateMachine {
-    let output = tempfile::TempDir::new().unwrap();
-    std::fs::write(rollouts_dir.join("new"), b"").unwrap();
-    let rollouts: &'static crate::antithesis::Rollouts =
-        alloc::boxed::Box::leak(alloc::boxed::Box::new(crate::antithesis::Rollouts::new()));
-    rollouts
-        .setup_complete(
-            Some(output.path().to_str().unwrap()),
-            rollouts_dir.to_str().unwrap(),
-        )
+/// Set the modification time of `path` to `secs` after the Unix epoch, as
+/// Antithesis's touch at the start of a rollout does.
+#[cfg(unix)]
+fn touch(path: &std::path::Path, secs: u64) {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + core::time::Duration::from_secs(secs))
         .unwrap();
+}
+
+/// A state machine whose rollouts are reported by `new` in `dir`.
+#[cfg(unix)]
+fn machine_watching(dir: &std::path::Path) -> NativeStateMachine {
     let mut sm = NativeStateMachine::new(1, 1, 50).unwrap();
-    sm.set_rollouts(crate::antithesis::NewRollouts::of(rollouts));
+    sm.new_rollouts =
+        crate::antithesis::NewRollouts::of(Some(dir.join("new").to_str().unwrap().to_string()));
     sm.add_rule(1.0, &[0]).unwrap();
     sm
 }
 
-#[cfg(target_os = "linux")]
-fn touch(path: &std::path::Path) {
-    std::fs::File::options()
-        .write(true)
-        .open(path)
-        .unwrap()
-        .set_modified(std::time::SystemTime::now())
-        .unwrap();
-}
-
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn the_round_after_a_new_rollout_always_rerandomizes() {
-    let rollouts_dir = tempfile::TempDir::new().unwrap();
-    let rollout_file = rollouts_dir.path().join("new");
-    let mut sm = machine_after_the_first_rollout(rollouts_dir.path());
+    let dir = tempfile::TempDir::new().unwrap();
+    let rollout_file = dir.path().join("new");
+    touch(&rollout_file, 1);
+    let mut sm = machine_watching(dir.path());
     let mut ntc = NativeTestCase::new_random(EngineRng::seeded(0)).unwrap();
-    touch(&rollout_file);
     sm.start(&mut ntc).unwrap();
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
-    touch(&rollout_file);
+    touch(&rollout_file, 2);
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     assert!(sm.next_group(&mut ntc).unwrap().is_some());
     let draws = rerandomize_draws(&ntc);
@@ -1436,7 +1429,7 @@ fn the_round_after_a_new_rollout_always_rerandomizes() {
     assert!(draws[1].0);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn a_new_rollout_never_changes_a_replayed_choice() {
     let mut fresh = NativeStateMachine::new(1, 1, 50).unwrap();
@@ -1448,12 +1441,14 @@ fn a_new_rollout_never_changes_a_replayed_choice() {
     }
     let choices: Vec<ChoiceValue> = ntc.nodes.iter().map(|node| node.value()).collect();
 
-    let rollouts_dir = tempfile::TempDir::new().unwrap();
-    let mut sm = machine_after_the_first_rollout(rollouts_dir.path());
+    let dir = tempfile::TempDir::new().unwrap();
+    let rollout_file = dir.path().join("new");
+    touch(&rollout_file, 1);
+    let mut sm = machine_watching(dir.path());
     let mut replayed = replay(&choices, choices.len());
     sm.start(&mut replayed).unwrap();
     assert!(sm.next_group(&mut replayed).unwrap().is_some());
-    touch(&rollouts_dir.path().join("new"));
+    touch(&rollout_file, 2);
     assert!(sm.next_group(&mut replayed).unwrap().is_some());
     assert!(sm.next_group(&mut replayed).unwrap().is_some());
     let replayed_choices: Vec<ChoiceValue> =

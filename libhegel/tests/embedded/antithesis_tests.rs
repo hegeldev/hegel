@@ -362,19 +362,6 @@ fn touch_at(path: &std::path::Path, modified: std::time::SystemTime) {
         .unwrap();
 }
 
-/// Touch `path` as Antithesis does at the start of a rollout.
-#[cfg(target_os = "linux")]
-fn touch(path: &std::path::Path) {
-    touch_at(path, std::time::SystemTime::now());
-}
-
-/// Touch `path` as Antithesis does at boot, setting its modification
-/// time to 0.
-#[cfg(target_os = "linux")]
-fn touch_at_boot(path: &std::path::Path) {
-    touch_at(path, std::time::UNIX_EPOCH);
-}
-
 #[cfg(unix)]
 fn sdk_lines(output: &tempfile::TempDir) -> Vec<serde_json::Value> {
     parse_lines(&std::fs::read_to_string(output.path().join(SDK_FILE)).unwrap())
@@ -385,51 +372,36 @@ fn setup_complete_event() -> serde_json::Value {
     serde_json::json!({"antithesis_setup": {"status": "complete", "details": null}})
 }
 
-fn rollouts() -> &'static Rollouts {
-    alloc::boxed::Box::leak(alloc::boxed::Box::new(Rollouts::new()))
-}
-
+#[cfg(unix)]
 #[test]
 fn setup_complete_does_nothing_outside_antithesis() {
-    let rollouts = rollouts();
-    rollouts
-        .setup_complete(None, "/no/such/rollouts/dir/for/hegel/tests")
-        .unwrap();
-    assert!(!NewRollouts::of(rollouts).take());
+    setup_complete_in(None, "/no/such/rollouts/dir/for/hegel/tests").unwrap();
 }
 
 #[cfg(unix)]
 #[test]
-fn without_the_rollouts_directory_setup_complete_reports_and_returns() {
+fn without_the_rollout_file_setup_complete_reports_and_returns() {
     let output = tempfile::TempDir::new().unwrap();
-    let rollouts = rollouts();
-    for _ in 0..2 {
-        rollouts
-            .setup_complete(
-                Some(output.path().to_str().unwrap()),
-                "/no/such/rollouts/dir/for/hegel/tests",
-            )
-            .unwrap();
-    }
-    assert_eq!(
-        sdk_lines(&output),
-        [setup_complete_event(), setup_complete_event()]
-    );
-    assert!(!NewRollouts::of(rollouts).take());
+    setup_complete_in(
+        Some(output.path().to_str().unwrap()),
+        "/no/such/rollouts/dir/for/hegel/tests",
+    )
+    .unwrap();
+    assert_eq!(sdk_lines(&output), [setup_complete_event()]);
 }
 
 #[cfg(unix)]
 #[test]
 fn an_unwritable_sdk_file_fails_setup_complete() {
-    let message = rollouts()
-        .setup_complete(
-            Some("/no/such/output/dir/for/hegel/tests"),
-            "/no/such/rollouts/dir/for/hegel/tests",
-        )
-        .unwrap_err();
+    let message = setup_complete_in(
+        Some("/no/such/output/dir/for/hegel/tests"),
+        "/no/such/rollouts/dir/for/hegel/tests",
+    )
+    .unwrap_err();
     assert!(message.contains("/no/such/output/dir/for/hegel/tests/sdk.jsonl"));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_failed_watch_names_the_directory() {
     assert!(watch_failed("/some/rollouts/dir").contains("/some/rollouts/dir"));
@@ -437,92 +409,25 @@ fn a_failed_watch_names_the_directory() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn the_first_touch_after_boot_ends_the_wait_and_later_touches_are_new_rollouts() {
+fn setup_complete_waits_until_the_first_touch_after_boot() {
     let output = tempfile::TempDir::new().unwrap();
     let dir = tempfile::TempDir::new().unwrap();
     let file = dir.path().join(ROLLOUT_FILE);
-    touch_at_boot(&file);
-    let rollouts = rollouts();
-    let mut new_rollouts = NewRollouts::of(rollouts);
+    touch_at(&file, std::time::UNIX_EPOCH);
     let antithesis = {
         let file = file.clone();
-        let sdk_file = output.path().join(SDK_FILE);
         std::thread::spawn(move || {
-            while !sdk_file.exists() {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            std::fs::read(&file).unwrap();
-            touch(&file.with_file_name("other"));
             std::thread::sleep(std::time::Duration::from_millis(50));
-            touch_at_boot(&file);
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            touch(&file);
+            touch_at(&file, std::time::SystemTime::now());
         })
     };
     let output_dir = output.path().to_str().unwrap();
     let rollouts_dir = dir.path().to_str().unwrap();
-    rollouts
-        .setup_complete(Some(output_dir), rollouts_dir)
-        .unwrap();
+    setup_complete_in(Some(output_dir), rollouts_dir).unwrap();
     antithesis.join().unwrap();
-    assert!(!new_rollouts.take(), "the first rollout is not a new one");
-
-    rollouts
-        .setup_complete(Some(output_dir), rollouts_dir)
-        .unwrap();
+    setup_complete_in(Some(output_dir), rollouts_dir).unwrap();
     assert_eq!(
         sdk_lines(&output),
         [setup_complete_event(), setup_complete_event()]
     );
-    std::fs::read(&file).unwrap();
-    assert!(!new_rollouts.take(), "reading the file is not a rollout");
-    touch(&file);
-    assert!(new_rollouts.take());
-    assert!(!new_rollouts.take());
-    touch(&file);
-    touch(&file);
-    assert!(new_rollouts.take());
-    assert!(!new_rollouts.take());
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn creating_a_missing_rollout_file_ends_the_wait() {
-    let output = tempfile::TempDir::new().unwrap();
-    let dir = tempfile::TempDir::new().unwrap();
-    let file = dir.path().join(ROLLOUT_FILE);
-    let antithesis = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        std::fs::write(&file, b"").unwrap();
-    });
-    rollouts()
-        .setup_complete(
-            Some(output.path().to_str().unwrap()),
-            dir.path().to_str().unwrap(),
-        )
-        .unwrap();
-    antithesis.join().unwrap();
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn a_rollout_file_touched_since_boot_means_no_wait_even_after_a_failed_report() {
-    let output = tempfile::TempDir::new().unwrap();
-    let dir = tempfile::TempDir::new().unwrap();
-    touch(&dir.path().join(ROLLOUT_FILE));
-    let rollouts = rollouts();
-    let rollouts_dir = dir.path().to_str().unwrap();
-    assert!(
-        rollouts
-            .setup_complete(Some("/no/such/output/dir/for/hegel/tests"), rollouts_dir)
-            .is_err()
-    );
-    rollouts
-        .setup_complete(Some(output.path().to_str().unwrap()), rollouts_dir)
-        .unwrap();
-    assert_eq!(sdk_lines(&output), [setup_complete_event()]);
-    let mut new_rollouts = NewRollouts::of(rollouts);
-    assert!(!new_rollouts.take());
-    touch(&dir.path().join(ROLLOUT_FILE));
-    assert!(new_rollouts.take());
 }

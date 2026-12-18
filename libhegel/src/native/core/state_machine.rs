@@ -324,12 +324,6 @@ impl NativeStateMachine {
         })
     }
 
-    /// Replace the process's rollouts with `rollouts`, for tests.
-    #[cfg(all(test, target_os = "linux"))]
-    pub(crate) fn set_rollouts(&mut self, rollouts: crate::antithesis::NewRollouts) {
-        self.new_rollouts = rollouts;
-    }
-
     /// Declare the next rule: its index is the number of rules declared
     /// before it. `weight` is its selection weight relative to the other
     /// rules of whichever group is current (finite and strictly positive);

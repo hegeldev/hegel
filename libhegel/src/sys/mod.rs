@@ -136,39 +136,24 @@ pub mod fs {
         imp::exists(path)
     }
 
-    /// The modification time of the file at `path`.
+    /// The modification time of the file at `path`, in nanoseconds since
+    /// the Unix epoch.
     #[cfg(unix)]
-    pub fn modified(path: &str) -> Result<super::Modified, Error> {
+    pub fn modified(path: &str) -> Result<i128, Error> {
         imp::modified(path)
     }
 }
 
-/// A file's modification time, as seconds and nanoseconds since the Unix
-/// epoch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Modified {
-    pub(crate) secs: i128,
-    pub(crate) nanos: i128,
-}
-
-impl Modified {
-    /// Whether this is the Unix epoch itself.
-    #[cfg(not(target_family = "wasm"))]
-    pub fn is_epoch(&self) -> bool {
-        self.secs == 0 && self.nanos == 0
-    }
-}
-
-/// A watch on one directory for any of its files being written, having
-/// their metadata (such as their modification time) changed or being
-/// created. Linux only: elsewhere [`DirWatch::new`] fails.
-#[cfg(not(target_family = "wasm"))]
+/// A watch on one directory for any of its files being written or having
+/// their metadata (such as their modification time) changed. Linux only:
+/// elsewhere [`DirWatch::new`] fails.
+#[cfg(unix)]
 pub struct DirWatch {
     #[cfg(target_os = "linux")]
     inner: imp::DirWatch,
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(unix)]
 impl DirWatch {
     /// Watch the directory at `dir`. Events from before this call are not
     /// seen.
@@ -180,7 +165,7 @@ impl DirWatch {
     }
 
     /// Watch the directory at `dir`: unsupported off Linux.
-    #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
+    #[cfg(all(unix, not(target_os = "linux")))]
     pub fn new(_dir: &str) -> Result<DirWatch, Error> {
         Err(Error)
     }
@@ -193,7 +178,7 @@ impl DirWatch {
     }
 
     /// Block for an event: unsupported off Linux.
-    #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
+    #[cfg(all(unix, not(target_os = "linux")))]
     pub fn wait(&self) -> Result<(), Error> {
         Err(Error)
     }

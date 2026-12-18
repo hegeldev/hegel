@@ -5577,27 +5577,25 @@ pub unsafe extern "C" fn hegel_unpause_faults(
 }
 
 /// Tell [Antithesis](https://antithesis.com/) that setup is over, then
-/// block until Antithesis starts the first rollout from the snapshot it
-/// takes. Call it once the system under test is up: everything before it
-/// runs once and is shared by every timeline, and everything after it runs
-/// afresh in each timeline, so per-timeline setup (anything that should
-/// differ between timelines) and the test itself come after it.
+/// wait for the fuzzing campaign to start. Call it once the system under
+/// test is up: everything before it runs once and is shared by every
+/// timeline, and everything after it (per-timeline setup and the test
+/// itself) runs afresh in each timeline.
 ///
 /// Inside Antithesis this appends the setup complete event to
-/// `$ANTITHESIS_OUTPUT_DIR/sdk.jsonl`. Antithesis sets the modification
-/// time of `/opt/antithesis/rollouts/new` to 0 at boot and touches the file
-/// at the start of every rollout, so the call then blocks while that time
-/// is 0, and returns at once when it is not, as in a process started after
-/// the snapshot or on a later call. Release any runtime lock (Python's GIL,
+/// `$ANTITHESIS_OUTPUT_DIR/sdk.jsonl`. On tenants running Antithesis 69 or
+/// later it then returns once the first Antithesis rollout starts, which
+/// marks the start of the fuzzing campaign: Antithesis sets the
+/// modification time of `/opt/antithesis/rollouts/new` to 0 at boot and
+/// touches the file at the start of every rollout, so the call blocks while
+/// that time is 0. A later call, or one from a process started after the
+/// first rollout, returns at once. Release any runtime lock (Python's GIL,
 /// OCaml's domain lock) around it.
 ///
-/// Outside Antithesis nothing happens. Without `/opt/antithesis/rollouts`,
-/// as under `snouty validate`, setup complete is reported and the call
-/// returns at once.
-///
-/// Once it has been called, the first round of every state machine in the
-/// process after Antithesis starts a new rollout re-randomizes the
-/// machine's swarm configuration.
+/// Outside Antithesis nothing happens. Without
+/// `/opt/antithesis/rollouts/new`, as on older tenants or under
+/// `snouty validate`, setup complete is reported and the call returns at
+/// once.
 ///
 /// Returns `HEGEL_OK`, or `HEGEL_E_INVALID_ARG` when the event could not be
 /// written or the rollouts directory could not be watched;

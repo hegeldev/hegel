@@ -182,16 +182,13 @@ pub(super) fn exists(path: &str) -> bool {
     rustix::fs::stat(path).is_ok()
 }
 
-pub(super) fn modified(path: &str) -> Result<super::Modified, Error> {
+pub(super) fn modified(path: &str) -> Result<i128, Error> {
     let stat = rustix::fs::stat(path)?;
-    Ok(super::Modified {
-        secs: i128::from(stat.st_mtime),
-        nanos: i128::from(stat.st_mtime_nsec),
-    })
+    Ok(i128::from(stat.st_mtime) * 1_000_000_000 + i128::from(stat.st_mtime_nsec))
 }
 
-/// An inotify watch for files in one directory being written, having their
-/// metadata changed or being created.
+/// An inotify watch for files in one directory being written or having
+/// their metadata changed.
 #[cfg(target_os = "linux")]
 pub(super) struct DirWatch {
     fd: rustix::fd::OwnedFd,
@@ -202,11 +199,7 @@ impl DirWatch {
     pub(super) fn new(dir: &str) -> Result<DirWatch, Error> {
         use rustix::fs::inotify::{CreateFlags, WatchFlags, add_watch, init};
         let fd = init(CreateFlags::CLOEXEC)?;
-        add_watch(
-            &fd,
-            dir,
-            WatchFlags::CLOSE_WRITE | WatchFlags::ATTRIB | WatchFlags::CREATE,
-        )?;
+        add_watch(&fd, dir, WatchFlags::CLOSE_WRITE | WatchFlags::ATTRIB)?;
         Ok(DirWatch { fd })
     }
 

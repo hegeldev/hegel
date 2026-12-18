@@ -165,26 +165,17 @@ fn fs_rename_moves_and_replaces() {
 
 #[cfg(unix)]
 #[test]
-fn fs_modified_reads_the_modification_time() {
+fn fs_modified_reads_the_modification_time_in_nanoseconds() {
     let dir = TempDir::new().unwrap();
     let file = temp_path(&dir, "file");
     fs::write(&file, b"x").unwrap();
-    let set_modified = |offset: Duration| {
-        std::fs::File::options()
-            .write(true)
-            .open(&file)
-            .unwrap()
-            .set_modified(std::time::UNIX_EPOCH + offset)
-            .unwrap();
-    };
-    set_modified(Duration::ZERO);
-    assert!(fs::modified(&file).unwrap().is_epoch());
-    set_modified(Duration::from_nanos(1));
-    assert!(!fs::modified(&file).unwrap().is_epoch());
-    set_modified(Duration::from_secs(42));
-    let modified = fs::modified(&file).unwrap();
-    assert!(!modified.is_epoch());
-    assert_eq!((modified.secs, modified.nanos), (42, 0));
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::new(42, 7))
+        .unwrap();
+    assert_eq!(fs::modified(&file).unwrap(), 42_000_000_007);
     assert!(fs::modified(&temp_path(&dir, "missing")).is_err());
 }
 

@@ -29,7 +29,6 @@
 use crate::backend::RunError;
 use crate::settings::Output;
 use crate::sys::FuzzSource;
-use crate::sys::sync::Mutex;
 use alloc::format;
 use alloc::string::String;
 
@@ -297,160 +296,114 @@ fn check_antithesis_output_dir(output_dir: &str) -> Result<(), RunError> {
     Ok(())
 }
 
-#[cfg(not(target_family = "wasm"))]
 /// The directory Antithesis mounts in every container, holding the files
 /// that report its rollouts.
 const ROLLOUTS_DIR: &str = "/opt/antithesis/rollouts";
 
-#[cfg(not(target_family = "wasm"))]
 /// The file in [`ROLLOUTS_DIR`] that Antithesis touches (opens for
 /// writing, sets its modification time and closes) at the start of every
 /// rollout. Antithesis sets its modification time to 0 at boot, so a
 /// later one means the setup complete snapshot has been taken.
 const ROLLOUT_FILE: &str = "new";
 
-#[cfg(not(target_family = "wasm"))]
 /// The lifecycle event telling Antithesis that setup is over, so it may
 /// snapshot the system and start timelines from it.
+#[cfg(unix)]
 const SETUP_COMPLETE_LINE: &str =
     "{\"antithesis_setup\":{\"status\":\"complete\",\"details\":null}}\n";
 
-/// The rollouts this process has seen, shared by every state machine in it.
-static PROCESS_ROLLOUTS: Rollouts = Rollouts::new();
-
-/// Tell Antithesis that setup is over, then block until Antithesis starts
-/// the first rollout from the snapshot it takes. Outside Antithesis nothing
-/// is reported, and without the rollouts directory (as under
-/// `snouty validate`) there is no wait.
-#[cfg(not(target_family = "wasm"))]
+/// Tell Antithesis that setup is over, then block until the first
+/// Antithesis rollout starts, which marks the start of the fuzzing
+/// campaign (on tenants running Antithesis 69 or later). Outside
+/// Antithesis nothing happens, and without [`ROLLOUT_FILE`], as on older
+/// tenants or under `snouty validate`, there is no wait.
+#[cfg(unix)]
 pub(crate) fn setup_complete() -> Result<(), String> {
-    let output_dir = antithesis_output_dir_from(crate::sys::env_var);
-    PROCESS_ROLLOUTS.setup_complete(output_dir.as_deref(), ROLLOUTS_DIR)
+    setup_complete_in(
+        antithesis_output_dir_from(crate::sys::env_var).as_deref(),
+        ROLLOUTS_DIR,
+    )
 }
 
-#[cfg(target_family = "wasm")]
+#[cfg(not(unix))]
 pub(crate) fn setup_complete() -> Result<(), String> {
     Ok(())
 }
 
-/// The rollout file once [`setup_complete`] has seen the first rollout,
-/// and a number that changes whenever its modification time does: when
-/// Antithesis starts another rollout.
-pub(crate) struct Rollouts {
-    state: Mutex<RolloutState>,
-}
-
-struct RolloutState {
-    rollout_file: Option<String>,
-    modified: Option<crate::sys::Modified>,
-    generation: u64,
+/// [`setup_complete`] with the output directory and the rollouts directory
+/// `dir` injected, for tests.
+#[cfg(unix)]
+fn setup_complete_in(output_dir: Option<&str>, dir: &str) -> Result<(), String> {
+    let Some(output_dir) = output_dir else {
+        return Ok(());
+    };
+    let path = format!("{output_dir}/{SDK_FILE}");
+    append(&path, SETUP_COMPLETE_LINE)
+        .map_err(|_| format!("Failed to report setup complete to Antithesis in {path}"))?;
+    let rollout_file = format!("{dir}/{ROLLOUT_FILE}");
+    if modified(&rollout_file).is_none() {
+        return Ok(());
+    }
+    let watch = crate::sys::DirWatch::new(dir).map_err(|_| watch_failed(dir))?;
+    while modified(&rollout_file) == Some(0) {
+        watch.wait().map_err(|_| watch_failed(dir))?;
+    }
+    Ok(())
 }
 
 /// The message for a failure to watch, or read the watch on, `dir`.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(unix)]
 fn watch_failed(dir: &str) -> String {
     format!("Could not watch {dir} for Antithesis rollouts")
 }
 
-/// The modification time of the file at `path`, if it can be read.
+/// The modification time of the file at `path` in nanoseconds since the
+/// Unix epoch, if it can be read.
 #[cfg(unix)]
-fn modified(path: &str) -> Option<crate::sys::Modified> {
+fn modified(path: &str) -> Option<i128> {
     crate::sys::fs::modified(path).ok()
 }
 
 #[cfg(not(unix))]
-fn modified(_path: &str) -> Option<crate::sys::Modified> {
+fn modified(_path: &str) -> Option<i128> {
     None
 }
 
-impl Rollouts {
-    pub(crate) const fn new() -> Rollouts {
-        Rollouts {
-            state: Mutex::new(RolloutState {
-                rollout_file: None,
-                modified: None,
-                generation: 0,
-            }),
-        }
-    }
-
-    /// [`setup_complete`] with the output directory and the rollouts
-    /// directory `dir` injected, for tests. The watch starts before setup
-    /// complete is reported, so the first rollout cannot be missed: the
-    /// wait ends once Antithesis has touched [`ROLLOUT_FILE`] since setting
-    /// its modification time to 0 at boot.
-    #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn setup_complete(&self, output_dir: Option<&str>, dir: &str) -> Result<(), String> {
-        let Some(output_dir) = output_dir else {
-            return Ok(());
-        };
-        if !crate::sys::fs::exists(dir) {
-            return report_setup_complete(output_dir);
-        }
-        let watch = crate::sys::DirWatch::new(dir).map_err(|_| watch_failed(dir))?;
-        report_setup_complete(output_dir)?;
-        let rollout_file = format!("{dir}/{ROLLOUT_FILE}");
-        while modified(&rollout_file).is_none_or(|modified| modified.is_epoch()) {
-            watch.wait().map_err(|_| watch_failed(dir))?;
-        }
-        let mut state = self.state.lock();
-        if state.rollout_file.is_none() {
-            state.modified = modified(&rollout_file);
-            state.rollout_file = Some(rollout_file);
-        }
-        Ok(())
-    }
-
-    /// A number that changes whenever a rollout has started since the last
-    /// call, once [`setup_complete`] has seen the first. It is not a count
-    /// of rollouts: rollouts that start between two calls advance it once.
-    fn generation(&self) -> u64 {
-        let mut state = self.state.lock();
-        if let Some(rollout_file) = &state.rollout_file {
-            let modified = modified(rollout_file);
-            if modified != state.modified {
-                state.modified = modified;
-                state.generation += 1;
-            }
-        }
-        state.generation
-    }
-}
-
-/// Append the setup complete event to the SDK file in `output_dir`.
-#[cfg(not(target_family = "wasm"))]
-fn report_setup_complete(output_dir: &str) -> Result<(), String> {
-    let path = format!("{output_dir}/{SDK_FILE}");
-    append(&path, SETUP_COMPLETE_LINE)
-        .map_err(|_| format!("Failed to report setup complete to Antithesis in {path}"))
-}
-
-/// One state machine's view of the process's rollouts.
+/// One state machine's view of the Antithesis rollouts: the modification
+/// time of [`ROLLOUT_FILE`] when it last looked, which Antithesis changes
+/// at the start of every rollout.
 pub(crate) struct NewRollouts {
-    rollouts: &'static Rollouts,
-    generation_seen: u64,
+    rollout_file: Option<String>,
+    modified: Option<i128>,
 }
 
 impl NewRollouts {
-    /// A view of this process's rollouts.
+    /// The rollouts of this process: none outside Antithesis.
     pub(crate) fn of_process() -> NewRollouts {
-        NewRollouts::of(&PROCESS_ROLLOUTS)
+        NewRollouts::of(
+            antithesis_output_dir_from(crate::sys::env_var)
+                .map(|_| format!("{ROLLOUTS_DIR}/{ROLLOUT_FILE}")),
+        )
     }
 
-    /// A view of `rollouts`.
-    pub(crate) fn of(rollouts: &'static Rollouts) -> NewRollouts {
+    /// The rollouts reported by `rollout_file`, or none.
+    pub(crate) fn of(rollout_file: Option<String>) -> NewRollouts {
         NewRollouts {
-            rollouts,
-            generation_seen: 0,
+            rollout_file,
+            modified: None,
         }
     }
 
-    /// Whether a rollout has started since the last call. The first call
-    /// reports any rollout seen so far.
+    /// Whether the rollout file's modification time has changed since the
+    /// last call: whether a rollout has started since then. The first call
+    /// reports any rollout so far.
     pub(crate) fn take(&mut self) -> bool {
-        let generation = self.rollouts.generation();
-        let changed = generation != self.generation_seen;
-        self.generation_seen = generation;
+        let Some(rollout_file) = &self.rollout_file else {
+            return false;
+        };
+        let modified = modified(rollout_file);
+        let changed = modified != self.modified;
+        self.modified = modified;
         changed
     }
 }

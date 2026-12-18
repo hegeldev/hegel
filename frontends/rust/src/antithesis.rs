@@ -18,23 +18,15 @@
 //! }
 //! ```
 
-/// Tell Antithesis that setup is over, then wait for it to start the first
-/// rollout from the snapshot it takes.
+/// Tell Antithesis that setup is over, then wait for the fuzzing campaign
+/// to start.
 ///
-/// Everything before the call runs once and is shared by every timeline;
-/// everything after it runs afresh in each timeline, so draw anything that
-/// should differ between timelines, such as a client's configuration or
-/// which nodes it targets, after it. Calling it again, or from a process
-/// started after the snapshot, reports setup complete and returns at once.
-///
-/// Outside Antithesis it does nothing. Without the rollouts directory
-/// Antithesis provides, as under `snouty validate`, it reports setup
-/// complete and returns at once.
-///
-/// Once it has been called, the first round of every state machine in the
-/// process after Antithesis starts a new rollout re-randomizes the
-/// machine's swarm configuration, so each branch of a timeline explores
-/// new settings.
+/// On tenants running Antithesis 69 or later this returns once the first
+/// Antithesis rollout starts, which marks the start of the fuzzing
+/// campaign. A later call, or one from a process started after the first
+/// rollout, returns at once. On older tenants, or under `snouty validate`,
+/// it reports setup complete and returns at once. Outside Antithesis it
+/// does nothing.
 ///
 /// # Panics
 ///
