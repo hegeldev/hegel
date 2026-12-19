@@ -102,6 +102,15 @@ class RecordGenerator<T extends object> extends PrintableGenerator<T> {
 }
 
 /**
+ * Rejects array, tuple and function types as a record's `T`: a record draws
+ * the schema's own string keys into a plain object, so those would type as
+ * something other than what is drawn.
+ */
+type PlainSchema<T> = T extends readonly unknown[] | ((...args: never[]) => unknown)
+  ? never
+  : unknown;
+
+/**
  * Generate plain objects by drawing each field from its generator.
  * Uses the schema-based path (tuple schema) when all fields have asBasic(),
  * otherwise draws each field through the test case.
@@ -117,14 +126,14 @@ class RecordGenerator<T extends object> extends PrintableGenerator<T> {
  *
  * A record prints as an object literal, each field as its generator prints it.
  */
-export function record<T extends object>(schema: {
-  [K in keyof T]: PrintableGenerator<T[K]>;
-}): PrintableGenerator<T>;
-export function record<T extends object>(schema: {
-  [K in keyof T]: Generator<T[K]>;
-}): Generator<T>;
-export function record<T extends object>(schema: {
-  [K in keyof T]: Generator<T[K]>;
-}): Generator<T> {
+export function record<T extends object>(
+  schema: { [K in keyof T]: PrintableGenerator<T[K]> } & PlainSchema<T>,
+): PrintableGenerator<T>;
+export function record<T extends object>(
+  schema: { [K in keyof T]: Generator<T[K]> } & PlainSchema<T>,
+): Generator<T>;
+export function record<T extends object>(
+  schema: { [K in keyof T]: Generator<T[K]> } & PlainSchema<T>,
+): Generator<T> {
   return new RecordGenerator(schema);
 }
