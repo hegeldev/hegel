@@ -8,7 +8,7 @@ just go::check-test                              # Run tests with 100% coverage 
 just go::check-test-no-coverage -run '^TestLibhegelEndToEnd$' ./internal/libhegel  # Run one named test
 just go::format                                  # Auto-format Go code
 just go::check-lint                              # Check formatting, the empty binaries, go fix, vet, and staticcheck
-just go::check-docs                              # Check public doc comments in the hegel, temporal and antithesis packages
+just go::check-docs                              # Check public doc comments in the hegel and temporal packages
 just go::docs                                    # Serve API docs locally; open the printed URL
 just go::check                                   # Run lint, check-docs, and tests
 ```
@@ -135,7 +135,7 @@ take a while, and let it run in the background while doing independent review wo
   generator. Keep registrations for version-specific types in files with the
   corresponding Go build tags.
 - **Module path**: `hegel.dev/go/hegel`
-- **Package names**: `hegel`, the library, which users import as `hegel.dev/go/hegel`; `temporal` (`hegel.dev/go/hegel/temporal`), the date and time generators (see "The `temporal` package"); and `antithesis` (`hegel.dev/go/hegel/antithesis`), `SetupComplete` and `WithFaultsPaused` for Antithesis workloads. `WithFaultsPaused` reaches the unexported fault-control methods of `TestCase` through `internal/antithesisbridge`, which package `hegel`'s `init` fills, as with `temporalbridge`.
+- **Package names**: `hegel`, the library, which users import as `hegel.dev/go/hegel`; `temporal` (`hegel.dev/go/hegel/temporal`), the date and time generators (see "The `temporal` package"). The Antithesis functions, `AntithesisSetupComplete` and `WithFaultsPaused`, live in package `hegel` itself, because `WithFaultsPaused` calls `TestCase`'s unexported fault control.
 - **File naming**: lowercase, multi-word files use underscores (e.g., `project_root.go`)
 - **Test files**: `*_test.go` in the same package (white-box testing for coverage); `temporal/` is tested from `temporal_test`, as a user calls it
 - **Error handling**: Unexported functions should return `error` for failable operations. Reserve `panic()` for two cases: (1) truly unreachable code paths (e.g. encoding a fixed-shape CBOR map), and (2) the boundary of an exported API where the caller's contract is misuse — e.g. `Map()` panics on construction with a malformed source generator, and `Draw()` panics to unwind the test body when the underlying `draw` returns a sentinel error. Internally, propagate errors with `fmt.Errorf("...: %w", err)` rather than re-panicking.

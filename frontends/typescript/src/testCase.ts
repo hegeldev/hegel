@@ -160,11 +160,11 @@ export interface DataSource {
    */
   pauseFaults(): void;
   /**
-   * Resume fault injection paused by {@link pauseFaults}. Unlike the other
-   * engine calls, a failure here does not fail the rest of the test case,
+   * Resume fault injection paused by {@link pauseFaults}, if still paused.
+   * With `record` false, a failure does not fail the rest of the test case,
    * so an error already unwinding past the pause can win over it.
    */
-  unpauseFaults(): void;
+  unpauseFaults(record?: boolean): void;
 
   /** Append a note to this data source's region of the output. */
   note(message: string): void;

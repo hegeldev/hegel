@@ -842,7 +842,7 @@ let with_faults_paused tc LOCAL(f) =
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
     (try Ffi.unpause_faults tc.context tc.handle with
-     | Usage_error _ -> ());
+     | _ -> ());
     Printexc.raise_with_backtrace exn backtrace
 ;;
 

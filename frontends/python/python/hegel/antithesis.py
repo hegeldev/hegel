@@ -34,7 +34,7 @@ paused so the setup itself is not interrupted, and runs its test::
         # Start the system under test: this runs once, before Antithesis
         # takes its snapshot.
         hegel.antithesis.setup_complete()
-        # Every run of the workload from here runs afresh in every timeline.
+        # Everything from here runs afresh in every timeline.
         workload()
 """
 
@@ -76,34 +76,25 @@ def with_faults_paused(tc: TestCase, f: Callable[[TestCase], T]) -> T:
     """Run ``f(tc)`` with fault injection paused, and return its result, as
     for per-timeline setup or a check that must observe the system under
     test without a fault landing in the middle of it. ``f`` gets ``tc`` to
-    draw from. Faults resume when ``f`` returns or raises. Outside
-    Antithesis it just runs ``f``.
+    draw from. Faults resume as soon as ``f`` returns or raises, so ``f``
+    must finish its work before it returns: a coroutine it returns is not
+    awaited under the pause. Outside Antithesis it just runs ``f``.
 
     Pausing stops new faults and heals ongoing ones, but the system under
     test may still take a while to recover: nodes may be restarting and
     connections retrying. Write ``f`` to wait for the system to be ready,
     for example by retrying its first request, rather than assuming it
-    already is::
-
-        def seed(tc):
-            # The database may still be recovering from a healed fault.
-            while True:
-                try:
-                    db = connect("db:5432")
-                    break
-                except ConnectionError:
-                    time.sleep(0.1)
-            for key in range(tc.draw(gs.integers(0, 10))):
-                db.insert(key, tc.draw(gs.text()))
-            return db
-
-        db = hegel.antithesis.with_faults_paused(tc, seed)
+    already is, as ``seed`` in the :mod:`hegel.antithesis` example does.
 
     When Antithesis's fault-control program fails to pause or resume
     faults, this raises :class:`~hegel.InvalidArgument`, a usage error
     rather than a failing test case. When pausing fails, ``f`` does not
     run. When ``f`` itself raises, its exception wins over a failure to
     resume.
+
+    An explicit test case, from :func:`~hegel.explicit_test_case`, cannot
+    pause faults: there this raises :class:`~hegel.InvalidArgument`
+    without running ``f``.
     """
     tc._handle.pause_faults()
     try:

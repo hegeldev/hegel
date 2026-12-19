@@ -57,8 +57,10 @@ val setup_complete : unit -> unit
 (** [with_faults_paused tc f] runs [f tc] with fault injection paused, as for
     per-timeline setup or a check that must observe the system under test
     without a fault landing in the middle of it. [f] gets [tc] to draw from,
-    and its result is returned. Faults resume when [f] returns or raises.
-    Outside Antithesis it just runs [f].
+    and its result is returned. Faults resume when [f] returns or raises, so
+    [f] must finish its work before it returns: a deferred that [f] returns,
+    for example, is not awaited under the pause. Outside Antithesis it just
+    runs [f].
 
     Pausing stops new faults and heals ongoing ones, but the system under test
     may still take a while to recover: nodes may be restarting and connections

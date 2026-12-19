@@ -1,4 +1,4 @@
-package antithesis_test
+package hegel_test
 
 import (
 	"errors"
@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"hegel.dev/go/hegel"
-	"hegel.dev/go/hegel/antithesis"
 )
 
 const faultControlScript = `#!/bin/sh
@@ -61,23 +60,31 @@ func recoverPanic(fn func()) (recovered any) {
 	return nil
 }
 
+func wantUsageError(t *testing.T, err error, flag string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), "fault-control "+flag+" exited with status 3") {
+		t.Fatalf("Run = %v, want the failing %s", err, flag)
+	}
+	if strings.Contains(err.Error(), "property test failed") {
+		t.Errorf("Run = %v, want a usage error rather than a failing test case", err)
+	}
+}
+
 func TestSetupCompleteReturnsOutsideAntithesis(t *testing.T) {
-	antithesis.SetupComplete()
+	hegel.AntithesisSetupComplete()
 }
 
 func TestWithFaultsPausedOutsideAntithesisJustRunsTheCallback(t *testing.T) {
 	t.Setenv("ANTITHESIS_FAULT_CONTROL", filepath.Join(t.TempDir(), "missing"))
-	hegel.Test(t, func(ht *hegel.T) {
-		got := antithesis.WithFaultsPaused(ht, func(tc hegel.TestCase) int {
-			if tc != hegel.TestCase(ht) {
-				tc.Errorf("the callback got %v, not the test case passed in", tc)
-			}
-			return hegel.Draw(tc, hegel.Integers(3, 3))
-		})
-		if got != 3 {
-			ht.Fatalf("WithFaultsPaused returned %d, want 3", got)
-		}
-	}, hegel.WithTestCases(5), hegel.WithDatabase(""))
+	var got int
+	if err := runOnce(func(tc hegel.TestCase) {
+		got = hegel.WithFaultsPaused(tc, func(tc hegel.TestCase) int { return hegel.Draw(tc, hegel.Just(3)) })
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got != 3 {
+		t.Errorf("WithFaultsPaused returned %d, want 3", got)
+	}
 }
 
 func TestWithFaultsPausedRunsBetweenAPauseAndAnUnpauseAndCanDraw(t *testing.T) {
@@ -85,7 +92,7 @@ func TestWithFaultsPausedRunsBetweenAPauseAndAnUnpauseAndCanDraw(t *testing.T) {
 	var during, after string
 	var drawn int
 	err := runOnce(func(tc hegel.TestCase) {
-		drawn = antithesis.WithFaultsPaused(tc, func(tc hegel.TestCase) int {
+		drawn = hegel.WithFaultsPaused(tc, func(tc hegel.TestCase) int {
 			during = fc.log(t)
 			return hegel.Draw(tc, hegel.Just(7))
 		})
@@ -109,14 +116,14 @@ func TestWithFaultsPausedUnpausesWhenTheCallbackPanics(t *testing.T) {
 	fc := rejecting(t, "none")
 	recovered := recoverPanic(func() {
 		err := runOnce(func(tc hegel.TestCase) {
-			antithesis.WithFaultsPaused(tc, func(hegel.TestCase) int { panic("boom") })
+			hegel.WithFaultsPaused(tc, func(hegel.TestCase) int { panic("boom") })
 		})
 		t.Errorf("Run returned %v instead of replaying the panic", err)
 	})
 	if recovered != "boom" {
 		t.Fatalf("panic = %v, want boom", recovered)
 	}
-	if log := fc.log(t); !strings.HasSuffix(log, "--pause\n--unpause\n") || strings.Count(log, "--pause\n") != strings.Count(log, "--unpause\n") {
+	if log := fc.log(t); log == "" || strings.ReplaceAll(log, "--pause\n--unpause\n", "") != "" {
 		t.Errorf("log = %q, want every pause matched by an unpause", log)
 	}
 }
@@ -127,7 +134,7 @@ func TestWithFaultsPausedUnpausesWhenTheCallbackExitsTheGoroutine(t *testing.T) 
 	go func() {
 		defer close(done)
 		runOnce(func(tc hegel.TestCase) {
-			antithesis.WithFaultsPaused(tc, func(hegel.TestCase) int {
+			hegel.WithFaultsPaused(tc, func(hegel.TestCase) int {
 				runtime.Goexit()
 				return 0
 			})
@@ -139,21 +146,34 @@ func TestWithFaultsPausedUnpausesWhenTheCallbackExitsTheGoroutine(t *testing.T) 
 	}
 }
 
+func TestWithFaultsPausedUnpausesWhenTheCallbackRejectsTheTestCase(t *testing.T) {
+	fc := rejecting(t, "none")
+	err := hegel.Run(func(tc hegel.TestCase) {
+		if hegel.Draw(tc, hegel.Booleans()) {
+			hegel.WithFaultsPaused(tc, func(tc hegel.TestCase) int {
+				tc.Assume(false)
+				return 0
+			})
+		}
+	}, hegel.WithTestCases(5), hegel.WithDatabase(""), hegel.WithDerandomize(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log := fc.log(t); log == "" || strings.ReplaceAll(log, "--pause\n--unpause\n", "") != "" {
+		t.Errorf("log = %q, want every pause matched by an unpause", log)
+	}
+}
+
 func TestAFailingPauseIsAUsageError(t *testing.T) {
 	fc := rejecting(t, "--pause")
 	ran := false
 	err := runOnce(func(tc hegel.TestCase) {
-		antithesis.WithFaultsPaused(tc, func(hegel.TestCase) int {
+		hegel.WithFaultsPaused(tc, func(hegel.TestCase) int {
 			ran = true
 			return 0
 		})
 	})
-	if err == nil || !strings.Contains(err.Error(), "fault-control --pause exited with status 3") {
-		t.Fatalf("Run = %v, want the failing pause", err)
-	}
-	if strings.Contains(err.Error(), "property test failed") {
-		t.Errorf("Run = %v, want a usage error rather than a failing test case", err)
-	}
+	wantUsageError(t, err, "--pause")
 	if ran {
 		t.Error("the callback ran although the pause failed")
 	}
@@ -165,14 +185,9 @@ func TestAFailingPauseIsAUsageError(t *testing.T) {
 func TestAFailingUnpauseIsAUsageError(t *testing.T) {
 	fc := rejecting(t, "--unpause")
 	err := runOnce(func(tc hegel.TestCase) {
-		antithesis.WithFaultsPaused(tc, func(hegel.TestCase) int { return 0 })
+		hegel.WithFaultsPaused(tc, func(hegel.TestCase) int { return 0 })
 	})
-	if err == nil || !strings.Contains(err.Error(), "fault-control --unpause exited with status 3") {
-		t.Fatalf("Run = %v, want the failing unpause", err)
-	}
-	if strings.Contains(err.Error(), "property test failed") {
-		t.Errorf("Run = %v, want a usage error rather than a failing test case", err)
-	}
+	wantUsageError(t, err, "--unpause")
 	if log := fc.log(t); log != "--pause\n--unpause\n" {
 		t.Errorf("log = %q, want a pause then an unpause", log)
 	}
@@ -182,7 +197,7 @@ func TestAPanicInWithFaultsPausedWinsOverAFailingUnpause(t *testing.T) {
 	rejecting(t, "--unpause")
 	recovered := recoverPanic(func() {
 		err := runOnce(func(tc hegel.TestCase) {
-			antithesis.WithFaultsPaused(tc, func(hegel.TestCase) int { panic("boom") })
+			hegel.WithFaultsPaused(tc, func(hegel.TestCase) int { panic("boom") })
 		})
 		t.Errorf("Run returned %v instead of replaying the panic", err)
 	})

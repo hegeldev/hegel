@@ -45,7 +45,6 @@ public class NullArgumentTests
         { "Set key", () => new Settings().Set(null!, "1") },
         { "Set value", () => new Settings().Set("test_cases", null!) },
         { "WithFaultsPaused tc", () => Antithesis.WithFaultsPaused(null!, _ => 0) },
-        { "WithFaultsPaused action tc", () => Antithesis.WithFaultsPaused(null!, (Action<TestCase>)(_ => { })) },
     };
 
     [Theory]

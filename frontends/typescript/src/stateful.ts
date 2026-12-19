@@ -103,6 +103,7 @@ import { TestCase, AssumeError, StopTestError, type DataSource } from "./testCas
 import { FILTER_ATTEMPT, LabelNames, STATEFUL_RULE, labelSpec, type LabelSpec } from "./labels.js";
 import { ValueGenerator, type PrintableGenerator } from "./generators/core.js";
 import { FILTER_ATTEMPTS } from "./engine.js";
+import { withFaultsPaused } from "./antithesis.js";
 
 /**
  * The body of a rule of a {@link StateMachine}: one action applied to the
@@ -464,13 +465,8 @@ function* machineSteps<S>(
       }
       const { name, check, pauseFaults } = invariants[i];
       const invariantTc = tc.child(2);
-      let outcome: Outcome;
-      if (pauseFaults) dataSource.pauseFaults();
-      try {
-        outcome = yield () => check(invariantTc, state);
-      } finally {
-        if (pauseFaults) dataSource.unpauseFaults();
-      }
+      const action = () => check(invariantTc, state);
+      const outcome = yield pauseFaults ? () => withFaultsPaused(invariantTc, action) : action;
       if (!outcome.ok) {
         noteFailure(outcome.error, `Invariant ${name} failed:`);
         throw outcome.error;

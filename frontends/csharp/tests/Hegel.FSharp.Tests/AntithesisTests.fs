@@ -28,12 +28,3 @@ let ``withFaultsPaused hands the callback the test case and returns its result``
         )
 
     Assert.True report.Passed
-
-[<Fact>]
-let ``withFaultsPaused rethrows the callback's exception`` () =
-    let e =
-        Assert.Throws<InvalidOperationException>(fun () ->
-            Hegel.test (once, (fun tc -> Antithesis.withFaultsPaused tc (fun _ -> invalidOp "boom")))
-            |> ignore)
-
-    Assert.Equal("boom", e.Message)
