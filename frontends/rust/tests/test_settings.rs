@@ -247,6 +247,78 @@ fn test_hegel_database_env_disables_database() {
         .run();
 }
 
+#[test]
+fn test_hegel_observability_env_sets_the_starting_value() {
+    let settings = resolved_settings_with(&[("HEGEL_OBSERVABILITY", "records")]);
+    assert!(
+        settings.contains("observability: Path(\"records\")"),
+        "{settings}"
+    );
+    let settings = resolved_settings_with(&[("HEGEL_OBSERVABILITY", "1")]);
+    assert!(settings.contains("observability: Default"), "{settings}");
+    let settings = resolved_settings_with(&[("HEGEL_OBSERVABILITY", "disabled")]);
+    assert!(settings.contains("observability: Disabled"), "{settings}");
+}
+
+#[test]
+fn test_hegel_observability_phases_env_sets_the_starting_value() {
+    let settings = resolved_settings_with(&[("HEGEL_OBSERVABILITY_PHASES", "reuse,shrink")]);
+    assert!(
+        settings.contains("observability_phases: [Reuse, Shrink]"),
+        "{settings}"
+    );
+}
+
+fn run_passing_test(settings: hegel::Settings) {
+    hegel::Hegel::new(|tc: hegel::TestCase| {
+        tc.draw(gs::booleans());
+    })
+    .settings(settings.test_cases(5).database(None))
+    .run();
+}
+
+fn assert_observability_records_in(dir: &str) {
+    let names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("no observability directory {dir}: {e}"))
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    for suffix in ["_testcases.jsonl", "_info.jsonl"] {
+        assert!(
+            names.iter().any(|name| name.ends_with(suffix)),
+            "no *{suffix} in {dir}: {names:?}"
+        );
+    }
+}
+
+/// Fixture for `test_hegel_observability_env_writes_records`, run via
+/// self-exec with `HEGEL_OBSERVABILITY=env-observed`: the run must write its
+/// records there although the settings never set `observability`.
+#[test]
+#[ignore = "fixture: run via exec::self_test"]
+fn env_observability_path_fixture() {
+    run_passing_test(hegel::Settings::new());
+    assert_observability_records_in("env-observed");
+}
+
+#[test]
+fn test_hegel_observability_env_writes_records() {
+    self_test("env_observability_path_fixture")
+        .env("HEGEL_OBSERVABILITY", "env-observed")
+        .run();
+}
+
+#[test]
+fn test_observability_setting_writes_records() {
+    run_passing_test(hegel::Settings::new().observability(Some("builder-observed".to_string())));
+    assert_observability_records_in("builder-observed");
+}
+
+#[test]
+fn test_observability_path_spelling_a_keyword_writes_to_that_directory() {
+    run_passing_test(hegel::Settings::new().observability(Some("true".to_string())));
+    assert_observability_records_in("true");
+}
+
 fn print_draws(settings: hegel::Settings) {
     hegel::Hegel::new(|tc| {
         println!("DRAW:{}", tc.draw(gs::integers::<u64>()));

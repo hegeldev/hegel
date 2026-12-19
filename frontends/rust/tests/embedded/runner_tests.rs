@@ -233,6 +233,80 @@ fn test_from_profile_base_is_environment_independent() {
     assert_eq!(settings.phases.len(), 5);
     assert!(!settings.report_multiple_failures);
     assert!(!settings.show_statistics);
+    assert_eq!(
+        settings.observability,
+        crate::runner::Observability::Disabled
+    );
+    assert_eq!(
+        settings.observability_phases,
+        vec![Phase::Generate, Phase::Target]
+    );
+}
+
+#[test]
+fn test_settings_observability_accepts_every_form() {
+    use crate::runner::Observability;
+    let s = Settings::new().observability(None);
+    assert_eq!(s.observability, Observability::Disabled);
+    let s = s.observability(Some("some/dir".to_string()));
+    assert_eq!(s.observability, Observability::Path("some/dir".to_string()));
+    let s = s.observability(Observability::Default);
+    assert_eq!(s.observability, Observability::Default);
+}
+
+#[test]
+fn test_settings_observability_phases() {
+    let s = Settings::new().observability_phases([Phase::Reuse, Phase::Shrink]);
+    assert_eq!(s.observability_phases, vec![Phase::Reuse, Phase::Shrink]);
+    let s = s.observability_phases([]);
+    assert_eq!(s.observability_phases, vec![]);
+}
+
+fn round_trip(profile: &str, settings: Settings) -> Settings {
+    Settings::register_profile(profile, settings);
+    Settings::from_profile(profile)
+}
+
+#[test]
+fn test_observability_round_trips_through_the_engine() {
+    use crate::runner::Observability;
+    for observability in [
+        Observability::Disabled,
+        Observability::Default,
+        Observability::Path("some/dir".to_string()),
+    ] {
+        let settings = round_trip(
+            "runner_tests_observability",
+            Settings::from_profile("base").observability(observability.clone()),
+        );
+        assert_eq!(settings.observability, observability);
+    }
+}
+
+#[test]
+fn test_observability_paths_that_spell_keywords_stay_directories() {
+    use crate::runner::Observability;
+    for keyword in ["", "disabled", "false", "0", "default", "true", "1"] {
+        let settings = round_trip(
+            "runner_tests_observability_keywords",
+            Settings::from_profile("base").observability(Some(keyword.to_string())),
+        );
+        assert_eq!(
+            settings.observability,
+            Observability::Path(format!("./{keyword}"))
+        );
+    }
+}
+
+#[test]
+fn test_observability_phases_round_trip_through_the_engine() {
+    for phases in [vec![Phase::Reuse, Phase::Shrink], vec![]] {
+        let settings = round_trip(
+            "runner_tests_observability_phases",
+            Settings::from_profile("base").observability_phases(phases.clone()),
+        );
+        assert_eq!(settings.observability_phases, phases);
+    }
 }
 
 #[test]

@@ -522,6 +522,122 @@ fn speculation_on_a_slot_aborts_cleanly() {
 }
 
 #[test]
+fn speculative_value_lays_out_the_innermost_region_alone() {
+    let mut p = printer(10);
+    p.text(M, "let x = ").unwrap();
+    p.begin_speculative(M).unwrap();
+    p.text(M, "outer ").unwrap();
+    p.begin_speculative(M).unwrap();
+    p.begin_group(M, 1, "[").unwrap();
+    for (i, item) in ["1111", "2222", "3333"].iter().enumerate() {
+        if i > 0 {
+            p.text(M, ",").unwrap();
+            p.breakable(M, " ").unwrap();
+        }
+        p.text(M, item).unwrap();
+    }
+    p.end_group(M, "]").unwrap();
+    assert_eq!(p.speculative_value(M).unwrap(), "[1111,\n 2222,\n 3333]");
+    p.commit_speculative(M).unwrap();
+    assert!(p.speculative_value(M).unwrap().starts_with("outer ["));
+    p.commit_speculative(M).unwrap();
+    assert!(p.value().unwrap().starts_with("let x = outer ["));
+}
+
+#[test]
+fn speculative_value_needs_an_open_region() {
+    let mut p = printer(79);
+    assert_eq!(p.speculative_value(M), Err(PrinterError::NoSpeculation));
+    p.begin_speculative(M).unwrap();
+    assert_eq!(p.speculative_value(M).unwrap(), "");
+    p.value().unwrap();
+    assert_eq!(p.speculative_value(M), Err(PrinterError::DeadSlot));
+}
+
+#[test]
+fn speculative_value_reads_a_slot_region() {
+    let mut p = printer(79);
+    let slot = p.deferred(M).unwrap();
+    let target = Target::Slot(slot);
+    assert_eq!(
+        p.speculative_value(target),
+        Err(PrinterError::NoSpeculation)
+    );
+    p.begin_speculative(target).unwrap();
+    p.text(target, "b").unwrap();
+    assert_eq!(p.speculative_value(target).unwrap(), "b");
+    p.commit_speculative(target).unwrap();
+    p.resolve().unwrap();
+    assert_eq!(p.speculative_value(target), Err(PrinterError::DeadSlot));
+}
+
+#[test]
+fn speculative_value_reports_a_dead_slot() {
+    let mut p = printer(79);
+    p.begin_speculative(M).unwrap();
+    let slot = p.deferred(M).unwrap();
+    p.abort_speculative(M).unwrap();
+    assert_eq!(
+        p.speculative_value(Target::Slot(slot)),
+        Err(PrinterError::DeadSlot)
+    );
+}
+
+#[test]
+fn speculative_value_includes_deferred_content_written_so_far() {
+    let mut p = printer(79);
+    p.begin_speculative(M).unwrap();
+    p.text(M, "rng(").unwrap();
+    let slot = p.deferred(M).unwrap();
+    p.text(M, ")").unwrap();
+    assert_eq!(p.speculative_value(M).unwrap(), "rng()");
+    p.text(Target::Slot(slot), "seen").unwrap();
+    assert_eq!(p.speculative_value(M).unwrap(), "rng(seen)");
+}
+
+#[test]
+fn speculative_value_rejects_a_region_closing_an_outer_group() {
+    let mut p = printer(79);
+    p.begin_group(M, 1, "[").unwrap();
+    p.begin_speculative(M).unwrap();
+    p.text(M, "1").unwrap();
+    p.end_group(M, "]").unwrap();
+    assert_eq!(p.speculative_value(M), Err(PrinterError::UnbalancedGroup));
+}
+
+#[test]
+fn plain_text_lays_out_as_the_renderer_does() {
+    let alphabet = ["", "a", " ", "é", "宽", "\n", "  x  ", "0123456789"];
+    for seed in 0..300u64 {
+        let mut rng = SmallRng::seed_from_u64(seed);
+        let p = printer(rng.random_range(1..12));
+        let cmds: Vec<Cmd> = (0..rng.random_range(0..12))
+            .map(|_| Cmd::Text(alphabet[rng.random_range(0..alphabet.len())].to_string()))
+            .collect();
+        assert_eq!(
+            plain_text(&cmds).unwrap(),
+            p.render_alone(&cmds).unwrap(),
+            "seed {seed}: {cmds:?}"
+        );
+    }
+}
+
+#[test]
+fn plain_text_declines_anything_but_text() {
+    let cmds = [Cmd::Text("a".to_string()), Cmd::HardBreak];
+    assert_eq!(plain_text(&cmds), None);
+}
+
+#[test]
+fn speculative_value_reads_plain_text_without_the_renderer() {
+    let mut p = printer(3);
+    p.begin_speculative(M).unwrap();
+    p.text(M, "1234").unwrap();
+    p.text(M, "56").unwrap();
+    assert_eq!(p.speculative_value(M).unwrap(), "123456");
+}
+
+#[test]
 fn nested_slot_speculation_commits_into_outer_buffer() {
     let mut p = printer(79);
     let slot = p.deferred(M).unwrap();
@@ -964,7 +1080,7 @@ fn errors_have_readable_messages() {
     );
     assert_eq!(
         PrinterError::NoSpeculation.to_string(),
-        "commit or abort without an open speculative region"
+        "commit, abort or read without an open speculative region"
     );
     assert_eq!(
         PrinterError::UnresolvedDeferred.to_string(),

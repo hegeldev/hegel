@@ -14,19 +14,22 @@
 //! invalid-argument unwind). Keeping that split means the unsafe boundary stays
 //! small and the control-flow policy stays with the test lifecycle.
 
+mod observability;
 pub(crate) mod sys;
 mod zone_source;
 
+pub(crate) use observability::*;
 pub(crate) use zone_source::*;
 
 use self::sys as hegel_c;
 
 use crate::runner::{
-    Backend, Database, HealthCheck, NondeterminismStrictness, Phase, Settings, TestLocation,
-    Verbosity,
+    Backend, Database, HealthCheck, NondeterminismStrictness, Observability, Phase, Settings,
+    TestLocation, Verbosity,
 };
 use crate::test_case::OutputSink;
 use hegel_c::hegel_result_t;
+use std::borrow::Cow;
 use std::ffi::c_void;
 use std::os::raw::c_char;
 use std::path::Path;
@@ -281,6 +284,36 @@ impl SettingsHandle {
                         require_ok(hegel_c::hegel_settings_set_database(ctx, raw, ptr::null()));
                     }
                 }
+                match &settings.observability {
+                    Observability::Disabled => {
+                        require_ok(hegel_c::hegel_settings_set_observability(
+                            ctx,
+                            raw,
+                            ptr::null(),
+                        ));
+                    }
+                    Observability::Path(path) => {
+                        // Convert paths that collide with keywords to avoid misinterpretation.
+                        let dir = match path.as_str() {
+                            "" | "disabled" | "false" | "0" | "default" | "true" | "1" => {
+                                Cow::Owned(format!("./{path}"))
+                            }
+                            _ => Cow::Borrowed(path),
+                        };
+                        require_ok(hegel_c::hegel_settings_set_observability(
+                            ctx,
+                            raw,
+                            &view(dir.as_bytes()),
+                        ));
+                    }
+                    Observability::Default => {
+                        require_ok(hegel_c::hegel_settings_set_observability(
+                            ctx,
+                            raw,
+                            &view(b""),
+                        ));
+                    }
+                }
                 require_ok(hegel_c::hegel_settings_set_print_blob(
                     ctx,
                     raw,
@@ -312,6 +345,11 @@ impl SettingsHandle {
                     ctx,
                     raw,
                     phases_bitmask(&settings.phases),
+                ));
+                require_ok(hegel_c::hegel_settings_set_observability_phases(
+                    ctx,
+                    raw,
+                    phases_bitmask(&settings.observability_phases),
                 ));
                 require_ok(hegel_c::hegel_settings_set_suppress_health_check(
                     ctx,
@@ -402,6 +440,8 @@ fn read_settings(ctx: *mut hegel_c::HegelContext, raw: *const hegel_c::HegelSett
     let mut derandomize = false;
     let mut database = ptr::null();
     let mut phases = 0u32;
+    let mut observability_phases = 0u32;
+    let mut observability = ptr::null();
     let mut suppress_health_check = 0u32;
     let mut report_multiple_failures = false;
     let mut stop_on_first_failure = false;
@@ -440,6 +480,16 @@ fn read_settings(ctx: *mut hegel_c::HegelContext, raw: *const hegel_c::HegelSett
             &mut database,
         ));
         require_ok(hegel_c::hegel_settings_get_phases(ctx, raw, &mut phases));
+        require_ok(hegel_c::hegel_settings_get_observability_phases(
+            ctx,
+            raw,
+            &mut observability_phases,
+        ));
+        require_ok(hegel_c::hegel_settings_get_observability(
+            ctx,
+            raw,
+            &mut observability,
+        ));
         require_ok(hegel_c::hegel_settings_get_suppress_health_check(
             ctx,
             raw,
@@ -482,6 +532,11 @@ fn read_settings(ctx: *mut hegel_c::HegelContext, raw: *const hegel_c::HegelSett
         Some(path) if path.is_empty() => Database::Disabled,
         Some(path) => Database::Path(path),
     };
+    let observability = match optional_string(observability) {
+        None => Observability::Disabled,
+        Some(path) if path.is_empty() => Observability::Default,
+        Some(path) => Observability::Path(path),
+    };
     Settings {
         test_cases,
         verbosity: verbosity_from_c(verbosity),
@@ -492,6 +547,8 @@ fn read_settings(ctx: *mut hegel_c::HegelContext, raw: *const hegel_c::HegelSett
         unbounded_choices,
         suppress_health_check: health_checks_from_bitmask(suppress_health_check),
         phases: phases_from_bitmask(phases),
+        observability_phases: phases_from_bitmask(observability_phases),
+        observability,
         report_multiple_failures,
         stop_on_first_failure,
         show_statistics,
@@ -781,6 +838,42 @@ impl CTestCase {
             hegel_c::hegel_test_case_wants_detail(ctx, self.raw, &mut out)
         }));
         out
+    }
+
+    /// Whether the engine will record this test case for observability
+    /// (`hegel_test_case_wants_observation`), so its draws' arguments and
+    /// timings are worth collecting. Implies [`wants_output`](Self::wants_output);
+    /// fixed when the case starts.
+    pub(crate) fn wants_observation(&self) -> bool {
+        let mut out = false;
+        // SAFETY: self.raw is a live handle; &mut out is a valid out-param.
+        require_ok(with_context(|ctx| unsafe {
+            hegel_c::hegel_test_case_wants_observation(ctx, self.raw, &mut out)
+        }));
+        out
+    }
+
+    /// Supply the JSON object of this test case's observed arguments
+    /// (`hegel_test_case_set_observation_data`), replacing any earlier one.
+    pub(crate) fn set_observation_data(&self, arguments: &str) {
+        // SAFETY: self.raw is a live handle; the view outlives the call.
+        require_ok(with_context(|ctx| unsafe {
+            hegel_c::hegel_test_case_set_observation_data(ctx, self.raw, view(arguments.as_bytes()))
+        }));
+    }
+
+    /// Supply the JSON object of this test case's frontend observation
+    /// fields (`hegel_test_case_set_observation_metadata`), replacing any
+    /// earlier one.
+    pub(crate) fn set_observation_metadata(&self, metadata: &str) {
+        // SAFETY: self.raw is a live handle; the view outlives the call.
+        require_ok(with_context(|ctx| unsafe {
+            hegel_c::hegel_test_case_set_observation_metadata(
+                ctx,
+                self.raw,
+                view(metadata.as_bytes()),
+            )
+        }));
     }
 
     /// Open a block on this handle via `hegel_test_case_block`: a new
@@ -2335,13 +2428,34 @@ impl PrinterHandle {
 
     /// Flush pending break points and read everything printed so far.
     pub(crate) fn value(&self) -> Result<String, PrinterCallError> {
+        // SAFETY: self.raw is a live handle and `out` a valid out-param.
+        self.read_value(|ctx, out| unsafe { hegel_c::hegel_printer_value(ctx, self.raw, out) })
+    }
+
+    /// The innermost speculative region open on this handle, laid out on
+    /// its own (`hegel_printer_speculative_value`): the representation of
+    /// the draw printed inside it. The region stays open.
+    pub(crate) fn speculative_value(&self) -> Result<String, PrinterCallError> {
+        // SAFETY: self.raw is a live handle and `out` a valid out-param.
+        self.read_value(|ctx, out| unsafe {
+            hegel_c::hegel_printer_speculative_value(ctx, self.raw, out)
+        })
+    }
+
+    /// Run a call that fills an engine-allocated value buffer, copy the
+    /// text out and release the buffer.
+    fn read_value(
+        &self,
+        call: impl FnOnce(
+            *mut hegel_c::HegelContext,
+            *mut hegel_c::hegel_printer_value_result_t,
+        ) -> hegel_result_t,
+    ) -> Result<String, PrinterCallError> {
         let mut result = hegel_c::hegel_printer_value_result_t {
             data: ptr::null_mut(),
             len: 0,
         };
-        Self::check(with_context(|ctx| unsafe {
-            hegel_c::hegel_printer_value(ctx, self.raw, &mut result)
-        }))?;
+        Self::check(with_context(|ctx| call(ctx, &mut result)))?;
         // SAFETY: on success the engine guarantees `data` is a non-null
         // engine-allocated buffer of `len` bytes; it is copied out and then
         // released exactly once via hegel_printer_value_result_free.

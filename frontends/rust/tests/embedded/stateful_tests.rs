@@ -27,7 +27,7 @@ fn capturing_test_case() -> (RunHandle, TestCase, Captured) {
     let run = RunHandle::start(&c_settings, Some(&sink)).unwrap();
     let c_tc = run.next_test_case().unwrap();
     lines.lock().unwrap().clear();
-    let tc = TestCase::new(Arc::new(c_tc), true);
+    let tc = TestCase::new(Arc::new(c_tc), true, None);
     (run, tc, lines)
 }
 

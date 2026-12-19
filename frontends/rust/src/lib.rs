@@ -308,6 +308,7 @@ pub mod explicit_test_case;
 pub mod extras;
 pub(crate) mod ffi;
 pub mod generators;
+pub mod observability;
 pub mod pretty;
 #[doc(hidden)]
 pub mod run_lifecycle;
@@ -841,6 +842,6 @@ pub use cli::apply_cli_args as __apply_cli_args;
 #[doc(hidden)]
 pub use runner::hegel;
 pub use runner::{
-    Backend, Database, HealthCheck, Hegel, NondeterminismStrictness, Phase, ProfileError, Settings,
-    Verbosity,
+    Backend, Database, HealthCheck, Hegel, NondeterminismStrictness, Observability, Phase,
+    ProfileError, Settings, Verbosity,
 };
