@@ -73,6 +73,16 @@ def test_with_faults_paused_just_runs_f_outside_antithesis():
     assert all(0 <= n <= 10 for n in results)
 
 
+def test_with_faults_paused_reraises_from_f_outside_antithesis():
+    assert "ANTITHESIS_FAULT_CONTROL" not in os.environ
+
+    def f(tc):
+        raise KeyError("boom")
+
+    with pytest.raises(KeyError, match="boom"):
+        run_test(lambda tc: with_faults_paused(tc, f), test_cases=1)
+
+
 def test_with_faults_paused_runs_f_between_pause_and_unpause(fault_control):
     seen = []
 
