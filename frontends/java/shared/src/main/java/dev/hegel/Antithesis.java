@@ -58,7 +58,8 @@ public final class Antithesis {
      * Run {@code f} with fault injection paused, as for per-timeline setup or a check that must
      * observe the system under test without a fault landing in the middle of it. {@code f} gets
      * {@code tc} to draw from, and its result is returned. Faults resume when {@code f} returns or
-     * throws. Outside Antithesis it just runs {@code f}.
+     * throws, so {@code f} must finish its work before it returns: a {@code CompletableFuture} it
+     * returns is not awaited under the pause. Outside Antithesis it just runs {@code f}.
      *
      * <p>Pausing stops new faults and heals ongoing ones, but the system under test may still take a
      * while to recover: nodes may be restarting and connections retrying. Write {@code f} to wait for
@@ -69,6 +70,9 @@ public final class Antithesis {
      * it fails to pause or to resume them, the test fails with a usage error rather than a failing
      * test case. If {@code f} throws, its exception wins, with a failure to resume faults attached to
      * it as suppressed.
+     *
+     * <p>An explicit test case, from {@link Settings#examples}, cannot pause faults: there {@code
+     * withFaultsPaused} throws an {@link IllegalArgumentException} without running {@code f}.
      *
      * @param tc the test case, passed on to {@code f}
      * @param f the work to do while faults are paused

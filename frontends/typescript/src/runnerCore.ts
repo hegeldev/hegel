@@ -88,6 +88,8 @@ interface Family {
   readonly machines: StateMachineHandle[];
   readonly derived: TestCaseHandle[];
   readonly printers: PrinterHandle[];
+  /** The test cases with faults paused, latest last: {@link EngineDataSource.dispose} unpauses any left. */
+  readonly paused: TestCaseHandle[];
   fault: EngineError | undefined;
   /** The deferred printer regions opened in the test case's document. */
   readonly regions: PrinterHandle[];
@@ -126,6 +128,7 @@ export class EngineDataSource implements DataSource {
       machines: [],
       derived: [],
       printers: [],
+      paused: [],
       fault: undefined,
       regions: [],
       released: false,
@@ -335,10 +338,12 @@ export class EngineDataSource implements DataSource {
 
   pauseFaults(): void {
     this.call(() => this.lib.pauseFaults(this.ctx, this.tc));
+    this.family.paused.push(this.tc);
   }
 
-  unpauseFaults(): void {
-    this.call(() => this.lib.unpauseFaults(this.ctx, this.tc), false);
+  unpauseFaults(record = true): void {
+    const tc = this.family.paused.pop();
+    if (tc !== undefined) this.call(() => this.lib.unpauseFaults(this.ctx, tc), record);
   }
 
   note(message: string): void {
@@ -443,6 +448,7 @@ export class EngineDataSource implements DataSource {
     };
     const family = this.family;
     family.released = true;
+    release(family.paused, (tc) => this.lib.unpauseFaults(this.ctx, tc));
     release(family.regions, (printer) => this.lib.freePrinter(printer));
     release(family.printers, (printer) => this.lib.freePrinter(printer));
     release(family.derived, (tc) => this.lib.freeTestCase(tc));

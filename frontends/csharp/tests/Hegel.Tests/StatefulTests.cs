@@ -265,6 +265,7 @@ public class StatefulTests
         internal int Unpauses;
         internal int PauseRc { get; set; } = Abi.Ok;
         internal int UnpauseRc { get; set; } = Abi.Ok;
+        internal int IntegerRc { get; set; } = Abi.Ok;
 
         public override string LastErrorMessage() => "fake fault-control error";
 
@@ -278,6 +279,12 @@ public class StatefulTests
         {
             Interlocked.Increment(ref Unpauses);
             return UnpauseRc == Abi.Ok ? base.UnpauseFaults(testCase) : UnpauseRc;
+        }
+
+        public override int GenerateInteger(nint testCase, long min, long max, out long value)
+        {
+            value = 0;
+            return IntegerRc == Abi.Ok ? base.GenerateInteger(testCase, min, max, out value) : IntegerRc;
         }
     }
 
@@ -339,6 +346,45 @@ public class StatefulTests
         Assert.Equal("Invariant NotBroken failed:", failure.Output[^1]);
         Assert.True(lib.Pauses > 0);
         Assert.Equal(lib.Pauses, lib.Unpauses);
+    }
+
+    private sealed class PausingDrawing
+    {
+        [Rule]
+        internal void Step(TestCase tc) { }
+
+        [Invariant(PauseFaults = true)]
+        internal void Draws(TestCase tc) => tc.Draw(Generators.Integers());
+    }
+
+    [Fact]
+    public void AnAbortedPausingInvariantStillUnpauses()
+    {
+        var lib = new FaultControlCounting(Engines.Real) { IntegerRc = Abi.EStopTest };
+        using var _ = Engines.Override(lib);
+        Property.Run(tc => Stateful.Run(new PausingDrawing(), tc), Quick, Reporter.Silent);
+        Assert.True(lib.Pauses > 0);
+        Assert.Equal(lib.Pauses, lib.Unpauses);
+    }
+
+    private sealed class PausingBroken
+    {
+        [Rule]
+        internal void Step(TestCase tc) { }
+
+        [Invariant(PauseFaults = true)]
+        internal void Broken(TestCase tc) => throw new InvalidOperationException("broken");
+    }
+
+    [Fact]
+    public void AFailingPausingInvariantWinsOverAFailingUnpause()
+    {
+        var lib = new FaultControlCounting(Engines.Real) { UnpauseRc = Abi.EInvalidArg };
+        using var _ = Engines.Override(lib);
+        var report = Property.Run(tc => Stateful.Run(new PausingBroken(), tc), Reported, Reporter.Silent);
+        var failure = Assert.Single(report.Failures);
+        Assert.Equal("broken", Assert.IsType<InvalidOperationException>(failure.Exception).Message);
+        Assert.Equal("Invariant Broken failed:", failure.Output[^1]);
     }
 
     [Fact]

@@ -1,11 +1,10 @@
-package antithesis_test
+package hegel_test
 
 import (
 	"database/sql"
 	"time"
 
 	"hegel.dev/go/hegel"
-	"hegel.dev/go/hegel/antithesis"
 )
 
 type ledger struct {
@@ -45,16 +44,18 @@ func connectAndSeed(tc hegel.TestCase) *sql.DB {
 	return db
 }
 
-// A driver for a key-value store backed by a database. It runs as the main
-// function of the workload binary that Antithesis starts.
-func Example() {
+// A driver for a key-value store backed by PostgreSQL. It runs as the main
+// function of the workload binary that Antithesis starts, and needs a
+// PostgreSQL driver registered as "postgres", as by importing
+// github.com/lib/pq.
+func ExampleWithFaultsPaused() {
 	// Start the system under test here: this runs once, before Antithesis
 	// takes its snapshot.
-	antithesis.SetupComplete()
-	// Everything from here runs afresh in every timeline.
+	hegel.AntithesisSetupComplete()
+	// The one test case runs afresh in every timeline.
 	hegel.Workload(func(tc hegel.TestCase) {
-		db := antithesis.WithFaultsPaused(tc, connectAndSeed)
+		db := hegel.WithFaultsPaused(tc, connectAndSeed)
 		defer db.Close()
 		hegel.RunStateful(tc, &ledger{db: db}, hegel.WithConcurrency(), hegel.WithPauseFaultsInvariants("InvariantReadable"))
-	})
+	}, hegel.WithTestCases(1))
 }

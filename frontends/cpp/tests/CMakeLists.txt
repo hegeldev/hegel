@@ -183,7 +183,7 @@ hegel_add_test(NAME test_stateful
     SOURCE test_stateful.cpp
     USE_UTILS
     APPROVALS)
-hegel_add_test(NAME test_antithesis SOURCE test_antithesis.cpp)
+hegel_add_test(NAME test_antithesis SOURCE test_antithesis.cpp USE_UTILS)
 
 
 # Explicit test cases: values given in advance, run before generation.

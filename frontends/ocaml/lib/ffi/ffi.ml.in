@@ -1072,6 +1072,20 @@ let c_state_machine_free =
   foreign "hegel_state_machine_free" (handle_t @-> handle_t @-> returning int)
 ;;
 
+let c_pause_faults =
+  foreign
+    ~release_runtime_lock:true
+    "hegel_pause_faults"
+    (handle_t @-> handle_t @-> returning int)
+;;
+
+let c_unpause_faults =
+  foreign
+    ~release_runtime_lock:true
+    "hegel_unpause_faults"
+    (handle_t @-> handle_t @-> returning int)
+;;
+
 let c_antithesis_setup_complete =
   foreign
     ~release_runtime_lock:true
@@ -1442,8 +1456,6 @@ let s_generate_span = symbol "hegel_generate_span"
 let s_generate_timezone = symbol "hegel_generate_timezone"
 let s_generate_zoned_datetime = symbol "hegel_generate_zoned_datetime"
 let s_generate_zoned_datetime_for_zone = symbol "hegel_generate_zoned_datetime_for_zone"
-let s_pause_faults = symbol "hegel_pause_faults"
-let s_unpause_faults = symbol "hegel_unpause_faults"
 
 external stub_generate_integer
   :  (nativeint[@unboxed])
@@ -3036,13 +3048,8 @@ let state_machine_should_check_invariant ctx tc ~state_machine ~invariant_index 
        invariant_index)
 ;;
 
-let pause_faults ctx tc =
-  check_rc ctx (stub_call_handle (s_pause_faults ()) (address_of ctx) (address_of tc))
-;;
-
-let unpause_faults ctx tc =
-  check_rc ctx (stub_call_handle (s_unpause_faults ()) (address_of ctx) (address_of tc))
-;;
+let pause_faults ctx tc = check_rc ctx (c_pause_faults ctx tc)
+let unpause_faults ctx tc = check_rc ctx (c_unpause_faults ctx tc)
 
 let state_machine_free ctx state_machine =
   check_rc ctx (c_state_machine_free ctx state_machine)

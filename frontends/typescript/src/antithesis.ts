@@ -33,7 +33,7 @@
  *     return db;
  *   });
  *   await hegel.stateful.runAsync(tc, databaseMachine, { db });
- * });
+ * }, { testCases: 1 });
  * ```
  *
  * @packageDocumentation
@@ -67,45 +67,27 @@ export function setupComplete(): void {
  * Run `f` with fault injection paused, as for per-timeline setup or a check
  * that must observe the system under test without a fault landing in the
  * middle of it. `f` gets `tc` to draw from, and its result is returned. When
- * `f` returns a `Promise`, so does `withFaultsPaused`, and faults stay paused
- * until it settles. Faults resume when `f` returns or throws. Outside
- * Antithesis it just runs `f`.
+ * `f` returns a promise, so does `withFaultsPaused`, and faults stay paused
+ * until it settles, or until the test case ends if that comes first. Faults
+ * resume when `f` returns or throws. Outside Antithesis it just runs `f`.
  *
  * Pausing stops new faults and heals ongoing ones, but the system under test
  * may still take a while to recover: nodes may be restarting and connections
  * retrying. Write `f` to wait for the system to be ready, for example by
  * retrying its first request, rather than assuming it already is.
  *
- * ```ts
- * hegel.testAsync(async (tc) => {
- *   const db = await hegel.antithesis.withFaultsPaused(tc, async (tc) => {
- *     let db: Db | undefined;
- *     while (db === undefined) {
- *       // The database may still be recovering from a healed fault.
- *       db = await Db.connect("db:5432").catch(async () => {
- *         await new Promise((resolve) => setTimeout(resolve, 100));
- *         return undefined;
- *       });
- *     }
- *     const rows = tc.draw(gs.integers({ minValue: 0, maxValue: 10 }));
- *     for (let key = 0; key < rows; key++) {
- *       await db.insert(key, tc.draw(gs.text()));
- *     }
- *     return db;
- *   });
- *   // Run the state machines against `db`.
- * });
- * ```
- *
  * When Antithesis's fault-control program fails to pause faults, `f` does
  * not run and this throws an {@link EngineError}, which aborts the run as a
  * usage error rather than failing the test case. When only resuming faults
  * fails, it throws that error once `f` has returned; when `f` throws, its
  * error wins.
+ *
+ * An explicit test case, from `example()`, cannot pause faults: this throws
+ * an error that fails the run without running `f`.
  */
-export function withFaultsPaused<R>(tc: TestCase, f: (tc: TestCase) => Promise<R>): Promise<R>;
+export function withFaultsPaused<R>(tc: TestCase, f: (tc: TestCase) => PromiseLike<R>): Promise<R>;
 export function withFaultsPaused<R>(tc: TestCase, f: (tc: TestCase) => R): R;
-export function withFaultsPaused<R>(tc: TestCase, f: (tc: TestCase) => R): R {
+export function withFaultsPaused<R>(tc: TestCase, f: (tc: TestCase) => R): R | Promise<unknown> {
   const dataSource = tc.dataSource();
   dataSource.pauseFaults();
   let result: R;
@@ -115,25 +97,25 @@ export function withFaultsPaused<R>(tc: TestCase, f: (tc: TestCase) => R): R {
     unpauseAfterFailure(dataSource);
     throw error;
   }
-  if (result instanceof Promise) {
-    return result.then(
-      (value: unknown) => {
-        dataSource.unpauseFaults();
-        return value;
-      },
-      (error: unknown) => {
-        unpauseAfterFailure(dataSource);
-        throw error;
-      },
-    ) as R;
+  if (typeof (result as { then?: unknown } | null | undefined)?.then !== "function") {
+    dataSource.unpauseFaults();
+    return result;
   }
-  dataSource.unpauseFaults();
-  return result;
+  return Promise.resolve(result).then(
+    (value) => {
+      dataSource.unpauseFaults();
+      return value;
+    },
+    (error: unknown) => {
+      unpauseAfterFailure(dataSource);
+      throw error;
+    },
+  );
 }
 
 function unpauseAfterFailure(dataSource: DataSource): void {
   try {
-    dataSource.unpauseFaults();
+    dataSource.unpauseFaults(false);
   } catch {
     return;
   }

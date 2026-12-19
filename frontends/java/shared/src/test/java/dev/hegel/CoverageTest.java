@@ -405,6 +405,19 @@ class CoverageTest {
     }
 
     @Test
+    void aFailingPauseFaultsInvariantWinsOverAFailingUnpause() {
+        FakeLibhegel fake = new FakeLibhegel();
+        fake.unpauseFaultsRc = Abi.E_INVALID_HANDLE;
+        PausingMachine machine = new PausingMachine(fake);
+        machine.explode = true;
+        AssertionError e = assertThrows(AssertionError.class, () -> Stateful.run(machine, fakeTestCase(fake)));
+        assertEquals("protected invariant failed", e.getMessage());
+        assertEquals(1, e.getSuppressed().length);
+        assertTrue(e.getSuppressed()[0] instanceof HegelException);
+        assertEquals(1, fake.freedStateMachines);
+    }
+
+    @Test
     void aPauseFaultsEngineErrorSurfacesFromTheDriver() {
         FakeLibhegel fake = new FakeLibhegel();
         fake.pauseFaultsRc = Abi.E_INVALID_HANDLE;

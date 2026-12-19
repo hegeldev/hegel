@@ -31,4 +31,6 @@ let () =
 
 Invariants declared with `pause_faults` now pause through the same function.
 If such an invariant raises and resuming faults also fails, its exception is
-now reported instead of the usage error.
+now reported instead of the usage error. Pausing and resuming faults now
+release the OCaml runtime lock while the fault-control program runs, so other
+domains and threads keep running.

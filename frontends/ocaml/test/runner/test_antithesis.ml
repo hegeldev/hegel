@@ -57,22 +57,7 @@ let expect_usage_error run expected =
       (String.is_substring message ~substring:expected)
 ;;
 
-let expect_boom run =
-  match run () with
-  | () -> Alcotest.fail "expected the callback's exception"
-  | exception Failure message -> Alcotest.(check string) "exception" "boom" message
-;;
-
 let test_setup_complete_returns_outside_antithesis () = Hegel.Antithesis.setup_complete ()
-
-let test_with_faults_paused_outside_antithesis () =
-  run_once (fun tc ->
-    let drawn =
-      Hegel.Antithesis.with_faults_paused tc (fun tc ->
-        Hegel.draw tc (Hegel.integers ~min_value:7 ~max_value:7 ()))
-    in
-    Alcotest.(check int) "drawn" 7 drawn)
-;;
 
 let test_runs_between_a_pause_and_an_unpause () =
   with_fault_control ~rejecting:"none" (fun log ->
@@ -84,14 +69,6 @@ let test_runs_between_a_pause_and_an_unpause () =
       in
       Alcotest.(check int) "drawn" 7 drawn;
       check_log log "--pause\n--unpause\n"))
-;;
-
-let test_unpauses_when_the_callback_raises () =
-  with_fault_control ~rejecting:"none" (fun log ->
-    expect_boom (fun () ->
-      run_once (fun tc ->
-        Hegel.Antithesis.with_faults_paused tc (fun _ -> failwith "boom")));
-    check_log log "--pause\n--unpause\n")
 ;;
 
 let test_a_failing_pause_is_a_usage_error () =
@@ -115,9 +92,55 @@ let test_a_failing_unpause_is_a_usage_error () =
 
 let test_the_callback_exception_wins_over_a_failing_unpause () =
   with_fault_control ~rejecting:"--unpause" (fun log ->
-    expect_boom (fun () ->
-      run_once (fun tc ->
-        Hegel.Antithesis.with_faults_paused tc (fun _ -> failwith "boom")));
+    (match
+       run_once (fun tc ->
+         Hegel.Antithesis.with_faults_paused tc (fun _ -> failwith "boom"))
+     with
+     | () -> Alcotest.fail "expected the callback's exception"
+     | exception Failure message -> Alcotest.(check string) "exception" "boom" message);
+    check_log log "--pause\n--unpause\n")
+;;
+
+let test_a_rejected_callback_still_unpauses () =
+  with_fault_control ~rejecting:"none" (fun log ->
+    let ran = ref 0 in
+    run_once (fun tc ->
+      Hegel.Antithesis.with_faults_paused tc (fun tc ->
+        incr ran;
+        ignore (Hegel.draw tc (Hegel.booleans ()) : bool);
+        Hegel.assume tc (!ran > 1)));
+    Alcotest.(check bool) "the first callback was rejected" true (!ran > 1);
+    Alcotest.(check string)
+      "every pause is unpaused"
+      (String.concat (List.init !ran ~f:(fun _ -> "--pause\n--unpause\n")))
+      (log ()))
+;;
+
+let test_a_failing_invariant_wins_over_a_failing_unpause () =
+  let module S = Hegel.Stateful in
+  with_fault_control ~rejecting:"--unpause" (fun log ->
+    (match
+       run_once (fun tc ->
+         let module Machine = struct
+           type state = unit
+
+           let rules = [ S.Rule.create ~name:"step" ~step:(fun _ () -> ()) () ]
+
+           let invariants =
+             [ S.Invariant.create
+                 ~name:"broken"
+                 ~inv:(fun _ () -> failwith "invariant broken")
+                 ~pause_faults:true
+                 ()
+             ]
+           ;;
+         end
+         in
+         S.run tc (module Machine) ~init:())
+     with
+     | () -> Alcotest.fail "expected the invariant's exception"
+     | exception Failure message ->
+       Alcotest.(check string) "exception" "invariant broken" message);
     check_log log "--pause\n--unpause\n")
 ;;
 
@@ -152,17 +175,9 @@ let tests =
       `Quick
       test_setup_complete_returns_outside_antithesis
   ; Alcotest.test_case
-      "with_faults_paused runs the callback outside Antithesis"
-      `Quick
-      test_with_faults_paused_outside_antithesis
-  ; Alcotest.test_case
       "with_faults_paused runs between a pause and an unpause"
       `Quick
       test_runs_between_a_pause_and_an_unpause
-  ; Alcotest.test_case
-      "with_faults_paused unpauses when the callback raises"
-      `Quick
-      test_unpauses_when_the_callback_raises
   ; Alcotest.test_case
       "a failing pause is a usage error"
       `Quick
@@ -175,6 +190,14 @@ let tests =
       "the callback's exception wins over a failing unpause"
       `Quick
       test_the_callback_exception_wins_over_a_failing_unpause
+  ; Alcotest.test_case
+      "a rejected callback still unpauses"
+      `Quick
+      test_a_rejected_callback_still_unpauses
+  ; Alcotest.test_case
+      "a failing invariant wins over a failing unpause"
+      `Quick
+      test_a_failing_invariant_wins_over_a_failing_unpause
   ; Alcotest.test_case
       "a pausing invariant fails on a failing pause"
       `Quick

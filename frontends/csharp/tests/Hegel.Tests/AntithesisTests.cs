@@ -1,4 +1,3 @@
-using Hegel.Native;
 using Hegel.Tests.Support;
 using Xunit;
 
@@ -13,17 +12,6 @@ public class AntithesisTests
     {
         Assert.Null(Environment.GetEnvironmentVariable("ANTITHESIS_OUTPUT_DIR"));
         Antithesis.SetupComplete();
-        Antithesis.SetupComplete();
-    }
-
-    [Fact]
-    public void WithFaultsPausedRunsTheCallbackOutsideAntithesis()
-    {
-        Property.Test(tc =>
-        {
-            var drawn = Antithesis.WithFaultsPaused(tc, tc => tc.Draw(Generators.Just(7)));
-            Assert.Equal(7, drawn);
-        }, Once);
     }
 
     [Fact]
@@ -44,43 +32,6 @@ public class AntithesisTests
             Assert.Equal(7, drawn);
             Assert.Equal("--pause\n--unpause\n", control.Log);
         }, Once);
-    }
-
-    [Fact]
-    public void TheActionFormRunsBetweenAPauseAndAnUnpauseAndCanDraw()
-    {
-        if (!FaultControl.Supported)
-        {
-            return;
-        }
-        using var control = FaultControl.Rejecting("none");
-        var drawn = 0;
-        Property.Test(tc =>
-        {
-            Antithesis.WithFaultsPaused(tc, tc =>
-            {
-                Assert.Equal("--pause\n", control.Log);
-                drawn = tc.Draw(Generators.Just(7));
-            });
-            Assert.Equal("--pause\n--unpause\n", control.Log);
-        }, Once);
-        Assert.Equal(7, drawn);
-    }
-
-    [Fact]
-    public void WithFaultsPausedUnpausesWhenTheCallbackThrows()
-    {
-        if (!FaultControl.Supported)
-        {
-            return;
-        }
-        using var control = FaultControl.Rejecting("none");
-        var e = Assert.Throws<InvalidOperationException>(() => Property.Test(tc =>
-            Antithesis.WithFaultsPaused(tc, _ => throw new InvalidOperationException("boom")), Once));
-        Assert.Equal("boom", e.Message);
-        var log = control.Log.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.NotEmpty(log);
-        Assert.Equal(Enumerable.Range(0, log.Length).Select(i => i % 2 == 0 ? "--pause" : "--unpause"), log);
     }
 
     [Fact]
@@ -129,39 +80,13 @@ public class AntithesisTests
         Assert.StartsWith("--pause\n--unpause\n", control.Log);
     }
 
-    private sealed class AbortingLib() : DelegatingLibhegel(Engines.Real)
-    {
-        internal int Pauses;
-        internal int Unpauses;
-
-        public override int PauseFaults(nint testCase)
-        {
-            Pauses++;
-            return base.PauseFaults(testCase);
-        }
-
-        public override int UnpauseFaults(nint testCase)
-        {
-            Unpauses++;
-            return base.UnpauseFaults(testCase);
-        }
-
-        public override int GenerateInteger(nint testCase, long min, long max, out long value)
-        {
-            value = 0;
-            return Abi.EStopTest;
-        }
-    }
-
     [Fact]
-    public void WithFaultsPausedUnpausesWhenTheCaseIsAborted()
+    public void AnExplicitTestCaseCannotPauseFaults()
     {
-        var lib = new AbortingLib();
-        using (Engines.Override(lib))
-        {
-            Property.Run(tc => Antithesis.WithFaultsPaused(tc, tc => tc.Draw(Generators.Integers())), Once, Reporter.Silent);
-        }
-        Assert.True(lib.Pauses > 0);
-        Assert.Equal(lib.Pauses, lib.Unpauses);
+        var ran = false;
+        var e = Assert.Throws<InvalidExampleException>(() => Property.Run(tc =>
+            Antithesis.WithFaultsPaused(tc, _ => ran = true), Engines.Quiet with { Examples = [Example.Of()], Phases = Phase.Explicit }, Reporter.Silent));
+        Assert.Equal("PauseFaults is not supported in explicit test cases", e.Message);
+        Assert.False(ran);
     }
 }

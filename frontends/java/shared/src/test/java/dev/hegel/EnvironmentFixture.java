@@ -1,11 +1,14 @@
 package dev.hegel;
 
 import static dev.hegel.Generators.integers;
+import static dev.hegel.Generators.just;
+
+import java.util.Arrays;
 
 /**
- * The child-process side of {@link EnvironmentTest}. The engine reads the {@code HEGEL_*} variables
- * and {@code hegel.toml} from its own process while constructing a settings handle, so what they
- * produce can only be observed from a JVM launched with them. Prints one line per outcome:
+ * The child-process side of {@link EnvironmentTest}. The engine reads the {@code HEGEL_*} and
+ * {@code ANTITHESIS_*} variables and {@code hegel.toml} from its own process, so what they produce
+ * can only be observed from a JVM launched with them. Prints one line per outcome:
  *
  * <ul>
  *   <li>{@code count}: {@code valid=N}, the number of cases a passing property ran under settings
@@ -20,6 +23,10 @@ import static dev.hegel.Generators.integers;
  *       {@code done};
  *   <li>{@code no-engine}: {@code labels=<hex>} once {@link Label} and a generator are in use, then
  *       {@code run=<exception>} for a run, which the caller arranges to have no engine to load;
+ *   <li>{@code antithesis}: calls {@link Antithesis#setupComplete()}, then prints {@code drawn=7}
+ *       for a draw inside {@link Antithesis#withFaultsPaused}, or {@code run=<exception>};
+ *   <li>{@code antithesis-throws}: {@code run=<exception> suppressed=<exceptions>} for a run whose
+ *       callback to {@link Antithesis#withFaultsPaused} throws;
  *   <li>{@code error=<message>} when constructing the settings failed on a malformed variable.
  * </ul>
  */
@@ -30,7 +37,8 @@ public final class EnvironmentFixture {
      * Entry point.
      *
      * @param args the mode: {@code count}, {@code count-explicit}, {@code strictness}, {@code observe},
-     *     {@code observe-explicit}, {@code no-engine} or {@code fail}
+     *     {@code observe-explicit}, {@code no-engine}, {@code antithesis}, {@code antithesis-throws} or
+     *     {@code fail}
      */
     public static void main(String[] args) {
         try {
@@ -64,6 +72,31 @@ public final class EnvironmentFixture {
                         Hegel.test(tc -> tc.draw(generator));
                     } catch (RuntimeException e) {
                         System.out.println("run=" + e.getClass().getName() + ": " + e.getMessage());
+                    }
+                    break;
+                case "antithesis":
+                    Antithesis.setupComplete();
+                    try {
+                        Hegel.test(
+                                tc -> System.out.println(
+                                        "drawn=" + Antithesis.withFaultsPaused(tc, t -> t.draw(just(7)))),
+                                new Settings().testCases(1),
+                                Reporter.silent());
+                    } catch (RuntimeException e) {
+                        System.out.println("run=" + e.getClass().getSimpleName() + ": " + e.getMessage());
+                    }
+                    break;
+                case "antithesis-throws":
+                    try {
+                        Hegel.test(
+                                tc -> Antithesis.withFaultsPaused(tc, t -> {
+                                    throw new IllegalStateException("boom");
+                                }),
+                                new Settings().testCases(1).database(Database.disabled()),
+                                Reporter.silent());
+                    } catch (RuntimeException e) {
+                        System.out.println("run=" + e.getClass().getSimpleName() + ": " + e.getMessage()
+                                + " suppressed=" + Arrays.toString(e.getSuppressed()));
                     }
                     break;
                 default:

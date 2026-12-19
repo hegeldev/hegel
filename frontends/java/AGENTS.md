@@ -696,16 +696,13 @@ aliases. The public
   race, pools, blobs).
 - **Antithesis** — `Antithesis.setupComplete()` is
   `hegel_antithesis_setup_complete` (`Libhegel.antithesisSetupComplete`, void
-  like `stateMachineFree`, since the engine always reports success).
-  `Antithesis.withFaultsPaused(tc, f)` brackets `f.apply(tc)` with
-  `hegel_pause_faults` / `hegel_unpause_faults`: a failed pause skips `f`, the
-  unpause runs however `f` ends (`DataSource.unpauseFaults` reaches the engine
-  even once the case is aborted), `f`'s exception wins with a failed unpause
-  attached as suppressed, and a failing fault-control program is
-  `E_INVALID_ARG`, so `LiveDataSource` raises the usage error
-  `InvalidArgument`. `AntithesisTest` drives the real fault-control path in a
-  child JVM (`AntithesisFixture`) with `ANTITHESIS_OUTPUT_DIR` and
-  `ANTITHESIS_FAULT_CONTROL` set to a script that logs its flag.
+  since the engine always reports success). `Antithesis.withFaultsPaused(tc, f)`
+  brackets `f.apply(tc)` with `hegel_pause_faults` / `hegel_unpause_faults`: a
+  failed pause skips `f`, the unpause runs however `f` ends (even once the case
+  is aborted), and `f`'s exception wins with a failed unpause attached as
+  suppressed. A failing fault-control program is `E_INVALID_ARG`, so
+  `InvalidArgument`. `EnvironmentTest` drives the real fault-control path in a
+  child JVM with `ANTITHESIS_FAULT_CONTROL` set to a script that logs its flag.
 - **Derivation** — `dev.hegel.generators.Derive` + `RecordGenerator` build
   generators from records, enums, scalars, and generic
   `List`/`Set`/`Optional`/`Map` by reflection.

@@ -316,22 +316,6 @@ func TestStubPauseFaults(t *testing.T) {
 	}
 }
 
-func TestAntithesisSetupCompleteOutsideAntithesis(t *testing.T) {
-	if err := NewContext().AntithesisSetupComplete(); err != nil {
-		t.Fatalf("setup complete = %v", err)
-	}
-}
-
-func TestStubAntithesisSetupComplete(t *testing.T) {
-	ctx := Stub(t, OK, E_INVALID_HANDLE, "no context")
-	if err := ctx.AntithesisSetupComplete(); err != nil {
-		t.Fatalf("setup complete = %v", err)
-	}
-	if err := ctx.AntithesisSetupComplete(); !errors.Is(err, E_INVALID_HANDLE) || !strings.Contains(err.Error(), "hegel_antithesis_setup_complete") || !strings.Contains(err.Error(), "no context") {
-		t.Fatalf("setup complete = %v", err)
-	}
-}
-
 func TestDerivedLabels(t *testing.T) {
 	ctx := NewContext()
 	list, err := ctx.LabelFromName("hegel.go.list")

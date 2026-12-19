@@ -2505,12 +2505,10 @@ func (tc *TestCase) UnpauseFaults(ctx *Context) error {
 
 // AntithesisSetupComplete tells Antithesis that setup is over, then waits for the fuzzing campaign to start.
 //
-// Outside Antithesis it does nothing. libhegel always returns OK, logging
-// a failure to report or to wait to stderr.
-func (c *Context) AntithesisSetupComplete() error {
-	return c.invoke("hegel_antithesis_setup_complete", func(ctx ctxT) Error {
-		return c.syms.AntithesisSetupComplete(ctx)
-	})
+// It passes a NULL context, since libhegel always returns OK, logging a
+// failure to report or to wait to stderr.
+func AntithesisSetupComplete() {
+	globalSymbols().AntithesisSetupComplete(0)
 }
 
 // Note appends UTF-8 text, which may include newlines, to the test case's print region.
