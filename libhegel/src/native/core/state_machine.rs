@@ -47,7 +47,9 @@ const MAX_ROUND_RULES: i64 = 5;
 /// can remove a re-randomization. The first round draws it too, although
 /// `start` has only just drawn the settings, so that every round has the
 /// same shape and deleting the first round's choices leaves the next round
-/// aligned.
+/// aligned. The first round after Antithesis starts a new rollout forces
+/// the redraw, so every branch of a timeline explores new settings, unless
+/// the draw replays a recorded choice, which must keep its recorded value.
 const P_RERANDOMIZE: f64 = 1.0 / 50.0;
 
 /// Probability that [`draw_concurrency`] draws `max_value` outright rather
@@ -279,6 +281,8 @@ pub struct NativeStateMachine {
     /// budget.
     rounds_rejected: i64,
     workers: Vec<WorkerState>,
+    /// The Antithesis rollouts that force a re-randomize.
+    new_rollouts: crate::antithesis::NewRollouts,
 }
 
 impl NativeStateMachine {
@@ -316,6 +320,7 @@ impl NativeStateMachine {
             rounds_started: 0,
             rounds_rejected: 0,
             workers: Vec::new(),
+            new_rollouts: crate::antithesis::NewRollouts::new(),
         })
     }
 
@@ -504,8 +509,10 @@ impl NativeStateMachine {
         if !ntc.weighted_precise(P_CONTINUE, forced)? {
             return Ok(None);
         }
+        let new_rollout = self.new_rollouts.take();
+        let forced = (new_rollout && !ntc.must_ask_replay()).then_some(true);
         draws::spanned(ntc, draws::LABEL_RERANDOMIZE, |ntc| {
-            if ntc.weighted(P_RERANDOMIZE, None)? {
+            if ntc.weighted(P_RERANDOMIZE, forced)? {
                 self.rerandomize(ntc)?;
             }
             Ok(())
