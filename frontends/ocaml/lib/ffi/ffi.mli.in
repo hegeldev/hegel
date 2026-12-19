@@ -1018,6 +1018,11 @@ val pause_faults : context -> test_case -> unit
     on [tc]. Raises {!Internal_error} on an invalid handle. *)
 val unpause_faults : context -> test_case -> unit
 
+(** [antithesis_setup_complete ctx] tells Antithesis that setup is over, then
+    waits for the first Antithesis rollout, with the OCaml runtime lock
+    released. Outside Antithesis it does nothing. *)
+val antithesis_setup_complete : context -> unit
+
 (** [target ctx tc value label] records a targeting observation. *)
 val target : context -> test_case -> float -> string -> unit
 

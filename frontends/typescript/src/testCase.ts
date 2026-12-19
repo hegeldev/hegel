@@ -156,10 +156,14 @@ export interface DataSource {
   /**
    * Pause fault injection until the matching {@link unpauseFaults}: inside
    * Antithesis, no fault lands while an invariant declared with
-   * `pauseFaults` runs.
+   * `pauseFaults`, or the callback of `antithesis.withFaultsPaused`, runs.
    */
   pauseFaults(): void;
-  /** Resume fault injection paused by {@link pauseFaults}. */
+  /**
+   * Resume fault injection paused by {@link pauseFaults}. Unlike the other
+   * engine calls, a failure here does not fail the rest of the test case,
+   * so an error already unwinding past the pause can win over it.
+   */
   unpauseFaults(): void;
 
   /** Append a note to this data source's region of the output. */

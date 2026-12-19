@@ -329,6 +329,7 @@ function fakeBindings(overrides: Partial<Bindings>): Bindings {
     failureOutput: () => null,
     version: () => "0.0.0",
     tzdbVersion: () => "1999z",
+    antithesisSetupComplete: () => {},
     ...overrides,
   };
   return base;

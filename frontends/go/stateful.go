@@ -288,9 +288,7 @@ func (sm *stateMachine) Run(tc TestCase) {
 	tc.log("Initial invariant check.")
 
 	for _, inv := range sm.invariants {
-		if err := checkInvariant(tc, inv); err != nil {
-			tc.abort(err)
-		}
+		checkInvariant(tc, inv)
 	}
 
 	workersGroup := make(workgroup, concurrency)
@@ -392,37 +390,30 @@ func (sm *stateMachine) Run(tc TestCase) {
 			if !shouldCheck {
 				continue
 			}
-			if err := checkInvariant(tc, inv); err != nil {
-				tc.abort(err)
-			}
+			checkInvariant(tc, inv)
 		}
 	}
 
 	tc.log("Final invariant check.")
 	for _, inv := range sm.invariants {
-		if err := checkInvariant(tc, inv); err != nil {
-			tc.abort(err)
-		}
+		checkInvariant(tc, inv)
 	}
 }
 
-// checkInvariant runs an invariant once, with fault injection paused around
-// it when the invariant was configured with [WithPauseFaultsInvariants]. The
-// unpause is deferred so it happens even when the invariant fails; an error
-// from the invariant takes precedence over one from unpausing.
-func checkInvariant(tc TestCase, inv stateMachineRule) (err error) {
-	if inv.pauseFaults {
-		if err := tc.pauseFaults(); err != nil {
-			return err
+// checkInvariant runs an invariant once, aborting the test case when it
+// fails, with fault injection paused around it when the invariant was
+// configured with [WithPauseFaultsInvariants].
+func checkInvariant(tc TestCase, inv stateMachineRule) {
+	check := func() {
+		if _, err := invokeRule(tc, inv.fn); err != nil {
+			tc.abort(err)
 		}
-		defer func() {
-			if unpauseErr := tc.unpauseFaults(); err == nil {
-				err = unpauseErr
-			}
-		}()
 	}
-	_, err = invokeRule(tc, inv.fn)
-	return err
+	if inv.pauseFaults {
+		withFaultsPaused(tc, check)
+	} else {
+		check()
+	}
 }
 
 // invokeRule gives each rule or invariant its own abort boundary. Assume

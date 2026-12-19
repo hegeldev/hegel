@@ -292,6 +292,11 @@ class JnaLibhegelTest {
     }
 
     @Test
+    void antithesisSetupCompleteReturnsOutsideAntithesis() {
+        real().antithesisSetupComplete();
+    }
+
+    @Test
     void profilesAndTheNewerSettingsCrossTheBoundary() {
         JnaLibhegel lib = real();
         long[] out = {7};

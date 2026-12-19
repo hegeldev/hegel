@@ -294,6 +294,11 @@ class FfmLibhegelTest {
     }
 
     @Test
+    void antithesisSetupCompleteReturnsOutsideAntithesis() {
+        real().antithesisSetupComplete();
+    }
+
+    @Test
     void profilesAndTheNewerSettingsCrossTheBoundary() {
         FfmLibhegel lib = real();
         long[] out = {7};

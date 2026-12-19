@@ -135,6 +135,11 @@ lib/                         # Library source
                              #   top of Hegel_ffi.Ffi; note/print_line/render_sexp
                              #   (engine-side output, see Pretty printing); events
                              #   (cppo → internal.ml)
+    antithesis.ml / .mli     # Hegel.Antithesis: setup_complete (the ctypes
+                             #   binding releases the runtime lock) and
+                             #   with_faults_paused, over Internal's
+                             #   with_faults_paused, which pausing invariants
+                             #   also use
     io.ml / io.mli           # Hegel.Io + Hegel.Make: the functor over how a body
                              #   returning ['a t] is waited on (run_loop hands the
                              #   engine loop a [wait]). Make's run_hegel_test and

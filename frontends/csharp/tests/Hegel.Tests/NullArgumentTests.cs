@@ -44,6 +44,8 @@ public class NullArgumentTests
         { "SetDefaultProfile", () => Settings.SetDefaultProfile(null!) },
         { "Set key", () => new Settings().Set(null!, "1") },
         { "Set value", () => new Settings().Set("test_cases", null!) },
+        { "WithFaultsPaused tc", () => Antithesis.WithFaultsPaused(null!, _ => 0) },
+        { "WithFaultsPaused action tc", () => Antithesis.WithFaultsPaused(null!, (Action<TestCase>)(_ => { })) },
     };
 
     [Theory]
@@ -64,6 +66,8 @@ public class NullArgumentTests
             Assert.Throws<ArgumentNullException>(() => tc.DrawAndPrint(Generators.Integers(), null!));
             Assert.Throws<ArgumentNullException>(() => tc.Note(null!));
             Assert.Throws<ArgumentNullException>(() => tc.Repeat(null!));
+            Assert.Throws<ArgumentNullException>(() => Antithesis.WithFaultsPaused(tc, (Func<TestCase, int>)null!));
+            Assert.Throws<ArgumentNullException>(() => Antithesis.WithFaultsPaused(tc, (Action<TestCase>)null!));
         }, Engines.Quiet with { TestCases = 1 });
     }
 }
