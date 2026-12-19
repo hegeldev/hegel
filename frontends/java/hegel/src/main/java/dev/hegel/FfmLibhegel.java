@@ -517,6 +517,7 @@ final class FfmLibhegel implements Libhegel {
     private final MethodHandle stateMachineFree;
     private final MethodHandle pauseFaults;
     private final MethodHandle unpauseFaults;
+    private final MethodHandle antithesisSetupComplete;
     private final MethodHandle target;
     private final MethodHandle event;
     private final MethodHandle eventValue;
@@ -1381,6 +1382,8 @@ final class FfmLibhegel implements Libhegel {
         this.pauseFaults = h(linker, lookup, "hegel_pause_faults", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
         this.unpauseFaults =
                 h(linker, lookup, "hegel_unpause_faults", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+        this.antithesisSetupComplete =
+                h(linker, lookup, "hegel_antithesis_setup_complete", FunctionDescriptor.of(JAVA_INT, ADDRESS));
         this.target = h(
                 linker,
                 lookup,
@@ -3503,6 +3506,11 @@ final class FfmLibhegel implements Libhegel {
     @Override
     public int unpauseFaults(long tc) {
         return rc(unpauseFaults, segment(tc));
+    }
+
+    @Override
+    public void antithesisSetupComplete() {
+        check("hegel_antithesis_setup_complete", rc(antithesisSetupComplete));
     }
 
     @Override

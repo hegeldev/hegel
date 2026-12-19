@@ -338,7 +338,7 @@ export class EngineDataSource implements DataSource {
   }
 
   unpauseFaults(): void {
-    this.call(() => this.lib.unpauseFaults(this.ctx, this.tc));
+    this.call(() => this.lib.unpauseFaults(this.ctx, this.tc), false);
   }
 
   note(message: string): void {
@@ -417,14 +417,14 @@ export class EngineDataSource implements DataSource {
     if (this.family.fault !== undefined) throw this.family.fault;
   }
 
-  private call<T>(operation: () => T): T {
+  private call<T>(operation: () => T, record = true): T {
     try {
       return operation();
     } catch (error) {
       if (error instanceof AssumeError || error instanceof StopTestError) throw error;
       const fault =
         error instanceof EngineError ? error : new EngineError(String(error), { cause: error });
-      this.family.fault ??= fault;
+      if (record) this.family.fault ??= fault;
       throw fault;
     }
   }

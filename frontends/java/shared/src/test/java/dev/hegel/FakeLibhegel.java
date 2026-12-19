@@ -1887,6 +1887,11 @@ final class FakeLibhegel implements Libhegel {
     }
 
     @Override
+    public void antithesisSetupComplete() {
+        faultEvents.add("setup complete");
+    }
+
+    @Override
     public int target(long tc, double value, String label) {
         return targetRc;
     }

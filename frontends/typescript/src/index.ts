@@ -342,6 +342,9 @@
  *   namespace (`gs.temporal.dates()`, `gs.temporal.zonedDatetimes()`, ...),
  *   along with the value classes they draw (`gs.temporal.PlainDate`, ...).
  * - See {@link stateful} for stateful (model-based) testing.
+ * - See {@link antithesis} for writing an [Antithesis](https://antithesis.com/)
+ *   driver: {@link antithesis.setupComplete} and
+ *   {@link antithesis.withFaultsPaused}.
  * - See {@link Settings} for more configuration settings to customize how
  *   your test runs.
  *
@@ -350,6 +353,7 @@
 
 export * as generators from "./generators/index.js";
 export * as stateful from "./stateful.js";
+export * as antithesis from "./antithesis.js";
 export { TestCase } from "./testCase.js";
 export {
   Verbosity,

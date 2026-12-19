@@ -39,8 +39,10 @@ let lib =
 
 let binding_initializers = ref []
 
-let foreign name typ =
-  let binding = memoize (fun () -> Foreign.foreign ~from:(lib ()) name typ) in
+let foreign ?release_runtime_lock name typ =
+  let binding =
+    memoize (fun () -> Foreign.foreign ?release_runtime_lock ~from:(lib ()) name typ)
+  in
   let initialize () =
     let (_ : _ -> _) = binding () in
     ()
@@ -1068,6 +1070,13 @@ let c_state_machine_start =
 
 let c_state_machine_free =
   foreign "hegel_state_machine_free" (handle_t @-> handle_t @-> returning int)
+;;
+
+let c_antithesis_setup_complete =
+  foreign
+    ~release_runtime_lock:true
+    "hegel_antithesis_setup_complete"
+    (handle_t @-> returning int)
 ;;
 
 let c_target =
@@ -3039,6 +3048,7 @@ let state_machine_free ctx state_machine =
   check_rc ctx (c_state_machine_free ctx state_machine)
 ;;
 
+let antithesis_setup_complete ctx = check_rc ctx (c_antithesis_setup_complete ctx)
 let target ctx tc value label = check_rc ctx (c_target ctx tc value label)
 let event ctx tc label = check_rc ctx (c_event ctx tc label)
 let event_value ctx tc value label = check_rc ctx (c_event_value ctx tc value label)
@@ -3415,6 +3425,7 @@ let state_machine_should_check_invariant =
 let state_machine_free = Obj.magic_portable state_machine_free
 let pause_faults = Obj.magic_portable pause_faults
 let unpause_faults = Obj.magic_portable unpause_faults
+let antithesis_setup_complete = Obj.magic_portable antithesis_setup_complete
 let target = Obj.magic_portable target
 let event = Obj.magic_portable event
 let event_value = Obj.magic_portable event_value

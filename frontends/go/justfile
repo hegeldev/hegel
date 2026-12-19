@@ -76,7 +76,7 @@ check-lint: check-format check-libs-empty
 
 # Verify the public packages' declarations have doc comments.
 check-docs:
-    go run github.com/mgechev/revive@v1.12.0 -config revive.toml -exclude TEST -set_exit_status . ./temporal
+    go run github.com/mgechev/revive@v1.12.0 -config revive.toml -exclude TEST -set_exit_status . ./temporal ./antithesis
 
 # Serve the API docs locally; open the printed URL.
 docs:

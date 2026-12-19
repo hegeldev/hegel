@@ -15,6 +15,7 @@ export const registerProfile = runner.registerProfile;
 export const setDefaultProfile = runner.setDefaultProfile;
 export * as generators from "../generators/index.js";
 export * as stateful from "../stateful.js";
+export * as antithesis from "../antithesis.js";
 export { TestCase } from "../testCase.js";
 export {
   Verbosity,

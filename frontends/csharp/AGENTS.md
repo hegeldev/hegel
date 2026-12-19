@@ -225,10 +225,15 @@ There is no engine version pin to keep in step in this directory.
   `MaxConcurrency > 1`, noting steps, rules and invariants with the same
   strings as the Java frontend. An `[Invariant(PauseFaults = true)]` is
   bracketed by `PauseFaults`/`UnpauseFaults` (`hegel_pause_faults` /
-  `hegel_unpause_faults`) every time it runs, the unpause in a `finally` and
-  a no-op once the case is aborted, like `StopSpan`.
+  `hegel_unpause_faults`) every time it runs, the unpause in a `finally`,
+  even once the case is aborted.
   `Pool<T>`/`ConcurrentPool<T>` track values over the engine's pool
   primitives.
+- `Antithesis` — `SetupComplete` (`hegel_antithesis_setup_complete`) and
+  `WithFaultsPaused`, the same pause/unpause pair around a callback given the
+  `TestCase`: a failing pause skips the callback, and the callback's
+  exception wins over a failing unpause. `Hegel.FSharp`'s `Antithesis`
+  module (`Antithesis.fs`, after `Hegel.fs`) wraps both.
 
 - `src/Hegel.FSharp/` — the F# package, compiled in this order: `Types.fs`
   (abbreviations for every public type of `Hegel`, so F# code opens

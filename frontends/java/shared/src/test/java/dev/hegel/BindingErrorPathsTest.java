@@ -265,9 +265,9 @@ class BindingErrorPathsTest {
         assertThrows(StopTest.class, () -> ds.stateMachineRuleRejected(1, 0));
         assertThrows(StopTest.class, () -> ds.stateMachineShouldCheckInvariant(1, 0));
         assertThrows(StopTest.class, () -> ds.pauseFaults());
-        // Unpausing is a no-op once aborted (used by the invariant-closing finally block).
+        // Unpausing still reaches the engine once aborted, so an overrun never leaves faults paused.
         ds.unpauseFaults();
-        assertEquals(List.of(), fake.faultEvents);
+        assertEquals(List.of("unpause"), fake.faultEvents);
         // Freeing the machine is not a draw: it must still work once the case is aborted.
         ds.stateMachineFree(1);
         assertEquals(1, fake.freedStateMachines);
