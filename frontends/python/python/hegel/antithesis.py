@@ -40,6 +40,7 @@ paused so the setup itself is not interrupted, and runs its test::
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from typing import TypeVar
 
@@ -108,10 +109,8 @@ def with_faults_paused(tc: TestCase, f: Callable[[TestCase], T]) -> T:
     try:
         result = f(tc)
     except BaseException:
-        try:
+        with contextlib.suppress(Exception):
             tc._handle.unpause_faults()
-        except Exception:
-            pass
         raise
     tc._handle.unpause_faults()
     return result
