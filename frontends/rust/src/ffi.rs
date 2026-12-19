@@ -148,6 +148,14 @@ pub(crate) fn last_error_string() -> String {
     CONTEXT.with(|c| c.last_error())
 }
 
+/// Report setup complete to Antithesis and wait for the first rollout
+/// (`hegel_antithesis_setup_complete`).
+pub(crate) fn antithesis_setup_complete() {
+    require_ok(with_context(|ctx| unsafe {
+        hegel_c::hegel_antithesis_setup_complete(ctx)
+    }));
+}
+
 fn view(bytes: &[u8]) -> hegel_c::hegel_string_t {
     hegel_c::hegel_string_t {
         data: if bytes.is_empty() {

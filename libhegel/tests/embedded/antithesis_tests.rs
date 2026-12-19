@@ -147,22 +147,25 @@ fn capturing_output() -> (Output, Arc<Mutex<Vec<String>>>) {
 #[test]
 fn nothing_is_reported_outside_antithesis() {
     let (output, lines) = capturing_output();
-    report_with(|_| None, &location(), false, &output);
+    report_with(None, &location(), false, &output);
     assert!(lines.lock().unwrap().is_empty());
 }
 
 #[cfg(not(windows))]
-#[test]
-fn reports_append_to_the_sdk_file() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let env = env_with_output_dir(dir.path().to_str().unwrap());
+fn file_sink(dir: &tempfile::TempDir) -> Option<Sink> {
+    Some(Sink::File(
+        dir.path().join(SDK_FILE).to_str().unwrap().to_string(),
+    ))
+}
+
+#[cfg(not(windows))]
+fn assert_reports_both_outcomes(sink: impl Fn() -> Option<Sink>, events: &std::path::Path) {
     let (output, lines) = capturing_output();
-    report_with(&env, &location(), true, &output);
-    report_with(&env, &location(), false, &output);
+    report_with(sink(), &location(), true, &output);
+    report_with(sink(), &location(), false, &output);
     assert!(lines.lock().unwrap().is_empty());
-    let text = std::fs::read_to_string(dir.path().join("sdk.jsonl")).unwrap();
     assert_eq!(
-        parse_lines(&text),
+        parse_lines(&std::fs::read_to_string(events).unwrap()),
         [
             expected_event(&location(), false, false),
             expected_event(&location(), true, true),
@@ -174,10 +177,57 @@ fn reports_append_to_the_sdk_file() {
 
 #[cfg(not(windows))]
 #[test]
+fn reports_append_to_the_sdk_file() {
+    let dir = tempfile::TempDir::new().unwrap();
+    assert_reports_both_outcomes(|| file_sink(&dir), &dir.path().join(SDK_FILE));
+}
+
+/// Build a libvoidstar stand-in in `dir` whose `fuzz_json_data` appends
+/// each event to `events` and whose `fuzz_flush` ends the line, returning
+/// its path.
+#[cfg(unix)]
+fn fake_voidstar(dir: &tempfile::TempDir, events: &str) -> String {
+    crate::sys::tests::build_library(
+        dir,
+        "voidstar",
+        &format!(
+            "#include <stdio.h>\n\
+             static void put(const char *data, size_t len) {{\n\
+               FILE *f = fopen(\"{events}\", \"a\"); fwrite(data, 1, len, f); fclose(f);\n\
+             }}\n\
+             void fuzz_json_data(const char *data, size_t len) {{ put(data, len); }}\n\
+             void fuzz_flush(void) {{ put(\"\\n\", 1); }}\n"
+        ),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn reports_go_to_libvoidstar_one_event_per_flush() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let events = dir.path().join("events");
+    let lib = fake_voidstar(&dir, events.to_str().unwrap());
+    let env = env_with_output_dir(dir.path().to_str().unwrap());
+    assert_reports_both_outcomes(|| sink_from(&env, &lib), &events);
+    assert!(!dir.path().join(SDK_FILE).exists());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn without_libvoidstar_the_sink_is_the_sdk_file() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let output_dir = dir.path().to_str().unwrap();
+    let missing = dir.path().join("libvoidstar.so");
+    let sink = sink_from(env_with_output_dir(output_dir), missing.to_str().unwrap());
+    assert!(matches!(sink, Some(Sink::File(path)) if path == format!("{output_dir}/{SDK_FILE}")));
+}
+
+#[cfg(not(windows))]
+#[test]
 fn an_unwritable_sdk_file_is_announced_on_the_output() {
-    let env = env_with_output_dir("/no/such/antithesis/output/dir/for/hegel/tests");
+    let sink = Sink::File("/no/such/antithesis/output/dir/for/hegel/tests/sdk.jsonl".to_string());
     let (output, lines) = capturing_output();
-    report_with(env, &location(), true, &output);
+    report_with(Some(sink), &location(), true, &output);
     let lines = lines.lock().unwrap();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
@@ -347,4 +397,72 @@ fn fault_control_really_runs_the_program() {
         std::fs::read_to_string(&log).unwrap(),
         "--pause\n--unpause\n"
     );
+}
+
+#[cfg(unix)]
+fn read_sdk_file(output: &tempfile::TempDir) -> String {
+    std::fs::read_to_string(output.path().join(SDK_FILE)).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn without_the_rollout_file_setup_complete_reports_and_returns() {
+    let output = tempfile::TempDir::new().unwrap();
+    setup_complete_in(
+        file_sink(&output),
+        "/no/such/rollouts/dir/for/hegel/tests/new",
+    );
+    assert_eq!(read_sdk_file(&output), SETUP_COMPLETE_LINE);
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_complete_does_not_wait_when_it_cannot_report() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let file = dir.path().join("new");
+    crate::sys::tests::touch(&file, 0);
+    let sink = Sink::File("/no/such/output/dir/for/hegel/tests/sdk.jsonl".to_string());
+    setup_complete_in(Some(sink), file.to_str().unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_watch_names_the_file() {
+    assert!(watch_failed("/some/rollouts/new").contains("/some/rollouts/new"));
+}
+
+/// Run setup complete against a rollout file with modification time 0
+/// while `antithesis` changes it from another thread, returning what was
+/// reported.
+#[cfg(target_os = "linux")]
+fn setup_complete_while(antithesis: fn(&std::path::Path)) -> String {
+    let output = tempfile::TempDir::new().unwrap();
+    let dir = tempfile::TempDir::new().unwrap();
+    let file = dir.path().join("new");
+    crate::sys::tests::touch(&file, 0);
+    let antithesis = {
+        let file = file.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            antithesis(&file);
+        })
+    };
+    setup_complete_in(file_sink(&output), file.to_str().unwrap());
+    antithesis.join().unwrap();
+    setup_complete_in(file_sink(&output), file.to_str().unwrap());
+    read_sdk_file(&output)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_complete_waits_until_the_first_touch_after_boot() {
+    let reported = setup_complete_while(|file| crate::sys::tests::touch(file, 1));
+    assert_eq!(reported, SETUP_COMPLETE_LINE.repeat(2));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_complete_stops_waiting_when_the_rollout_file_is_deleted() {
+    let reported = setup_complete_while(|file| std::fs::remove_file(file).unwrap());
+    assert_eq!(reported, SETUP_COMPLETE_LINE.repeat(2));
 }
