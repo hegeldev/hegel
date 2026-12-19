@@ -34,8 +34,10 @@ cat .hegel/observed/*_testcases.jsonl | sqlite-utils insert testcases.db testcas
 datasette serve testcases.db
 ```
 
-The equivalent {doc}`setting <settings>` is `observability=True`. To write
-to a different directory, set `observability` to a directory path.
+The equivalent Python {doc}`setting <settings>` is `observability=True`.
+Use `False` (the default) or `None` to disable file output.
+To write to a different directory, pass a string or a {class}`pathlib.Path`.
+
 By default, `observability_phases` includes `generate` and `target`.
 Include `shrink` to record shrink attempts. Each reproduced final failure gets a separate
 record with `how_generated` set to `minimal failing test case` and `metadata.phase`

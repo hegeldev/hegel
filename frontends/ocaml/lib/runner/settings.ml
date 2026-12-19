@@ -24,6 +24,13 @@ type database =
   | Disabled
   | Path of string
 
+module Observability = struct
+  type t =
+    | Disabled
+    | Default
+    | Path of string
+end
+
 type backend =
   | Default
   | Urandom
@@ -61,6 +68,8 @@ type t =
   ; print_blob : bool
   ; report_multiple_failures : bool
   ; stop_on_first_failure : bool
+  ; observability : Observability.t
+  ; observability_phases : phase list
   ; show_statistics : bool
   ; backend : backend
   ; nondeterminism_strictness : Nondeterminism_strictness.t
@@ -149,6 +158,13 @@ let of_ffi ctx s =
   ; print_blob = Ffi.settings_get_print_blob ctx s
   ; report_multiple_failures = Ffi.settings_get_report_multiple_failures ctx s
   ; stop_on_first_failure = Ffi.settings_get_stop_on_first_failure ctx s
+  ; observability =
+      (match Ffi.settings_get_observability ctx s with
+       | None -> Disabled
+       | Some "" -> Default
+       | Some dir -> Path dir)
+  ; observability_phases =
+      of_bitmask phase_bit all_phases (Ffi.settings_get_observability_phases ctx s)
   ; show_statistics = Ffi.settings_get_show_statistics ctx s
   ; backend = backend_of_ffi (Ffi.settings_get_backend ctx s)
   ; nondeterminism_strictness =
@@ -156,14 +172,23 @@ let of_ffi ctx s =
   }
 ;;
 
-let to_ffi ctx t ~database_key =
-  let s = Ffi.settings_new ctx in
+let configure ctx s t ~database_key =
   Ffi.settings_test_cases ctx s t.test_cases;
   Ffi.settings_verbosity ctx s (ffi_verbosity t.verbosity);
   Ffi.settings_seed ctx s t.seed;
   Ffi.settings_derandomize ctx s t.derandomize;
   Ffi.settings_report_multiple_failures ctx s t.report_multiple_failures;
   Ffi.settings_stop_on_first_failure ctx s t.stop_on_first_failure;
+  Ffi.settings_observability
+    ctx
+    s
+    (match t.observability with
+     | Disabled -> None
+     | Default -> Some ""
+     | Path (("" | "disabled" | "false" | "0" | "default" | "true" | "1") as dir) ->
+       Some ("./" ^ dir)
+     | Path dir -> Some dir);
+  Ffi.settings_observability_phases ctx s (bitmask phase_bit t.observability_phases);
   Ffi.settings_show_statistics ctx s t.show_statistics;
   Ffi.settings_backend ctx s (ffi_backend t.backend);
   Ffi.settings_nondeterminism_strictness
@@ -183,8 +208,16 @@ let to_ffi ctx t ~database_key =
   Ffi.settings_suppress_health_check
     ctx
     s
-    (bitmask health_check_bit t.suppress_health_check);
-  s
+    (bitmask health_check_bit t.suppress_health_check)
+;;
+
+let to_ffi ctx t ~database_key =
+  let s = Ffi.settings_new ctx in
+  match configure ctx s t ~database_key with
+  | () -> s
+  | exception exn ->
+    Ffi.settings_free ctx s;
+    raise exn
 ;;
 
 (* ------------------------------------------------------------------ *)

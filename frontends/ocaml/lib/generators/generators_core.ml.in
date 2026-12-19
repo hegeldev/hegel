@@ -187,6 +187,10 @@ type printable = private [ `Printable ]
     {!printable} for why this is not a bare abstract type. *)
 type unprintable = private [ `Unprintable ]
 
+type _ output =
+  | Sexp_only : Sexp.t output
+  | Observed : (Sexp.t * Yojson.Safe.t) output
+
 (** A generator: a {!core} (how to generate) plus a phantom ['p] recording
     whether a printer is present. [Printable] structurally carries the printer,
     so {!draw} can always render its value; [Unprintable] carries none.
@@ -197,7 +201,7 @@ type unprintable = private [ `Unprintable ]
 type ('a, 'p) generator CROSSING =
   | Printable :
       { core : 'a core
-      ; sexp_of : 'a -> Sexp.t
+      ; render : 'r. 'r output -> 'a -> 'r
       }
       -> ('a, printable) generator
   | Unprintable : { core : 'a core } -> ('a, unprintable) generator
@@ -213,6 +217,29 @@ let%template core_of : type a p. (a, p) generator MODE(m) -> a core MODE(m)
 (** [leaf_label name] is the label of the primitive named [name]. *)
 let leaf_label name = Labels.from_name ("hegel_ocaml." ^ name)
 
+let render_sexp (type r) (sexp_of : _ -> Sexp.t) (output : r output) value : r =
+  let sexp = sexp_of value in
+  match output with
+  | Sexp_only -> sexp
+  | Observed -> sexp, Observability_internal.json_of_sexp sexp
+;;
+
+let%template printable
+  (core : 'a core MODE(m))
+  (sexp_of : ('a -> Sexp.t) MODE(m))
+  : _ MODE(m)
+  =
+  Printable { core; render = (fun output value -> render_sexp sexp_of output value) }
+[@@mode m = (nonportable, portable)]
+;;
+
+let%template leaf_core ~name ~(draw : (Internal.test_case -> 'a) MODE(m))
+  : _ MODE(m)
+  =
+  Leaf { draw; label = leaf_label name; zones = None }
+[@@mode m = (nonportable, portable)]
+;;
+
 (** [leaf ~name ~draw ~sexp_of] builds a printable {!Leaf} generator. [draw]
     performs a single engine draw and returns the typed value; [sexp_of] renders
     it on the final replay; [name] identifies the primitive for its label. *)
@@ -224,7 +251,7 @@ let%template leaf
     -> (a, printable) generator MODE(m)
   =
   fun ~name ~draw ~sexp_of ->
-  Printable { core = Leaf { draw; label = leaf_label name; zones = None }; sexp_of }
+  (printable [@mode m]) ((leaf_core [@mode m]) ~name ~draw) sexp_of
 [@@mode m = (nonportable, portable)]
 ;;
 
@@ -236,8 +263,7 @@ let%template leaf_silent
     -> draw:(Internal.test_case -> a) MODE(m)
     -> (a, unprintable) generator MODE(m)
   =
-  fun ~name ~draw ->
-  Unprintable { core = Leaf { draw; label = leaf_label name; zones = None } }
+  fun ~name ~draw -> Unprintable { core = (leaf_core [@mode m]) ~name ~draw }
 [@@mode m = (nonportable, portable)]
 ;;
 
@@ -255,15 +281,30 @@ let%template with_printer
     -> (a, p) generator MODE(m)
     -> (a, printable) generator MODE(m)
   =
-  fun sexp_of gen -> Printable { core = (core_of [@mode m]) gen; sexp_of }
+  fun sexp_of gen -> (printable [@mode m]) ((core_of [@mode m]) gen) sexp_of
 [@@mode m = (nonportable, portable)]
+;;
+
+let render : type a p r. (a, p) generator -> r output -> a -> r =
+  fun gen output value ->
+  match gen with
+  | Printable { render; _ } -> render output value
+  | Unprintable _ -> render_sexp (fun _ -> Sexp.Atom "<opaque>") output value
+;;
+
+let render_pair (type r) first second (output : r output) (a, b) : r =
+  let a = render first output a in
+  let b = render second output b in
+  match output with
+  | Sexp_only -> Sexp.List [ a; b ]
+  | Observed -> Sexp.List [ fst a; fst b ], `List [ snd a; snd b ]
 ;;
 
 (** [printer gen] is the printer carried by the printable generator [gen]. *)
 let%template printer
   : type a. (a, printable) generator MODE(m) -> (a -> Sexp.t) MODE(m)
   = function
-  | Printable { sexp_of; _ } -> sexp_of
+  | Printable { render; _ } -> fun value -> render Sexp_only value
   | _ -> .
 [@@mode m = (nonportable, portable)]
 ;;
@@ -383,23 +424,6 @@ let collection_reject coll data =
   Internal.collection_reject data ~collection
 ;;
 
-let resolve_pool_draw ~find ~remove ~consume variable_id =
-  match find variable_id with
-  | Some v ->
-    if consume then remove variable_id;
-    v
-  | None ->
-    (* State diverged between the engine and the client, or a bug in the pool
-       bookkeeping. *)
-    raise Internal.Flaky_strategy [@coverage off]
-;;
-
-let pick tc ~find ~remove ~is_empty pool ~consume =
-  Internal.assume tc (not (is_empty ()));
-  let variable_id = Internal.pool_generate tc ~pool ~consume in
-  variable_id, resolve_pool_draw ~find ~remove ~consume variable_id
-;;
-
 (* A filter on a consuming pool draw. Each attempt consumes its id in libhegel
    only. An accepted value is then removed from the OCaml pool, and every other
    consumed id is restored. *)
@@ -437,30 +461,46 @@ let filter_consumed ~size ~pick ~remove ~pool tc (label, predicate) =
     Printexc.raise_with_backtrace exn backtrace
 ;;
 
-(** Defined for convenience *)
-module Int_key = struct
-  type t = int
-
-  let equal = Int.equal
-  let hash = Stdlib.Hashtbl.hash
-end
-
+module Pool_table = struct
 #ifdef OXCAML
-module Int_table = Stdlib.Hashtbl.MakePortable (Int_key)
+  include Stdlib.Hashtbl.MakePortable (Int)
 
 #else
-module Int_table = Stdlib.Hashtbl.Make (Int_key)
+  include Stdlib.Hashtbl.Make (Int)
 #endif
+
+  let add values id value =
+    if mem values id
+    then
+      raise
+        (Internal.Internal_error (Printf.sprintf "duplicate variable id %d in pool" id));
+    add values id value
+  ;;
+
+  let find values id =
+    try find values id with
+    | Not_found ->
+      raise (Internal.Internal_error (Printf.sprintf "missing variable id %d in pool" id))
+  ;;
+end
+
+let resolve_pool_draw tc ~pool ~values ~clone ~consume ~remove =
+  if Pool_table.length values = 0 then raise Internal.Assume_rejected;
+  let variable_id = Internal.pool_generate tc ~pool ~consume in
+  let value = clone (Pool_table.find values variable_id) in
+  if consume then remove variable_id;
+  variable_id, value
+;;
 
 (** [all_values values clone] lists the [clone] of each value in [values], in
     no particular order. *)
 let all_values values clone =
-  Int_table.fold (fun _ value acc -> clone value :: acc) values []
+  Pool_table.fold (fun _ value acc -> clone value :: acc) values []
 ;;
 
 (** [Int_pool] is the pool for a sequential machine *)
 module Int_pool = struct
-  module Tbl = Int_table
+  module Tbl = Pool_table
 
   type 'a t =
     { pool : Internal.pool
@@ -472,7 +512,7 @@ module Int_pool = struct
 
   let add t tc value =
     let variable_id = Internal.pool_add tc ~pool:t.pool in
-    Tbl.replace t.values variable_id value
+    Tbl.add t.values variable_id value
   ;;
 
   let size t = Tbl.length t.values
@@ -480,15 +520,7 @@ module Int_pool = struct
 
   let pool_values { pool; values; clone } ~consume =
     let clone = if consume then Fun.id else clone in
-    let pick tc ~remove =
-      pick
-        tc
-        ~find:(fun id -> Option.map clone (Tbl.find_opt values id))
-        ~remove
-        ~is_empty:(fun () -> Tbl.length values = 0)
-        pool
-        ~consume
-    in
+    let pick tc ~remove = resolve_pool_draw tc ~pool ~values ~clone ~consume ~remove in
     Unprintable
       { core =
           Values
@@ -523,7 +555,7 @@ module Lock = Locked
     portable instance locks with a capsule, and its nonportable one with a
     mutex. *)
 module%template Int_pool_concurrent = struct
-  module Tbl = Int_table
+  module Tbl = Pool_table
   module L = Lock [@mode m]
 
   type ('a KIND(value mod m c)) t KIND(value mod m c) =
@@ -539,7 +571,7 @@ module%template Int_pool_concurrent = struct
   let add t tc value =
     L.protect t.values (fun values ->
       let variable_id = Internal.pool_add tc ~pool:t.pool in
-      Tbl.replace values variable_id value)
+      Tbl.add values variable_id value)
   ;;
 
   let size t = L.protect t.values Tbl.length
@@ -548,13 +580,7 @@ module%template Int_pool_concurrent = struct
   let pool_values { pool; values; clone } ~consume =
     let clone = if consume then Fun.id else clone in
     let pick tc values ~remove =
-      pick
-        tc
-        ~find:(fun id -> Option.map clone (Tbl.find_opt values id))
-        ~remove
-        ~is_empty:(fun () -> Tbl.length values = 0)
-        pool
-        ~consume
+      resolve_pool_draw tc ~pool ~values ~clone ~consume ~remove
     in
     Unprintable
       { core =
@@ -642,7 +668,7 @@ let rec do_draw : type a. a core -> Internal.test_case -> a =
   | Function { build; _ } -> build ~name:None data
 ;;
 
-let print_draw tc ?loc name sexp_of value =
+let print_draw tc ?loc name sexp =
   Internal.print_line tc (fun () ->
     let location =
       Option.fold
@@ -651,7 +677,13 @@ let print_draw tc ?loc name sexp_of value =
           Printf.sprintf " @ %s:%s" loc.pos_fname (string_of_int loc.pos_lnum))
         loc
     in
-    [ Text (name ^ location ^ " = "); Value (sexp_of value) ])
+    [ Text (name ^ location ^ " = "); Value sexp ])
+;;
+
+let generate_named tc name core =
+  match core with
+  | Function { build; _ } -> build ~name:(Some name) tc
+  | _ -> do_draw core tc
 ;;
 
 (** [draw_named ~label ~repeatable tc gen] is the naming-aware draw the
@@ -674,20 +706,32 @@ let draw_named
   =
   fun ~label ?loc ~repeatable tc gen ->
   match gen with
-  | Printable { core = Function { build; _ }; sexp_of } ->
-    if Internal.should_print tc
+  | Printable { core; _ } ->
+    if not (Internal.should_print tc)
+    then do_draw core tc
+    else if Internal.draw_depth tc <> 0
     then (
+      match core with
+      | Function { build; _ } ->
+        let name = Internal.draw_display_name tc ~label ~repeatable in
+        build ~name:(Some name) tc
+      | _ -> do_draw core tc)
+    else (
       let name = Internal.draw_display_name tc ~label ~repeatable in
-      let value = build ~name:(Some name) tc in
-      if Internal.draw_depth tc = 0 then print_draw tc ?loc name sexp_of value;
+      let value, sexp =
+        if Internal.test_case_wants_observation tc
+        then
+          Internal.test_case_observe_draw
+            tc
+            name
+            (fun () -> generate_named tc name core)
+            (fun value -> render gen Observed value)
+        else (
+          let value = generate_named tc name core in
+          value, Internal.run_printer (printer gen) value)
+      in
+      print_draw tc ?loc name sexp;
       value)
-    else build ~name:None tc
-  | Printable { core; sexp_of } ->
-    let value = do_draw core tc in
-    if Internal.should_print tc && Internal.draw_depth tc = 0
-    then
-      print_draw tc ?loc (Internal.draw_display_name tc ~label ~repeatable) sexp_of value;
-    value
   | _ -> .
 ;;
 
@@ -716,7 +760,16 @@ let draw ?label ?loc tc gen =
     not a useful part of the printed counterexample, or for generators that
     carry no printer. *)
 let draw_silent : type a p. Internal.test_case -> (a, p) generator -> a =
-  fun tc gen -> do_draw (core_of gen) tc
+  fun tc gen ->
+  if Internal.test_case_wants_observation tc && Internal.draw_depth tc = 0
+  then
+    fst
+      (Internal.test_case_observe_draw
+         tc
+         "draw_silent"
+         (fun () -> do_draw (core_of gen) tc)
+         (fun value -> render gen Observed value))
+  else do_draw (core_of gen) tc
 ;;
 
 (** [draw_silent_named ~name tc gen] is {!draw_silent} threading the draw-site
@@ -726,9 +779,16 @@ let draw_silent_named
   : type a p. name:string -> Internal.test_case -> (a, p) generator -> a
   =
   fun ~name tc gen ->
-  match core_of gen with
-  | Function { build; _ } -> build ~name:(Some name) tc
-  | core -> do_draw core tc
+  let core = core_of gen in
+  if Internal.test_case_wants_observation tc && Internal.draw_depth tc = 0
+  then
+    fst
+      (Internal.test_case_observe_draw
+         tc
+         name
+         (fun () -> generate_named tc name core)
+         (fun value -> render gen Observed value))
+  else generate_named tc name core
 ;;
 
 (** [map f gen] transforms values from [gen] using [f]. The result carries no
@@ -799,7 +859,7 @@ let%template filter
   =
   fun predicate gen ->
   match gen with
-  | Printable { core; sexp_of } ->
+  | Printable { core; render } ->
     Printable
       { core =
           Filtered
@@ -807,7 +867,7 @@ let%template filter
             ; predicate
             ; label = Labels.combine [ Labels.filter; label_of_core core ]
             }
-      ; sexp_of
+      ; render
       }
   | Unprintable { core } ->
     Unprintable

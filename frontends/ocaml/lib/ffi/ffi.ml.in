@@ -429,6 +429,12 @@ let c_settings_database =
     (handle_t @-> handle_t @-> str_opt @-> returning int)
 ;;
 
+let c_settings_observability =
+  foreign
+    "hegel_settings_set_observability"
+    (handle_t @-> handle_t @-> str_opt @-> returning int)
+;;
+
 let c_settings_database_key =
   foreign
     "hegel_settings_set_database_key"
@@ -499,9 +505,21 @@ let c_settings_get_database =
     (handle_t @-> handle_t @-> ptr str_opt @-> returning int)
 ;;
 
+let c_settings_get_observability =
+  foreign
+    "hegel_settings_get_observability"
+    (handle_t @-> handle_t @-> ptr str_opt @-> returning int)
+;;
+
 let c_settings_get_phases =
   foreign
     "hegel_settings_get_phases"
+    (handle_t @-> handle_t @-> ptr uint32_t @-> returning int)
+;;
+
+let c_settings_get_observability_phases =
+  foreign
+    "hegel_settings_get_observability_phases"
     (handle_t @-> handle_t @-> ptr uint32_t @-> returning int)
 ;;
 
@@ -556,6 +574,12 @@ let c_settings_get_nondeterminism_strictness =
 let c_settings_phases =
   foreign
     "hegel_settings_set_phases"
+    (handle_t @-> handle_t @-> uint32_t @-> returning int)
+;;
+
+let c_settings_observability_phases =
+  foreign
+    "hegel_settings_set_observability_phases"
     (handle_t @-> handle_t @-> uint32_t @-> returning int)
 ;;
 
@@ -1076,15 +1100,9 @@ let c_printer_new =
   foreign "hegel_printer_new" (handle_t @-> handle_t @-> ptr handle_t @-> returning int)
 ;;
 
-let c_printer_free = foreign "hegel_printer_free" (handle_t @-> handle_t @-> returning int)
-let c_printer_text = foreign "hegel_printer_text" text_typ
 let c_printer_breakable = foreign "hegel_printer_breakable" text_typ
 let c_printer_if_break = foreign "hegel_printer_if_break" text_typ
 let c_printer_comment = foreign "hegel_printer_comment" text_typ
-
-let c_printer_hard_break =
-  foreign "hegel_printer_hard_break" (handle_t @-> handle_t @-> returning int)
-;;
 
 let c_printer_begin_group =
   foreign
@@ -1136,12 +1154,6 @@ let c_printer_value_result_free =
   foreign
     "hegel_printer_value_result_free"
     (handle_t @-> ptr Printer_value_result.t @-> returning int)
-;;
-
-let c_test_case_printer =
-  foreign
-    "hegel_test_case_printer"
-    (handle_t @-> handle_t @-> handle_t @-> ptr handle_t @-> returning int)
 ;;
 
 let c_note = foreign "hegel_note" text_typ
@@ -1388,6 +1400,15 @@ let s_new_collection = symbol "hegel_new_collection"
 let s_collection_more = symbol "hegel_collection_more"
 let s_collection_free = symbol "hegel_collection_free"
 let s_next_test_case = symbol "hegel_next_test_case"
+let s_test_case_wants_observation = symbol "hegel_test_case_wants_observation"
+let s_test_case_printer = symbol "hegel_test_case_printer"
+let s_printer_text = symbol "hegel_printer_text"
+let s_printer_hard_break = symbol "hegel_printer_hard_break"
+let s_printer_free = symbol "hegel_printer_free"
+let s_set_observation_data = symbol "hegel_test_case_set_observation_data"
+let s_set_observation_metadata = symbol "hegel_test_case_set_observation_metadata"
+let s_add_observer = symbol "hegel_add_observability_callback"
+let s_remove_observer = symbol "hegel_remove_observability_callback"
 let s_test_case_wants_output = symbol "hegel_test_case_wants_output"
 let s_test_case_wants_detail = symbol "hegel_test_case_wants_detail"
 let s_mark_complete = symbol "hegel_mark_complete"
@@ -1603,6 +1624,66 @@ external stub_test_case_flag
   = "hegel_ocaml_test_case_flag_byte" "hegel_ocaml_test_case_flag"
 [@@noalloc]
 
+external stub_test_case_printer
+  :  (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  = "hegel_ocaml_test_case_printer_byte" "hegel_ocaml_test_case_printer"
+[@@noalloc]
+
+external stub_call_text
+  :  (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> (nativeint[@unboxed])
+  -> string
+  -> (int[@untagged])
+  = "hegel_ocaml_call_text_byte" "hegel_ocaml_call_text"
+[@@noalloc]
+
+external stub_install_gc_hooks : unit -> unit = "hegel_ocaml_install_gc_hooks"
+
+external stub_gc_cumulative_time
+  :  start_case:bool
+  -> float
+  = "hegel_ocaml_gc_cumulative_time"
+
+external stub_non_gc_time
+  :  unit
+  -> (float[@unboxed])
+  = "hegel_ocaml_non_gc_time_byte" "hegel_ocaml_non_gc_time"
+[@@noalloc]
+
+let install_gc_hooks = memoize stub_install_gc_hooks
+
+let gc_cumulative_time ?(start_case = false) () =
+  install_gc_hooks ();
+  stub_gc_cumulative_time ~start_case
+;;
+
+let non_gc_time () =
+  install_gc_hooks ();
+  stub_non_gc_time ()
+;;
+
+external stub_add_observer
+  :  nativeint
+  -> nativeint
+  -> bool
+  -> (string -> unit)
+  -> nativeint
+  = "hegel_ocaml_add_observer"
+
+external stub_remove_observer
+  :  nativeint
+  -> nativeint
+  -> nativeint
+  -> int
+  = "hegel_ocaml_remove_observer"
+
+external drain_observers : unit -> unit = "hegel_ocaml_drain_observers"
+
 external stub_mark_complete
   :  (nativeint[@unboxed])
   -> (nativeint[@unboxed])
@@ -1746,6 +1827,7 @@ let settings_stop_on_first_failure ctx s b =
 
 let settings_show_statistics ctx s b = check_rc ctx (c_settings_show_statistics ctx s b)
 let settings_database ctx s d = check_rc ctx (c_settings_database ctx s d)
+let settings_observability ctx s d = check_rc ctx (c_settings_observability ctx s d)
 let settings_database_key ctx s k = check_rc ctx (c_settings_database_key ctx s k)
 
 let settings_test_location ctx s ~file ~begin_line ~class_name ~function_name =
@@ -1762,6 +1844,10 @@ let settings_test_location ctx s ~file ~begin_line ~class_name ~function_name =
 
 let settings_phases ctx s mask =
   check_rc ctx (c_settings_phases ctx s (Unsigned.UInt32.of_int mask))
+;;
+
+let settings_observability_phases ctx s mask =
+  check_rc ctx (c_settings_observability_phases ctx s (Unsigned.UInt32.of_int mask))
 ;;
 
 let settings_suppress_health_check ctx s mask =
@@ -1817,6 +1903,12 @@ let settings_get_database ctx s =
   !@out
 ;;
 
+let settings_get_observability ctx s =
+  let out = allocate str_opt None in
+  check_rc ctx (c_settings_get_observability ctx s out);
+  !@out
+;;
+
 let get_mask getter ctx s =
   let out = allocate uint32_t Unsigned.UInt32.zero in
   check_rc ctx (getter ctx s out);
@@ -1824,6 +1916,10 @@ let get_mask getter ctx s =
 ;;
 
 let settings_get_phases ctx s = get_mask c_settings_get_phases ctx s
+
+let settings_get_observability_phases ctx s =
+  get_mask c_settings_get_observability_phases ctx s
+;;
 
 let settings_get_suppress_health_check ctx s =
   get_mask c_settings_get_suppress_health_check ctx s
@@ -1884,7 +1980,12 @@ let run_result ctx run =
   !@out
 ;;
 
-let run_free ctx run = check_rc ctx (c_run_free ctx run)
+let run_free ctx run =
+  let rc = c_run_free ctx run in
+  drain_observers ();
+  check_rc ctx rc
+;;
+
 let run_result_free ctx r = check_rc ctx (c_run_result_free ctx r)
 let failure_free ctx f = check_rc ctx (c_failure_free ctx f)
 
@@ -1910,6 +2011,33 @@ let test_case_block ctx tc ~indent =
 
 let test_case_flag ctx tc symbol =
   check_flag ctx (stub_test_case_flag (symbol ()) (address_of ctx) (address_of tc))
+;;
+
+let test_case_wants_observation ctx tc =
+  test_case_flag ctx tc s_test_case_wants_observation
+;;
+
+let call_text symbol ctx handle text =
+  check_rc ctx (stub_call_text (symbol ()) (address_of ctx) (address_of handle) text)
+;;
+
+let test_case_set_observation_data = call_text s_set_observation_data
+let test_case_set_observation_metadata = call_text s_set_observation_metadata
+
+let with_observer ~all_threads ~callback f =
+  let ctx = context_new () in
+  Fun.protect
+    ~finally:(fun () -> context_free ctx)
+    (fun () ->
+      let listener =
+        stub_add_observer (s_add_observer ()) (address_of ctx) all_threads callback
+      in
+      Fun.protect
+        ~finally:(fun () ->
+          check_rc
+            ctx
+            (stub_remove_observer (s_remove_observer ()) (address_of ctx) listener))
+        f)
 ;;
 
 let test_case_wants_output ctx tc = test_case_flag ctx tc s_test_case_wants_output
@@ -2944,12 +3072,22 @@ let printer_new ctx options =
   !@out
 ;;
 
-let printer_free ctx printer = check_rc ctx (c_printer_free ctx printer)
-let printer_text ctx p s = check_rc ctx (c_printer_text ctx p s)
+let printer_free ctx printer =
+  check_rc
+    ctx
+    (stub_call_handle (s_printer_free ()) (address_of ctx) (address_of printer))
+;;
+
+let printer_text = call_text s_printer_text
 let printer_breakable ctx p sep = check_rc ctx (c_printer_breakable ctx p sep)
 let printer_if_break ctx p s = check_rc ctx (c_printer_if_break ctx p s)
 let printer_comment ctx p s = check_rc ctx (c_printer_comment ctx p s)
-let printer_hard_break ctx p = check_rc ctx (c_printer_hard_break ctx p)
+
+let printer_hard_break ctx p =
+  check_rc
+    ctx
+    (stub_call_handle (s_printer_hard_break ()) (address_of ctx) (address_of p))
+;;
 
 let printer_begin_group ctx p ~indent open_ =
   check_rc ctx (c_printer_begin_group ctx p (Unsigned.UInt64.of_int indent) open_)
@@ -2989,9 +3127,13 @@ let printer_value ctx p =
 ;;
 
 let test_case_printer ctx tc options =
-  let out = allocate handle_t null_handle in
-  check_rc ctx (c_test_case_printer ctx tc (opt_handle options) out);
-  !@out
+  check_handle
+    ctx
+    (stub_test_case_printer
+       (s_test_case_printer ())
+       (address_of ctx)
+       (address_of tc)
+       (address_of (opt_handle options)))
 ;;
 
 let note ctx tc text = check_rc ctx (c_note ctx tc text)
@@ -3107,9 +3249,11 @@ let settings_report_multiple_failures =
 let settings_stop_on_first_failure = Obj.magic_portable settings_stop_on_first_failure
 let settings_show_statistics = Obj.magic_portable settings_show_statistics
 let settings_database = Obj.magic_portable settings_database
+let settings_observability = Obj.magic_portable settings_observability
 let settings_database_key = Obj.magic_portable settings_database_key
 let settings_test_location = Obj.magic_portable settings_test_location
 let settings_phases = Obj.magic_portable settings_phases
+let settings_observability_phases = Obj.magic_portable settings_observability_phases
 let settings_suppress_health_check = Obj.magic_portable settings_suppress_health_check
 let settings_print_blob = Obj.magic_portable settings_print_blob
 let settings_get_test_cases = Obj.magic_portable settings_get_test_cases
@@ -3117,7 +3261,12 @@ let settings_get_verbosity = Obj.magic_portable settings_get_verbosity
 let settings_get_seed = Obj.magic_portable settings_get_seed
 let settings_get_derandomize = Obj.magic_portable settings_get_derandomize
 let settings_get_database = Obj.magic_portable settings_get_database
+let settings_get_observability = Obj.magic_portable settings_get_observability
 let settings_get_phases = Obj.magic_portable settings_get_phases
+
+let settings_get_observability_phases =
+  Obj.magic_portable settings_get_observability_phases
+;;
 
 let settings_get_suppress_health_check =
   Obj.magic_portable settings_get_suppress_health_check
@@ -3150,6 +3299,16 @@ let test_case_free = Obj.magic_portable test_case_free
 let test_case_clone = Obj.magic_portable test_case_clone
 let test_case_block = Obj.magic_portable test_case_block
 let test_case_set_worker = Obj.magic_portable test_case_set_worker
+let test_case_wants_observation = Obj.magic_portable test_case_wants_observation
+let test_case_set_observation_data = Obj.magic_portable test_case_set_observation_data
+
+let test_case_set_observation_metadata =
+  Obj.magic_portable test_case_set_observation_metadata
+;;
+
+let gc_cumulative_time = Obj.magic_portable gc_cumulative_time
+let non_gc_time = Obj.magic_portable non_gc_time
+let with_observer = Obj.magic_portable with_observer
 let test_case_wants_output = Obj.magic_portable test_case_wants_output
 let test_case_wants_detail = Obj.magic_portable test_case_wants_detail
 let generate_boolean = Obj.magic_portable generate_boolean

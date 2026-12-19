@@ -339,23 +339,6 @@ let concurrent_groups_do_not_overlap_test ~concurrency () =
     (Atomic.get seen_groups |> List.sort ~compare:String.compare)
 ;;
 
-let with_captured_stderr f =
-  Test_helpers.with_tempdir ~prefix:"hegel-stderr" ~f:(fun dir ->
-    let path = Filename.concat dir "stderr.txt" in
-    let saved = Caml_unix.dup Caml_unix.stderr in
-    let fd = Caml_unix.openfile path [ Caml_unix.O_WRONLY; Caml_unix.O_CREAT ] 0o600 in
-    Out_channel.flush Out_channel.stderr;
-    Caml_unix.dup2 fd Caml_unix.stderr;
-    Caml_unix.close fd;
-    Fun.protect
-      ~finally:(fun () ->
-        Out_channel.flush Out_channel.stderr;
-        Caml_unix.dup2 saved Caml_unix.stderr;
-        Caml_unix.close saved)
-      f;
-    In_channel.read_all path)
-;;
-
 let multi_group_machine ~rule_groups =
   let module S = Hegel.Stateful in
   (module struct
@@ -381,7 +364,7 @@ let rule_in_several_groups_runs_in_the_rounds_of_each_test () =
         [ "write", [ "write" ]; "flush", [ "flush" ]; "read", [ "write"; "flush" ] ]
   in
   let output =
-    with_captured_stderr (fun () ->
+    Test_helpers.with_captured_stderr (fun () ->
       Hegel.run_hegel_test
         ~settings:
           { (Hegel.Settings.create ~test_cases:20 ~seed:0 ()) with
@@ -537,6 +520,21 @@ let pool_to_list_test () =
     Atomic.set copy 99;
     Alcotest.(check bool) "clones" false (phys_equal copy original);
     Alcotest.(check int) "original untouched" 10 (Atomic.get original))
+;;
+
+let pool_variable_ids_test () =
+  let module Table = Hegel.Generators.Private.Pool_table in
+  let values = Table.create 1 in
+  Table.add values 7 "first";
+  Alcotest.check_raises
+    "duplicate id"
+    (Hegel.Internal.Internal_error "duplicate variable id 7 in pool")
+    (fun () -> Table.add values 7 "second");
+  Alcotest.(check string) "original value preserved" "first" (Table.find values 7);
+  Alcotest.check_raises
+    "missing id"
+    (Hegel.Internal.Internal_error "missing variable id 8 in pool")
+    (fun () -> ignore (Table.find values 8 : string))
 ;;
 
 let pool_empty_draw_rejects_test () =
@@ -825,7 +823,7 @@ let failure_report_notes_the_rounds_concurrency_level_test () =
       ()
   in
   let output =
-    with_captured_stderr (fun () ->
+    Test_helpers.with_captured_stderr (fun () ->
       match
         Hegel.run_hegel_test
           ~settings:
@@ -905,7 +903,6 @@ let concurrent_worker_control_exceptions_test () =
   List.iter
     [ Hegel.Internal.Internal_error "worker internal failure"
     ; Hegel.Internal.Stop_test
-    ; Hegel.Internal.Flaky_strategy
     ; Hegel.Internal.Assume_rejected
     ]
     ~f:(fun error ->
@@ -953,7 +950,7 @@ let concurrent_worker_control_exceptions_test () =
          | _ -> Alcotest.fail "unexpected internal error")
       | exception Failure message ->
         (match error with
-         | Hegel.Internal.Flaky_strategy | Hegel.Internal.Assume_rejected ->
+         | Hegel.Internal.Assume_rejected ->
            Alcotest.(check bool)
              "invalid worker cases are rejected instead of failing the property"
              true
@@ -1057,12 +1054,10 @@ let concurrent_invariant_waits_for_workers_test ~concurrency () =
 let clone_exception_releases_pool_lock_test () =
   let module P = Hegel.Stateful.Pool in
   Hegel.run_hegel_test ~settings:(Hegel.Settings.create ~test_cases:1 ()) (fun tc ->
-    let pool = P.create ~clone:(fun _ -> failwith "clone failed") tc in
+    let pool = P.create ~clone:(fun _ -> raise Stdlib.Not_found) tc in
     P.add pool tc 42;
-    (match Hegel.draw_silent tc (P.values_reusable pool) with
-     | _ -> Alcotest.fail "expected clone failure"
-     | exception Failure message ->
-       Alcotest.(check string) "clone error" "clone failed" message);
+    Alcotest.check_raises "clone error" Stdlib.Not_found (fun () ->
+      ignore (Hegel.draw_silent tc (P.values_reusable pool) : int));
     Alcotest.(check int) "failed clone leaves value in pool" 1 (P.size pool);
     Alcotest.(check int)
       "consume still works"
@@ -1245,6 +1240,7 @@ let tests =
       `Quick
       pool_reusable_clones_test
   ; Alcotest.test_case "stateful: pool to_list" `Quick pool_to_list_test
+  ; Alcotest.test_case "stateful: pool variable ids" `Quick pool_variable_ids_test
   ; Alcotest.test_case
       "stateful: pool empty draw rejects"
       `Quick

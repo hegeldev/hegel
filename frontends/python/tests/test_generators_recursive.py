@@ -94,12 +94,20 @@ def test_recursive_errors_inside_branch_propagate():
 
 
 def test_deferred_self_reference():
-    tree = gs.deferred(lambda: gs.integers() | gs.tuples(tree, tree))
+    calls = 0
+
+    def define_tree():
+        nonlocal calls
+        calls += 1
+        return gs.integers() | gs.tuples(tree, tree)
+
+    tree = gs.deferred(define_tree)
 
     def flat(v):
         return [v] if isinstance(v, int) else flat(v[0]) + flat(v[1])
 
     check_all(tree, lambda v: all(isinstance(x, int) for x in flat(v)), test_cases=100)
+    assert calls == 1
     assert isinstance(tree, Deferred)
     assert tree.label == tree.label
     assert tree.label != DEFERRED_LABEL

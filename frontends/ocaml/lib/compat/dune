@@ -1,0 +1,9 @@
+(rule
+ (target locked.mli)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:locked.mli.in})))

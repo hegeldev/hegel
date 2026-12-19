@@ -178,23 +178,20 @@ class Deferred(Generator[T]):
     def label(self) -> int:
         if self._label is not None:
             return self._label
-        generator = self._generator
-        if generator is None:
-            try:
-                generator = self._get()
-            except Exception:
-                return DEFERRED_LABEL
         in_progress: set[int] = getattr(_calculating, "keys", None) or set()
         _calculating.keys = in_progress
         if id(self) in in_progress:
             return DEFERRED_LABEL
         in_progress.add(id(self))
         try:
-            label = generator.label
+            generator = self._get()
+        except Exception:
+            return DEFERRED_LABEL
+        else:
+            self._label = generator.label
+            return self._label
         finally:
             in_progress.discard(id(self))
-        self._label = label
-        return label
 
     @label.setter
     def label(self, value: int) -> None:  # nocov

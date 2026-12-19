@@ -21,6 +21,7 @@ let () =
     "hegel"
     [ "loader", Test_loader.tests
     ; "client", Test_client.tests
+    ; "observation", Test_observation.tests
     ; "cli", Test_cli.tests
     ; "clone", Test_clone.tests
     ; "concurrency", Test_concurrency.tests

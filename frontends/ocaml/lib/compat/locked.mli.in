@@ -16,7 +16,12 @@ val create : (unit -> 'a) MODE(portable) -> 'a t
 
 (** [protect t f] runs [f] on the data while holding the lock and returns its
     result. *)
-val protect : 'a t -> ('a -> ('b KIND(value mod contended portable))) MODE(portable) -> 'b
+val protect : 'a t
+#ifdef OXCAML
+  -> ('a -> ('b : value mod contended portable)) @ local unyielding portable -> 'b
+#else
+  -> ('a -> 'b) -> 'b
+#endif
 
 (** [Nonportable] is a lock for data and callbacks that do not cross modes. *)
 module Nonportable : sig

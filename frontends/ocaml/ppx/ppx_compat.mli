@@ -27,6 +27,8 @@ val map_constr_arg_types
   -> constructor_arguments
   -> constructor_arguments
 
+val sexp_of_core_type : core_type -> expression
+
 (** [sexp_of_str_type_decl ~loc ~path decls] emits [sexp_of_<t>] definitions for
     [decls] through ppx_sexp_conv's expander. On OxCaml, fills the extra mode
     arguments ([unboxed]/[stackify]/[portable]/[localize]) with [false]. *)

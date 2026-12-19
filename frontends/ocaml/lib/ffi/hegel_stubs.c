@@ -1,12 +1,16 @@
+#include <stdatomic.h>
+#include <stdlib.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <time.h>
 
 #include <caml/alloc.h>
 #include <caml/callback.h>
 #include <caml/fail.h>
 #include <caml/memory.h>
+#include <caml/misc.h>
 #include <caml/mlvalues.h>
 #include <caml/signals.h>
 
@@ -168,6 +172,228 @@ value hegel_ocaml_call_handle_byte(value fn, value ctx, value handle) {
                                           Nativeint_val(handle)));
 }
 
+/* Timing hooks cannot allocate or enter OCaml.
+   gc_depth prevents double counting nested GC work. Ex. if a finalizer triggers a
+   minor GC, gc_depth goes 0 -> 1 -> 2 -> 1 -> 0 on that thread. Start the
+   timer at 0 and stop it when it returns to 0 so the minor GC is counted once. */
+static _Thread_local unsigned gc_depth;
+static _Thread_local uint64_t gc_started, gc_elapsed;
+
+static uint64_t monotonic_time_ns(void) {
+#ifdef __APPLE__
+  /* CLOCK_MONOTONIC rounds sub-microsecond collections away on macOS. */
+  return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+#endif
+}
+
+static void gc_begin(void) {
+  if (gc_depth++ == 0) gc_started = monotonic_time_ns();
+}
+
+static void gc_end(void) {
+  if (gc_depth && --gc_depth == 0) gc_elapsed += monotonic_time_ns() - gc_started;
+}
+
+/* Preserve hooks already installed by profilers. Publish the previous hook
+   before another domain can enter our wrapper. */
+#define GC_HOOK(name, action)                                                 \
+  static _Atomic caml_timing_hook previous_##name;                             \
+  static void name(void) {                                                    \
+    action();                                                                 \
+    caml_timing_hook previous = atomic_load(&previous_##name);                 \
+    if (previous) previous();                                                 \
+  }
+
+GC_HOOK(minor_gc_begin, gc_begin)
+GC_HOOK(minor_gc_end, gc_end)
+GC_HOOK(major_slice_begin, gc_begin)
+GC_HOOK(major_slice_end, gc_end)
+GC_HOOK(finalise_begin, gc_begin)
+GC_HOOK(finalise_end, gc_end)
+#undef GC_HOOK
+
+static void install_gc_hook(_Atomic caml_timing_hook *slot,
+                            _Atomic caml_timing_hook *previous,
+                            caml_timing_hook hook) {
+  caml_timing_hook old = atomic_load(slot);
+  do {
+    atomic_store(previous, old);
+  } while (!atomic_compare_exchange_strong(slot, &old, hook));
+}
+
+value hegel_ocaml_install_gc_hooks(value unit) {
+  (void)unit;
+#define INSTALL(name) install_gc_hook(&caml_##name##_hook, &previous_##name, name)
+  INSTALL(minor_gc_end);
+  INSTALL(major_slice_end);
+  INSTALL(finalise_end);
+  INSTALL(minor_gc_begin);
+  INSTALL(major_slice_begin);
+  INSTALL(finalise_begin);
+#undef INSTALL
+  return Val_unit;
+}
+
+value hegel_ocaml_gc_cumulative_time(value start_case) {
+  if (Bool_val(start_case)) gc_depth = 0;
+  return caml_copy_double((double)gc_elapsed * 1e-9);
+}
+
+double hegel_ocaml_non_gc_time(value unit) {
+  (void)unit;
+  uint64_t now = gc_depth ? gc_started : monotonic_time_ns();
+  return (double)(now - gc_elapsed) * 1e-9;
+}
+
+value hegel_ocaml_non_gc_time_byte(value unit) {
+  return caml_copy_double(hegel_ocaml_non_gc_time(unit));
+}
+
+typedef int (*test_case_printer_fn)(void *, void *, const void *, void **);
+
+intnat hegel_ocaml_test_case_printer(intnat fn, intnat ctx, intnat tc, intnat options) {
+  void *out = NULL;
+  int rc = ((test_case_printer_fn)fn)(PTR(ctx), PTR(tc), PTR(options), &out);
+  return rc != 0 ? rc : (intnat)out;
+}
+
+value hegel_ocaml_test_case_printer_byte(value fn, value ctx, value tc, value options) {
+  return caml_copy_nativeint(hegel_ocaml_test_case_printer(
+      Nativeint_val(fn), Nativeint_val(ctx), Nativeint_val(tc), Nativeint_val(options)));
+}
+
+typedef int (*call_text_fn)(void *, void *, hegel_string_t);
+
+intnat hegel_ocaml_call_text(intnat fn, intnat ctx, intnat handle, value text) {
+  hegel_string_t s = {String_val(text), caml_string_length(text)};
+  return ((call_text_fn)fn)(PTR(ctx), PTR(handle), s);
+}
+
+value hegel_ocaml_call_text_byte(value fn, value ctx, value handle, value text) {
+  return Val_long(hegel_ocaml_call_text(Nativeint_val(fn), Nativeint_val(ctx),
+                                        Nativeint_val(handle), text));
+}
+
+typedef void (*observer_fn)(void *, hegel_string_t, uint64_t);
+typedef int (*add_observer_fn)(void *, observer_fn, void *, bool, void (*)(void *));
+typedef int (*remove_observer_fn)(void *, observer_fn, void *);
+
+typedef struct listener {
+  value callback;
+  atomic_size_t refs;
+  struct listener *next;
+} listener;
+
+typedef struct delivery {
+  struct delivery *next;
+  listener *owner;
+  size_t len;
+  char data[];
+} delivery;
+
+/* Observation delivery on the calling thread
+
+   hegel_ocaml_next_test_case
+     | Release the OCaml runtime lock
+     | hegel_next_test_case
+     |   `- enqueue_observation copies borrowed JSON into this thread's FIFO
+     | Reacquire the OCaml runtime lock
+     | hegel_ocaml_drain_observers
+     |   |- Copy each record into an OCaml string and invoke its callback
+     |   `- Remove the GC roots of retired listeners and free them
+     `- Return the next case
+
+   The OCaml wrapper also drains after hegel_run_free, which can deliver
+   a completed case when the caller stops the run early.
+
+   Another thread can remove an all-thread listener while a delivery is
+   still queued here. The registration holds one reference and each queued
+   delivery holds another. This keeps the callback rooted until the last
+   delivery has copied it into a local GC root. */
+static _Thread_local delivery *head, *tail;
+static _Thread_local listener *retired;
+static _Thread_local bool queue_oom;
+
+static void release_observer(void *data) {
+  listener *l = data;
+  if (atomic_fetch_sub(&l->refs, 1) == 1) {
+    l->next = retired;
+    retired = l;
+  }
+}
+
+static void enqueue_observation(void *data, hegel_string_t record, uint64_t thread) {
+  (void)thread;
+  delivery *d = malloc(sizeof(*d) + record.len);
+  if (d == NULL) {
+    queue_oom = true;
+    return;
+  }
+  d->next = NULL;
+  d->owner = data;
+  atomic_fetch_add(&d->owner->refs, 1);
+  d->len = record.len;
+  memcpy(d->data, record.data, record.len);
+  if (tail) tail->next = d;
+  else head = d;
+  tail = d;
+}
+
+value hegel_ocaml_drain_observers(value unit) {
+  CAMLparam1(unit);
+  CAMLlocal2(callback, line);
+  while (head) {
+    delivery *d = head;
+    head = d->next;
+    if (!head) tail = NULL;
+    line = caml_alloc_initialized_string(d->len, d->data);
+    callback = d->owner->callback;
+    release_observer(d->owner);
+    free(d);
+    (void)caml_callback_exn(callback, line);
+  }
+  while (retired) {
+    listener *l = retired;
+    retired = l->next;
+    caml_remove_generational_global_root(&l->callback);
+    free(l);
+  }
+  if (queue_oom) {
+    queue_oom = false;
+    caml_raise_out_of_memory();
+  }
+  CAMLreturn(Val_unit);
+}
+
+value hegel_ocaml_add_observer(value fn, value ctx, value all, value callback) {
+  CAMLparam4(fn, ctx, all, callback);
+  listener *l = malloc(sizeof(*l));
+  if (!l) caml_raise_out_of_memory();
+  atomic_init(&l->refs, 1);
+  l->callback = callback;
+  caml_register_generational_global_root(&l->callback);
+  int rc = ((add_observer_fn)Nativeint_val(fn))(PTR(Nativeint_val(ctx)),
+      enqueue_observation, l, Bool_val(all), release_observer);
+  if (rc != 0) {
+    release_observer(l);
+    hegel_ocaml_drain_observers(Val_unit);
+    raise_status(rc);
+  }
+  CAMLreturn(caml_copy_nativeint((intnat)l));
+}
+
+value hegel_ocaml_remove_observer(value fn, value ctx, value token) {
+  CAMLparam3(fn, ctx, token);
+  int rc = ((remove_observer_fn)Nativeint_val(fn))(PTR(Nativeint_val(ctx)),
+      enqueue_observation, PTR(Nativeint_val(token)));
+  hegel_ocaml_drain_observers(Val_unit);
+  CAMLreturn(Val_int(rc));
+}
+
 /* hegel_next_test_case runs the engine on the calling thread and can take a
    while, so the OCaml runtime lock is released for its duration to let other
    OCaml threads run. */
@@ -176,6 +402,7 @@ intnat hegel_ocaml_next_test_case(intnat fn, intnat ctx, intnat run) {
   caml_enter_blocking_section();
   int rc = ((next_test_case_fn)fn)(PTR(ctx), PTR(run), &out);
   caml_leave_blocking_section();
+  if (head || retired || queue_oom) hegel_ocaml_drain_observers(Val_unit);
   return rc != 0 ? rc : (intnat)out;
 }
 

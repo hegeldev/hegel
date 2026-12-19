@@ -11,6 +11,7 @@ module Stateful = Stateful
 module Concurrency = Concurrency
 
 module Settings = Settings
+include Observability
 
 (** Auxiliary submodule for [@@deriving hegel_generator]. Included
     below so [open Hegel] alone makes derived code resolve. *)

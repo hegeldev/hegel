@@ -37,11 +37,7 @@ let%template make
     -> (c, unprintable) generator MODE(m)
   =
   fun explicit_name sexp_of_arg returns adapt ->
-  let show_ret =
-    match returns with
-    | Printable { sexp_of; _ } -> sexp_of
-    | _ -> fun _ -> Sexp.Atom "<opaque>"
-  in
+  let show_ret value = render returns Sexp_only value in
   let ret = (core_of [@mode m]) returns in
   let result_label = Labels.combine [ Labels.function_result; label_of_core ret ] in
   let build ~name tc =
@@ -66,9 +62,9 @@ let%template make
       then
         Internal.print_line tc (fun () ->
           [ Text (display ^ " ")
-          ; Value (sexp_of_arg arg)
+          ; Value (Internal.run_printer sexp_of_arg arg)
           ; Text " = "
-          ; Value (show_ret ret)
+          ; Value (Internal.run_printer show_ret ret)
           ]);
       ret
     in
