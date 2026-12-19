@@ -161,9 +161,9 @@ impl<'a> Shrinker<'a> {
             return Ok(());
         };
         let base = node.data.to_index()?.unwrap_or_else(BigUint::zero);
-        let mut search = FindInteger::new();
+        let mut search = FindInteger::wide();
         while let Some(n) = search.probe() {
-            let step = BigUint::from(n as u64);
+            let step = BigUint::from(n);
             let lowered = if step > base || i >= self.current_nodes.len() {
                 None
             } else {

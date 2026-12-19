@@ -341,7 +341,7 @@ impl Optimiser<'_, '_> {
             let node = &current_nodes[idx];
             if !node.was_forced && is_climbable(&node.data) {
                 let len_before = current_nodes.len();
-                let mut search = FindInteger::new();
+                let mut search = FindInteger::wide();
                 while let Some(k) = search.probe() {
                     let ok = self
                         .try_replace(
@@ -357,7 +357,7 @@ impl Optimiser<'_, '_> {
                     search.record(ok);
                 }
                 if idx < current_nodes.len() && current_nodes.len() == len_before {
-                    let mut search = FindInteger::new();
+                    let mut search = FindInteger::wide();
                     while let Some(k) = search.probe() {
                         let ok = self
                             .try_replace(

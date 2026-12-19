@@ -77,8 +77,22 @@ fn find_integer_bails_when_exponential_probe_overflows() {
     let SearchStep::Done(result) = search.step() else {
         panic!("search should have converged");
     };
+    let floor = 1usize << (usize::BITS - 4);
     assert!(
-        result >= 1 << 60,
-        "result {result} should be very large; expected >= 2^60"
+        result >= floor,
+        "result {result} should be very large; expected >= {floor}"
     );
+}
+
+#[test]
+fn a_wide_find_integer_bails_when_exponential_probe_overflows() {
+    use crate::native::shrinker::search::SearchStep;
+    let mut search = FindInteger::wide();
+    while search.probe().is_some() {
+        search.record(true);
+    }
+    let SearchStep::Done(result) = search.step() else {
+        panic!("search should have converged");
+    };
+    assert!(result >= 1 << 60, "{result}");
 }

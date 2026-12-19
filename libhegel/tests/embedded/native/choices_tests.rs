@@ -1260,7 +1260,7 @@ fn clone_kind_has_no_dense_index() {
 #[test]
 fn a_choice_node_is_a_few_words() {
     assert_eq!(core::mem::size_of::<IntegerChoice>(), 32);
-    assert_eq!(core::mem::size_of::<ChoiceNode>(), 64);
+    assert!(core::mem::size_of::<ChoiceNode>() <= 64);
     let wide = IntegerChoice::new(BigInt::from(0), BigInt::from(u128::MAX), BigInt::from(0));
     let small = IntegerChoice::new(BigInt::from(0), BigInt::from(i64::MAX), BigInt::from(0));
     assert_eq!(small, IntegerChoice::small(0, i64::MAX, 0));

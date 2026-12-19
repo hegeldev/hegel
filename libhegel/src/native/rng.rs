@@ -4,8 +4,11 @@
 //! the native engine (the `biased_*_sample` samplers, the data-tree novel
 //! prefix walk, targeting). It is an enum over two sources:
 //!
-//!   * [`EngineRng::Prng`] — a seeded [`SmallRng`]. This is the default and
-//!     drives reproducible, seed-controlled generation.
+//!   * [`EngineRng::Prng`] — a seeded [`Xoshiro256PlusPlus`]. This is the
+//!     default and drives reproducible, seed-controlled generation. The
+//!     generator is named rather than taken from `rand`'s `SmallRng`, which
+//!     is xoshiro256++ on 64-bit targets only and a different generator on
+//!     32-bit ones: a seed has to mean the same run on every target.
 //!   * [`EngineRng::Antithesis`] — asks the Antithesis fuzzer for every
 //!     draw through its instrumentation library (`fuzz_get_random` from
 //!     libvoidstar, the function its SDKs draw from). Selected by
@@ -22,14 +25,14 @@
 //!     `HypothesisProvider` with its `Random` swapped for one reading from
 //!     `/dev/urandom`.
 //!
-//! The `Prng` variant delegates each method to the inner `SmallRng`'s native
+//! The `Prng` variant delegates each method to the inner generator's native
 //! method (rather than routing everything through `fill_bytes`) so that a given
 //! seed produces the exact same stream it did before `EngineRng` existed.
 
 use core::convert::Infallible;
 
 use rand::TryRng;
-use rand::rngs::SmallRng;
+use rand::rngs::Xoshiro256PlusPlus;
 use rand::{Rng, SeedableRng};
 
 use crate::sys::{self, FuzzSource};
@@ -56,7 +59,7 @@ impl UrandomRng {
 #[derive(Debug)]
 pub enum EngineRng {
     /// A seeded pseudo-random generator (the default backend).
-    Prng(SmallRng),
+    Prng(Xoshiro256PlusPlus),
     /// Every draw requested from the Antithesis fuzzer (the urandom backend
     /// inside Antithesis).
     Antithesis(FuzzSource),
@@ -68,14 +71,12 @@ pub enum EngineRng {
 impl EngineRng {
     /// A PRNG seeded deterministically from `seed`.
     ///
-    /// The stream is `rand::SmallRng`'s, which is not guaranteed stable
-    /// across `rand` releases or between 32- and 64-bit targets — so a seed
-    /// reproduces a run on the same build, not across arbitrary
-    /// architectures or dependency bumps. `seeded_stream_is_pinned` in the
+    /// The stream is xoshiro256++ seeded through SplitMix64, the same on
+    /// every target whatever its word size. `seeded_stream_is_pinned` in the
     /// rng tests pins a few literal outputs so a silent stream change on a
     /// `rand` upgrade is caught rather than quietly breaking stored seeds.
     pub fn seeded(seed: u64) -> Self {
-        EngineRng::Prng(SmallRng::seed_from_u64(seed))
+        EngineRng::Prng(Xoshiro256PlusPlus::seed_from_u64(seed))
     }
 
     /// A PRNG seeded from the operating system's entropy source. Each process
@@ -129,14 +130,13 @@ impl EngineRng {
     /// Derive an independent child RNG for a sub-task (e.g. a single test
     /// case in a batch).
     ///
-    /// For [`EngineRng::Prng`] this seeds a fresh `SmallRng` from the parent —
-    /// the same `SmallRng::from_rng` derivation the engine used before
-    /// `EngineRng` existed, so seeded trajectories are unchanged. The other
+    /// For [`EngineRng::Prng`] this seeds a fresh generator from the parent
+    /// with `from_rng`. The other
     /// two are stateless views of an external source — the fuzzer or the OS
     /// random device — so the child is simply another reader of the same.
     pub fn spawn(&mut self) -> EngineRng {
         match self {
-            EngineRng::Prng(rng) => EngineRng::Prng(SmallRng::from_rng(rng)),
+            EngineRng::Prng(rng) => EngineRng::Prng(Xoshiro256PlusPlus::from_rng(rng)),
             EngineRng::Antithesis(source) => EngineRng::Antithesis(*source),
             EngineRng::Urandom(_) => EngineRng::Urandom(UrandomRng),
         }
@@ -145,20 +145,15 @@ impl EngineRng {
     /// One byte of randomness: exactly the byte a one-byte `fill_bytes` would
     /// write, without the slice bookkeeping that call pays.
     ///
-    /// For [`EngineRng::Prng`] this is the low byte of one native word of the
-    /// inner `SmallRng`, which is what `SmallRng::fill_bytes` writes for a
-    /// one-byte destination (it fills little-endian words and truncates the
-    /// last one), so seeded streams are unchanged. The word width mirrors
-    /// `SmallRng`'s own choice of generator: 64 bits on 64-bit targets, 32
-    /// bits elsewhere. The other variants read one byte from their external
-    /// source, so the fuzzer still sees a one-byte request.
+    /// For [`EngineRng::Prng`] this is the low byte of one 64-bit word of the
+    /// inner generator, which is what its `fill_bytes` writes for a one-byte
+    /// destination (it fills little-endian words and truncates the last
+    /// one). The other variants read one byte from their external source, so
+    /// the fuzzer still sees a one-byte request.
     #[inline]
     pub fn next_byte(&mut self) -> u8 {
         match self {
-            #[cfg(target_pointer_width = "64")]
             EngineRng::Prng(rng) => rng.next_u64() as u8,
-            #[cfg(not(target_pointer_width = "64"))]
-            EngineRng::Prng(rng) => rng.next_u32() as u8,
             _ => self.external_byte(),
         }
     }
