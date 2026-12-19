@@ -58,7 +58,7 @@ function printFields<T>(
   return obj as T;
 }
 
-class RecordGenerator<T extends Record<string, unknown>> extends PrintableGenerator<T> {
+class RecordGenerator<T extends object> extends PrintableGenerator<T> {
   private readonly keys: (keyof T & string)[];
   private readonly generators: Generator<T[keyof T & string]>[];
   private readonly basic: BasicGenerator<T> | null;
@@ -117,13 +117,13 @@ class RecordGenerator<T extends Record<string, unknown>> extends PrintableGenera
  *
  * A record prints as an object literal, each field as its generator prints it.
  */
-export function record<T extends Record<string, unknown>>(schema: {
+export function record<T extends object>(schema: {
   [K in keyof T]: PrintableGenerator<T[K]>;
 }): PrintableGenerator<T>;
-export function record<T extends Record<string, unknown>>(schema: {
+export function record<T extends object>(schema: {
   [K in keyof T]: Generator<T[K]>;
 }): Generator<T>;
-export function record<T extends Record<string, unknown>>(schema: {
+export function record<T extends object>(schema: {
   [K in keyof T]: Generator<T[K]>;
 }): Generator<T> {
   return new RecordGenerator(schema);
