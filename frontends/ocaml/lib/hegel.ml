@@ -10,6 +10,9 @@ module Stateful = Stateful
 (** Concurrency capabilities for concurrent stateful tests. *)
 module Concurrency = Concurrency
 
+(** Running under Antithesis. *)
+module Antithesis = Antithesis
+
 module Settings = Settings
 include Observability
 

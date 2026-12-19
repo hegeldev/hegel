@@ -7,6 +7,7 @@
   test_hegel
   test_helpers
   test_client
+  test_antithesis
   test_observation
   test_observation_files
   test_cli

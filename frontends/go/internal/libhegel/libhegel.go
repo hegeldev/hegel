@@ -491,6 +491,7 @@ type symbols struct {
 	StateMachineShouldCheckInvariant func(ctxT, testCaseT, stateMachineT, int64, out[bool]) Error
 	PauseFaults                      func(ctxT, testCaseT) Error
 	UnpauseFaults                    func(ctxT, testCaseT) Error
+	AntithesisSetupComplete          func(ctxT) Error
 	Event                            func(ctxT, testCaseT, stringT) Error
 	EventValue                       func(ctxT, testCaseT, float64, stringT) Error
 	Note                             func(ctxT, testCaseT, stringT) Error
@@ -802,6 +803,7 @@ func tryOpen(path string) (syms *symbols, err error) {
 		{"hegel_state_machine_should_check_invariant", &syms.StateMachineShouldCheckInvariant},
 		{"hegel_pause_faults", &syms.PauseFaults},
 		{"hegel_unpause_faults", &syms.UnpauseFaults},
+		{"hegel_antithesis_setup_complete", &syms.AntithesisSetupComplete},
 		{"hegel_event", &syms.Event},
 		{"hegel_event_value", &syms.EventValue},
 		{"hegel_note", &syms.Note},
@@ -2499,6 +2501,14 @@ func (tc *TestCase) UnpauseFaults(ctx *Context) error {
 		runtime.KeepAlive(tc)
 		return e
 	})
+}
+
+// AntithesisSetupComplete tells Antithesis that setup is over, then waits for the fuzzing campaign to start.
+//
+// It passes a NULL context, since libhegel always returns OK, logging a
+// failure to report or to wait to stderr.
+func AntithesisSetupComplete() {
+	globalSymbols().AntithesisSetupComplete(0)
 }
 
 // Note appends UTF-8 text, which may include newlines, to the test case's print region.

@@ -32,6 +32,7 @@
     <Compile Include="Auto.fs" />
     <Compile Include="Gen.fs" />
     <Compile Include="Hegel.fs" />
+    <Compile Include="Antithesis.fs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 from hegel import _native
 from hegel._labels import combine_labels, label_from_name
 from hegel._observability import non_gc_time
+from hegel.antithesis import with_faults_paused
 from hegel.errors import (
     AssumeFailed,
     InternalError,
@@ -373,14 +374,10 @@ def _check_invariants(
 
 
 def _apply_invariant(tc: TestCase, inv: Invariant) -> None:
-    if not inv.pause_faults:
+    if inv.pause_faults:
+        with_faults_paused(tc, lambda tc: _apply_step(tc, inv))
+    else:
         _apply_step(tc, inv)
-        return
-    tc._handle.pause_faults()
-    try:
-        _apply_step(tc, inv)
-    finally:
-        tc._handle.unpause_faults()
 
 
 def _register_machine(

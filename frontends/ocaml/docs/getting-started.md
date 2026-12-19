@@ -265,7 +265,9 @@ and final states and sampled after intermediate steps, or after every step when
 marked `[@@invariant { always_check = true }]`. An invariant marked
 `[@@invariant { pause_faults = true }]` runs with fault injection paused, so
 that inside [Antithesis](https://antithesis.com/) no fault lands in the middle
-of the check (the two options combine, in either order). Pass `?sexp_of_state` to
+of the check (the two options combine, in either order). `Antithesis.with_faults_paused`
+pauses faults around any other code, such as per-timeline setup in an
+Antithesis driver; see `Hegel.Antithesis`. Pass `?sexp_of_state` to
 `Stateful.run` to trace the model state. Draws are also printed with their
 `let`-bound name.
 

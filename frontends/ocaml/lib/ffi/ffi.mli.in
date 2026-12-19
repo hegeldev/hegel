@@ -1009,14 +1009,20 @@ val state_machine_should_check_invariant
 val state_machine_free : context -> state_machine -> unit
 
 (** [pause_faults ctx tc] asks the fault injector to stop injecting faults on
-    [tc] until the matching {!unpause_faults}: inside Antithesis, the pair
-    brackets an invariant declared with [pause_faults]; elsewhere nothing
-    happens. Raises {!Internal_error} on an invalid handle. *)
+    [tc] until the matching {!unpause_faults}, with the OCaml runtime lock
+    released. Outside Antithesis nothing happens. Raises {!Usage_error} when
+    Antithesis's fault-control program fails, and {!Internal_error} on an
+    invalid handle. *)
 val pause_faults : context -> test_case -> unit
 
 (** [unpause_faults ctx tc] resumes the fault injection {!pause_faults} paused
-    on [tc]. Raises {!Internal_error} on an invalid handle. *)
+    on [tc], raising as {!pause_faults} does. *)
 val unpause_faults : context -> test_case -> unit
+
+(** [antithesis_setup_complete ctx] tells Antithesis that setup is over, then
+    waits for the first Antithesis rollout, with the OCaml runtime lock
+    released. Outside Antithesis it does nothing. *)
+val antithesis_setup_complete : context -> unit
 
 (** [target ctx tc value label] records a targeting observation. *)
 val target : context -> test_case -> float -> string -> unit
