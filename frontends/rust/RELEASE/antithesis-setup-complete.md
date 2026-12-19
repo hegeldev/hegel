@@ -7,5 +7,3 @@ This patch adds `hegel::antithesis::setup_complete`, which tells [Antithesis](ht
 ```rust
 let healthy = hegel::antithesis::with_faults_paused(&tc, |tc| cluster.check(tc));
 ```
-
-Inside Antithesis, every state machine now also re-randomizes its swarm configuration on its first round after Antithesis starts a new rollout.
