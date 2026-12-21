@@ -5,7 +5,7 @@ use crate::control::{
 use crate::ffi::CTestCase;
 use crate::ffi::sys as hegel_c;
 use crate::generators::{Generator, PrintableGenerator};
-use crate::observability::Observation;
+use crate::observability::{Observation, ObservationJson};
 use crate::pretty::{PrettyPrinter, tolerate};
 use parking_lot::Mutex;
 use std::cell::RefCell;
@@ -528,9 +528,10 @@ impl TestCase {
         })
     }
 
-    /// [`draw_and_print`](Self::draw_and_print) for an observed case:
-    /// prints the value inside a region of its own so its representation
-    /// can be read back as the draw's argument, and times the draw.
+    /// [`draw_and_print`](Self::draw_and_print) for an observed case: times
+    /// the draw and records the value as the draw's argument, as its
+    /// generator's JSON or, when the generator gives none, as the
+    /// representation it printed inside a region of its own.
     fn observed_draw<T>(
         &self,
         generator: impl PrintableGenerator<T>,
@@ -545,9 +546,14 @@ impl TestCase {
             started: Instant::now(),
         };
         let mut region = printer.speculate();
-        let value = self.draw_and_print(generator, region.printer());
+        let value = self.draw_and_print(&generator, region.printer());
         drop(timer);
-        let representation = region.printer().speculative_value();
+        let representation = generator.observation_json(&value).or_else(|| {
+            region
+                .printer()
+                .speculative_value()
+                .map(ObservationJson::String)
+        });
         region.commit();
         if let Some(representation) = representation {
             observation.lock().record(&key, representation);

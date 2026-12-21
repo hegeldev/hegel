@@ -1,7 +1,7 @@
 mod common;
 
 use common::exec::self_test;
-use hegel::generators as gs;
+use hegel::generators::{self as gs, Generator};
 use hegel::observability::{GlobalListener, Listener, add_global_listener, add_listener};
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
@@ -154,9 +154,8 @@ fn test_observed_case_records_each_draw_and_its_timing() {
     assert!(!cases.is_empty());
     for case in &cases {
         assert_eq!(argument_names(case), ["flag_1", "x_1"], "{case}");
-        let x: i32 = case["arguments"]["x_1"].as_str().unwrap().parse().unwrap();
-        let flag = case["arguments"]["flag_1"].as_str().unwrap();
-        assert!(flag == "true" || flag == "false", "{case}");
+        let x = case["arguments"]["x_1"].as_i64().unwrap();
+        let flag = case["arguments"]["flag_1"].as_bool().unwrap();
         assert_eq!(
             case["representation"].as_str().unwrap(),
             format!("let x_1 = {x};\nlet flag_1 = {flag};")
@@ -176,7 +175,26 @@ fn test_nested_draws_belong_to_the_outer_argument() {
     });
     for case in &cases {
         assert_eq!(argument_names(case), ["xs_1"], "{case}");
-        assert!(case["arguments"]["xs_1"].as_str().unwrap().starts_with('['));
+        assert!(case["arguments"]["xs_1"].is_array(), "{case}");
+    }
+}
+
+#[test]
+fn test_a_value_without_json_is_recorded_as_its_printed_text() {
+    let cases = observed_cases(|tc| {
+        tc.draw_named("x", gs::integers::<u8>().map(|x| x / 2));
+        tc.draw_named("xs", gs::vecs(gs::just(1u8)).min_size(1).max_size(1));
+    });
+    for case in &cases {
+        assert!(
+            case["arguments"]["x_1"]
+                .as_str()
+                .unwrap()
+                .parse::<u8>()
+                .is_ok(),
+            "{case}"
+        );
+        assert_eq!(case["arguments"]["xs_1"], "[1]", "{case}");
     }
 }
 

@@ -1,6 +1,7 @@
 use super::{
     BoxedGenerator, BoxedPrintableGenerator, Generator, PrintableGenerator, label_from_name,
 };
+use crate::observability::ObservationJson;
 use crate::pretty::PrettyPrinter;
 use crate::test_case::TestCase;
 use std::cell::RefCell;
@@ -90,6 +91,10 @@ impl<T, B: Generator<T> + Send + Sync> Generator<T> for DeferredGenerator<B> {
 
     fn do_draw(&self, tc: &TestCase) -> T {
         self.get().do_draw(tc)
+    }
+
+    fn observation_json(&self, value: &T) -> Option<ObservationJson> {
+        self.get().observation_json(value)
     }
 }
 

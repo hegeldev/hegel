@@ -78,6 +78,80 @@ pub fn add_global_listener(listener: impl Fn(&str, u64) + Send + Sync + 'static)
     }
 }
 
+/// A drawn value as JSON, for the arguments of an observed test case: what
+/// [`Generator::observation_json`](crate::generators::Generator::observation_json)
+/// returns.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ObservationJson {
+    /// `null`.
+    Null,
+    /// `true` or `false`.
+    Bool(bool),
+    /// An integer. One of magnitude 2^63 or more is written as a float, as
+    /// the other Hegel frontends write it.
+    Integer(i128),
+    /// A float. NaN and the infinities, which JSON has no numbers for, are
+    /// written as the strings `"NaN"`, `"inf"` and `"-inf"`.
+    Float(f64),
+    /// A string.
+    String(String),
+    /// An array.
+    Array(Vec<ObservationJson>),
+    /// An object, its entries written in this order.
+    Object(Vec<(String, ObservationJson)>),
+}
+
+impl ObservationJson {
+    /// This value as the key of a JSON object: a string as itself, anything
+    /// else as its JSON text.
+    pub(crate) fn into_key(self) -> String {
+        match self {
+            ObservationJson::String(s) => s,
+            other => {
+                let mut key = String::new();
+                other.write_to(&mut key);
+                key
+            }
+        }
+    }
+
+    pub(crate) fn write_to(&self, out: &mut String) {
+        match self {
+            ObservationJson::Null => out.push_str("null"),
+            ObservationJson::Bool(b) => write!(out, "{b}").unwrap(),
+            ObservationJson::Integer(i) if (-(1i128 << 63) + 1..1i128 << 63).contains(i) => {
+                write!(out, "{i}").unwrap();
+            }
+            ObservationJson::Integer(i) => write!(out, "{:e}", *i as f64).unwrap(),
+            ObservationJson::Float(f) if f.is_finite() => write!(out, "{f:?}").unwrap(),
+            ObservationJson::Float(f) => push_json_string(out, &format!("{f:?}")),
+            ObservationJson::String(s) => push_json_string(out, s),
+            ObservationJson::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    item.write_to(out);
+                }
+                out.push(']');
+            }
+            ObservationJson::Object(entries) => {
+                out.push('{');
+                for (i, (key, value)) in entries.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    push_json_string(out, key);
+                    out.push(':');
+                    value.write_to(out);
+                }
+                out.push('}');
+            }
+        }
+    }
+}
+
 /// What the frontend contributes to one observed test case: each printed
 /// draw's representation and the time spent drawing it, gathered from
 /// every handle onto the case and sent once before it completes.
@@ -88,11 +162,12 @@ pub(crate) struct Observation {
 }
 
 /// One draw's contribution, under the key [`Observation::argument_key`]
-/// gave it: its time, and its representation once it has printed.
+/// gave it: its time, and its value once it has been drawn, as its
+/// generator's JSON or else as its printed representation.
 #[derive(Default)]
 struct Draw {
     seconds: f64,
-    representation: Option<String>,
+    representation: Option<ObservationJson>,
 }
 
 impl Observation {
@@ -123,7 +198,7 @@ impl Observation {
         self.draw(key).seconds += seconds;
     }
 
-    pub(crate) fn record(&mut self, key: &str, representation: String) {
+    pub(crate) fn record(&mut self, key: &str, representation: ObservationJson) {
         self.draw(key).representation = Some(representation);
     }
 
@@ -146,7 +221,7 @@ impl Observation {
             }
             push_json_string(&mut arguments, key);
             arguments.push(':');
-            push_json_string(&mut arguments, representation);
+            representation.write_to(&mut arguments);
         }
         arguments.push('}');
 
