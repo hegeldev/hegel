@@ -1,0 +1,538 @@
+(** Stateful property-based testing for Hegel. See [stateful.mli].
+    Sequential and concurrent runners have some common code that is
+    duplicated, but we have to keep them separate to prevent sequential
+    stateful tests needing synchronized state for no reason to satisfy
+    the OxCaml mode checker *)
+
+#ifdef OXCAML
+#define CONCURRENCY_PARAM ~(concurrency : _ Concurrency.t @ local)
+#define LOCAL(x) (x @ local)
+#define LOCAL_CTX ~(ctx @ local)
+#define NONTAIL [@nontail] (* concurrency is captured as local so the stack frame can't be erased *)
+#define MODE(m) @ m
+#define KIND(k) : k
+#define PORTABLE @@ portable
+#else
+#define CONCURRENCY_PARAM ~(concurrency : _ Concurrency.t)
+#define LOCAL(x) x
+#define LOCAL_CTX ~ctx
+#define NONTAIL
+#define MODE(m)
+#define KIND(k)
+#define PORTABLE
+#endif
+
+module Pool_gen = Generators.Int_pool
+module Concurrent_pool_gen = Generators.Int_pool_concurrent [@mode portable]
+
+module Pool = struct
+  type 'a t = 'a Pool_gen.t
+
+  let create ?(clone = Fun.id) tc = Pool_gen.create tc ~clone
+  let add = Pool_gen.add
+  let size = Pool_gen.size
+  let to_list = Pool_gen.to_list
+  let values_reusable t = Pool_gen.pool_values t ~consume:false
+  let values_consumed t = Pool_gen.pool_values t ~consume:true
+end
+
+module Concurrent_pool = struct
+#ifdef OXCAML
+  type ('a : value mod contended portable) t : value mod contended portable =
+    'a Concurrent_pool_gen.t
+
+#else
+  type 'a t = 'a Concurrent_pool_gen.t
+#endif
+
+  let create ?(clone = Fun.id) tc = Concurrent_pool_gen.create tc ~clone
+  let add = Concurrent_pool_gen.add
+  let size = Concurrent_pool_gen.size
+  let to_list = Concurrent_pool_gen.to_list
+  let values_reusable t = Concurrent_pool_gen.pool_values t ~consume:false
+  let values_consumed t = Concurrent_pool_gen.pool_values t ~consume:true
+end
+
+module Rule = struct
+  type 'state t =
+    { name : string
+    ; weight : float
+    ; step : Internal.test_case -> 'state -> unit
+    }
+
+  let create ~name ?(weight = 1.0) ~step () = { name; weight; step }
+  let name t = t.name
+  let weight t = t.weight
+end
+
+module Concurrent_rule = struct
+  type ('ctx, 'state) t KIND(value mod portable contended) =
+    { name : string
+    ; groups : string list
+    ; weight : float
+    ; step :
+        Internal.test_case
+        -> 'ctx MODE(local)
+        -> 'state MODE(contended)
+        -> unit
+      PORTABLE
+    }
+
+  let create ?(groups = [ "<anonymous>" ]) ?(weight = 1.0) ~name ~step () =
+    { name; groups; weight; step }
+  ;;
+
+  let name t = t.name
+  let groups t = t.groups
+  let weight t = t.weight
+end
+
+module Invariant = struct
+  type 'state t =
+    { name : string
+    ; inv : Internal.test_case -> 'state -> unit
+    ; always_check : bool
+    ; pause_faults : bool
+    }
+
+  let create ~name ~inv ?(always_check = false) ?(pause_faults = false) () =
+    { name; inv; always_check; pause_faults }
+  ;;
+
+  let name invariant = invariant.name
+  let always_check invariant = invariant.always_check
+  let pause_faults invariant = invariant.pause_faults
+end
+
+let run_rules tc ~state_machine ~worker_index LOCAL_CTX ~heading ~rule =
+  let rec loop LOCAL(ctx) rejected =
+    let started =
+      if Internal.test_case_wants_observation tc
+      then Some (Internal.non_gc_time ())
+      else None
+    in
+    match Internal.state_machine_next_rule_for_worker tc ~state_machine ~worker_index with
+    | None -> rejected
+    | Some rule_index ->
+      let name, body = rule rule_index in
+      let selection =
+        Option.map (fun start -> max 0. (Internal.non_gc_time () -. start)) started
+      in
+      if Internal.should_print tc then Internal.note tc (heading name);
+      (match
+         if Internal.should_print tc
+         then
+           Internal.with_block tc ~indent:2 (fun tc ->
+             Internal.state_machine_observe_step tc ~name ~selection (fun tc ->
+               body tc ctx)
+             NONTAIL)
+         else body tc ctx
+       with
+       | () -> loop ctx rejected
+       | exception Internal.Assume_rejected ->
+         Internal.state_machine_rule_rejected_for_worker tc ~state_machine ~worker_index;
+         Internal.note tc "Rule stopped early due to violated assumption.";
+         loop ctx true)
+  in
+  loop ctx false
+;;
+
+type rule_info =
+  { name : string
+  ; groups : string list
+  ; weight : float
+  }
+
+type invariant_info = Internal.invariant_info =
+  { name : string
+  ; always_check : bool
+  ; pause_faults : bool
+  }
+
+let unique_groups rules =
+  List.fold_left
+    (fun names group -> if List.mem group names then names else group :: names)
+    []
+    (List.concat_map (fun (rule : rule_info) -> rule.groups) rules)
+  |> List.rev
+;;
+
+let to_engine_rules rules names =
+  List.map
+    (fun (rule : rule_info) : Internal.rule_info ->
+      { name = rule.name
+      ; groups =
+          List.map
+            (fun group -> List.find_index (String.equal group) names |> Option.get)
+            rule.groups
+      ; weight = rule.weight
+      })
+    rules
+;;
+
+let to_inv_record invariants =
+  List.map
+    (fun (inv : _ Invariant.t) : invariant_info ->
+      { name = inv.name
+      ; always_check = inv.always_check
+      ; pause_faults = inv.pause_faults
+      })
+    invariants
+;;
+
+(* like List.iteri but takes a local closure *)
+let rec iteri_local LOCAL(f) i = function
+  | [] -> ()
+  | x :: rest ->
+    f i x;
+    iteri_local f (i + 1) rest
+;;
+
+let init_worker_tcs tc ~num_workers =
+  List.init num_workers (fun worker_index ->
+    let worker_tc = Internal.clone tc in
+    Internal.set_worker_index worker_tc worker_index;
+    worker_tc)
+;;
+
+let run_worker tc ~state_machine ~worker_index LOCAL_CTX ~rule =
+  (* returns if a rule was rejected or not, doesn't matter for concurrent *)
+  let (_ : bool) =
+    run_rules
+      tc
+      ~state_machine
+      ~worker_index
+      ~ctx
+      ~heading:(fun name -> Printf.sprintf "Rule: %s" name)
+      ~rule
+  in
+  ()
+;;
+
+let%template dispatch_round
+  (spawn_join_n :
+    (n:int
+     -> (f:('ctx MODE(local) -> int -> Concurrency.outcome) MODE(m)
+         -> Concurrency.outcome list MODE(c))
+        MODE(local))
+    MODE(local))
+  tc
+  ~num_workers
+  ~work
+  =
+  let cases = init_worker_tcs tc ~num_workers in
+  spawn_join_n ~n:num_workers ~f:(fun ctx worker_index ->
+    match work ctx ~worker_index (List.nth cases worker_index) with
+    | () -> None
+    | exception exn -> Some (exn, Printexc.get_raw_backtrace ()))
+[@@mode (m, c) = ((portable, contended), (nonportable, uncontended))]
+;;
+
+let reraise_worker_failure (outcomes : Concurrency.outcome list) =
+  let find predicate =
+    List.find_map
+      (function
+        | Some (exn, _) as failure when predicate exn -> failure
+        | _ -> None)
+      outcomes
+  in
+  let is_control_exception = function
+    | Internal.Usage_error _ | Internal.Internal_error _ -> true
+    | _ -> false
+  in
+  let is_overrun = function
+    | Internal.Stop_test -> true
+    | _ -> false
+  in
+  let is_invalid = function
+    | Internal.Assume_rejected -> true
+    | _ -> false
+  in
+  let is_test_failure = Fun.const true in
+  (* invalidated or exhausted rules can cause in other workers.
+     error precedence from greatest to least: usage/internal errors, overrun,
+     invalidation, actual test failure. within each category, first worker raises. *)
+  let failure =
+    List.find_map find [ is_control_exception; is_overrun; is_invalid; is_test_failure ]
+  in
+  Option.iter
+    (fun (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace)
+    failure
+;;
+
+let run_machine
+  tc
+  ~rules
+  ~invariants
+  ~LOCAL(check_invariant)
+  ~step_count
+  ~min_concurrency
+  ~max_concurrency
+  ~sexp_of_state
+  ~init
+  run_steps
+  =
+  let state_machine, num_workers =
+    Internal.new_state_machine_with_concurrency
+      tc
+      ~rules
+      ~invariants
+      ~step_count
+      ~min_concurrency
+      ~max_concurrency
+  in
+  let print_state () =
+    Option.iter
+      (fun sexp_of ->
+        Internal.print_line tc (fun () ->
+          [ Text "state = "; Value (Internal.run_printer sexp_of init) ]))
+      sexp_of_state
+  in
+  let check_invariants ~where ~sample =
+    iteri_local
+      (fun i (invariant : invariant_info) ->
+        if (not sample)
+           || Internal.state_machine_should_check_invariant
+                tc
+                ~state_machine
+                ~invariant_index:i
+        then (
+          if invariant.pause_faults then Internal.pause_faults tc;
+          match
+            if Internal.should_print tc
+            then
+              Internal.with_block tc ~indent:2 (fun tc ->
+                Internal.state_machine_observe_step
+                  tc
+                  ~name:invariant.name
+                  ~selection:None
+                  (fun tc -> check_invariant i tc)
+                NONTAIL)
+            else check_invariant i tc
+          with
+          | () -> if invariant.pause_faults then Internal.unpause_faults tc
+          | exception e ->
+            if invariant.pause_faults then Internal.unpause_faults tc;
+            Internal.note
+              tc
+              (Printf.sprintf "Invariant %s violated %s." invariant.name (where ()));
+            raise e))
+      0
+      invariants NONTAIL
+  in
+  (* Can't use Fun.protect because its body must be a global closure *)
+  let free () = Internal.state_machine_free tc ~state_machine in
+  let run_test () =
+    print_state ();
+    check_invariants ~where:(Fun.const "in the initial state") ~sample:false;
+    run_steps ~state_machine ~num_workers ~print_state ~check_invariants;
+    check_invariants ~where:(Fun.const "in the final state") ~sample:false
+  in
+  match run_test () with
+  | () -> free ()
+  | exception exn ->
+    free ();
+    raise exn
+;;
+
+let run_internal ~init ~rules ~invariants ?sexp_of_state ?(step_count = 50) tc =
+  let run_steps
+    ~state_machine
+    ~num_workers:_
+    ~print_state
+    ~LOCAL(check_invariants)
+    =
+    let rec loop LOCAL(check_invariants) steps_attempted =
+      Internal.start_span ~label:Generators.Private.Labels.stateful_rule tc;
+      match Internal.state_machine_next_group tc ~state_machine with
+      | None -> Internal.stop_span tc
+      | Some _ ->
+        let step = steps_attempted + 1 in
+        let rejected =
+          match
+            run_rules
+              tc
+              ~state_machine
+              ~worker_index:0
+              ~ctx:()
+              ~heading:(fun name -> Printf.sprintf "Step %d: %s" step name)
+              ~rule:(fun rule_index ->
+                let rule = List.nth rules rule_index in
+                rule.Rule.name, fun tc () -> rule.Rule.step tc init)
+          with
+          | rejected -> rejected
+          | exception e ->
+            Internal.stop_span tc;
+            raise e
+        in
+        Internal.stop_span ~discard:rejected tc;
+        print_state ();
+        check_invariants
+          ~where:(fun () -> Printf.sprintf "after step %d" step)
+          ~sample:true;
+        loop check_invariants step
+    in
+    loop check_invariants 0
+  in
+  run_machine
+    tc
+    ~rules:
+      (List.map
+         (fun (rule : _ Rule.t) : Internal.rule_info ->
+           { name = rule.name; groups = [ 0 ]; weight = rule.weight })
+         rules)
+    ~invariants:(to_inv_record invariants)
+    ~check_invariant:(fun i tc -> (List.nth invariants i).Invariant.inv tc init)
+    ~step_count
+    ~min_concurrency:1
+    ~max_concurrency:1
+    ~sexp_of_state
+    ~init
+    run_steps
+;;
+
+module type State_machine = sig
+  type state
+
+  val rules : state Rule.t list
+  val invariants : state Invariant.t list
+end
+
+let run
+  (type s)
+  ?step_count
+  ?sexp_of_state
+  tc
+  (module M : State_machine with type state = s)
+  ~(init : s)
+  =
+  run_internal ~init ~rules:M.rules ~invariants:M.invariants ?sexp_of_state ?step_count tc
+;;
+
+module type Concurrent_state_machine = sig
+  type ctx
+  type state
+
+  val rules : (ctx, state) Concurrent_rule.t list
+  val invariants : state Invariant.t list
+end
+
+let run_concurrent_core
+  ~init
+  ~rules
+  ~invariants
+  ~LOCAL(check_invariant)
+  ~LOCAL(run_round)
+  ?(min_concurrency = 1)
+  ?(max_concurrency = min_concurrency)
+  ?sexp_of_state
+  ?(step_count = 50)
+  tc
+  =
+  let group_names = unique_groups rules in
+  let run_steps
+    ~state_machine
+    ~num_workers
+    ~print_state
+    ~LOCAL(check_invariants)
+    =
+    (* Local closures are passed down rather than captured. *)
+    let rec loop
+      LOCAL(run_round)
+      LOCAL(check_invariants)
+      round
+      noted_level
+      =
+      match Internal.state_machine_next_group tc ~state_machine with
+      | None -> ()
+      | Some (group, level) ->
+        if Internal.should_print tc
+        then (
+          if noted_level <> level
+          then Internal.note tc (Printf.sprintf "Concurrency level: %d" level);
+          Internal.note
+            tc
+            (Printf.sprintf
+               "---------------- Round %d: group %S ----------------"
+               round
+               (List.nth group_names group)));
+        reraise_worker_failure (run_round ~state_machine ~num_workers);
+        print_state ();
+        check_invariants
+          ~where:(fun () -> Printf.sprintf "after round %d" round)
+          ~sample:true;
+        loop run_round check_invariants (round + 1) level
+    in
+    loop run_round check_invariants 1 (-1)
+  in
+  run_machine
+    tc
+    ~rules:(to_engine_rules rules group_names)
+    ~invariants
+    ~check_invariant
+    ~step_count
+    ~min_concurrency
+    ~max_concurrency
+    ~sexp_of_state
+    ~init
+    run_steps NONTAIL
+;;
+
+let run_concurrent_internal
+  ~init
+  ~rules
+  ~invariants
+  CONCURRENCY_PARAM
+  ?min_concurrency
+  ?max_concurrency
+  ?sexp_of_state
+  ?step_count
+  tc
+  =
+  Concurrency_internal.with_pool concurrency ~f:(fun spawn_join_n ->
+    run_concurrent_core
+      ~init
+      ~rules:
+        (List.map
+           (fun (rule : _ Concurrent_rule.t) : rule_info ->
+             { name = rule.name; groups = rule.groups; weight = rule.weight })
+           rules)
+      ~invariants:(to_inv_record invariants)
+      ~check_invariant:(fun i tc -> (List.nth invariants i).Invariant.inv tc init)
+      ~run_round:(fun ~state_machine ~num_workers ->
+        let work LOCAL(ctx) ~worker_index tc =
+          run_worker tc ~state_machine ~worker_index ~ctx ~rule:(fun rule_index ->
+            let rule = List.nth rules rule_index in
+            rule.Concurrent_rule.name, fun tc ctx -> rule.Concurrent_rule.step tc ctx init)
+        in
+        (dispatch_round [@mode portable]) spawn_join_n tc ~num_workers ~work)
+      ?min_concurrency
+      ?max_concurrency
+      ?sexp_of_state
+      ?step_count
+      tc NONTAIL)
+  NONTAIL
+;;
+
+let run_concurrent
+  (type c s)
+  ~concurrency
+  ?min_concurrency
+  ?max_concurrency
+  ?step_count
+  ?sexp_of_state
+  tc
+  (module M : Concurrent_state_machine with type ctx = c and type state = s)
+  ~(init : s)
+  =
+  run_concurrent_internal
+    ~init
+    ~rules:M.rules
+    ~invariants:M.invariants
+    ~concurrency
+    ?min_concurrency
+    ?max_concurrency
+    ?sexp_of_state
+    ?step_count
+    tc
+;;

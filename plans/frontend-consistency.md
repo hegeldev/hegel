@@ -27,7 +27,7 @@ Source: the cross-frontend review of 2026-10-24. The per-frontend inventories it
 ## libhegel
 
 - **L1. Engine-owned default sizes for text and binary.** Every frontend hard-codes `max_size = 100` (or `min_size + 100`) for text and binary when the user gives no maximum, while collections default to engine-unbounded. Let the frontend say "no maximum given" and have the engine apply the default. Keep it ABI-compatible, for example with a documented sentinel or a new constant in `hegel.h`. Frontends then pass the sentinel instead of 100.
-- **L2. Parse setting values from strings in the engine.** Rust's `#[hegel::main]` CLI (`frontends/rust/src/cli.rs`) and OCaml's `Hegel.main` (`frontends/ocaml/lib/cli.ml`) hand-write vocabularies for verbosity, health checks, backend, booleans and so on. The engine already parses these for `hegel.toml` and `HEGEL_*`. Add an ABI function that sets a setting from its key and string value, using the same parser and the same key names as `hegel.toml`, with the full `hegel_result_t` error contract. Then every engine setting is settable from a CLI.
+- **L2. Parse setting values from strings in the engine.** Rust's `#[hegel::main]` CLI (`frontends/rust/src/cli.rs`) and OCaml's `Hegel.main` (`frontends/ocaml/lib/runner/cli.ml`) hand-write vocabularies for verbosity, health checks, backend, booleans and so on. The engine already parses these for `hegel.toml` and `HEGEL_*`. Add an ABI function that sets a setting from its key and string value, using the same parser and the same key names as `hegel.toml`, with the full `hegel_result_t` error contract. Then every engine setting is settable from a CLI.
 - **L3. Publish the filter retry policy.** Every frontend hard-codes 3 attempts per filter before rejecting. Put the policy in `hegel.h`, for example `HEGEL_FILTER_ATTEMPTS`, so that frontends use the engine's number.
 - **L4. Move lark explicit-terminal splicing into the engine.** Rust (`frontends/rust/src/generators/lark.rs:160-262`) does marker splicing, size accounting and the 3-attempt retry with budget shrinking natively, around `hegel_grammar_placeholder` and `hegel_generate_grammar`. Every frontend that adds grammar support would have to duplicate it. Give the ABI what it needs so that a frontend supplies only the explicit terminals' values, through a callback or a draw-then-provide protocol consistent with the rest of the ABI.
 - **L5. Header and doc accuracy.** Fix `hegel.h` documentation found stale while doing L1–L4. Update the TypeScript `typescript-ffi` skill notes if the ABI grows.
@@ -159,7 +159,7 @@ Each frontend section below says which X items it still owes. Rust and Python al
 
 ## OCaml
 
-- **O1.** X3, the main item. OCaml calls the engine printer but only as a layout engine for s-expressions (`lib/internal.ml.in:444`, `render_sexp`), which causes several problems:
+- **O1.** X3, the main item. OCaml calls the engine printer but only as a layout engine for s-expressions (`lib/runner/internal.ml.in:444`, `render_sexp`), which causes several problems:
   - Values print as sexps, not OCaml syntax: lists as `(1 2 3)`, tuples as `(1 2)`, records as `((x 1) (y 2))`.
   - Strings are quoted inconsistently: `hello` prints bare but `"hello world"` is quoted.
   - `map`, `flat_map`, `just`, `sampled_from` and `composite` produce generators that can't be printed, so users need `with_printer`/`draw_silent`.
@@ -170,12 +170,12 @@ Each frontend section below says which X items it still owes. Rust and Python al
   - Generators that can always be drawn, falling back to an opaque placeholder such as `<abstr>` when there is no printer, for values that have no printer. Keep the existing printable/non-printable distinction and `with_printer` so that old code still compiles. Printable generators print through the engine printer in OCaml syntax, and sexp is used only where the user explicitly asked for it.
 
   Follow Rust's printing (`frontends/rust/src/pretty.rs` and its use) as the behavioural reference. This conflicts with the datetime branch; that's accepted. Keep the change easy to rebase, and note the conflict in RELEASE.md or the commit.
-- **O2.** X4: `lib/generators_core.ml.in:26-40` reimplements FNV-1a; use the bound ABI functions. Remove the client-side duplicate validation in `text`/`characters` (`lib/generators_primitives.ml.in:91-123, 177-204`) and let the engine validate.
-- **O3.** X2: no more blanket `Failure` (`lib/internal.ml.in:858-863`). Add the `unbounded_choices` setting, and make `Hegel.main` use it instead of suppressing `Test_cases_too_large`. X5: use every failure blob, not only the first.
+- **O2.** X4: `lib/generators/generators_core.ml.in:26-40` reimplements FNV-1a; use the bound ABI functions. Remove the client-side duplicate validation in `text`/`characters` (`lib/generators/generators_primitives.ml.in:91-123, 177-204`) and let the engine validate.
+- **O3.** X2: no more blanket `Failure` (`lib/runner/internal.ml.in:858-863`). Add the `unbounded_choices` setting, and make `Hegel.main` use it instead of suppressing `Test_cases_too_large`. X5: use every failure blob, not only the first.
 - **O4.** X6: explicit examples, and make worker/clone public. X7: `recursive` and `deferred`. The deriver should support recursive types once these exist.
 - **O5.** X10: uuids, big integers (if a dependency such as zarith is acceptable as an optional sublibrary; otherwise record that), 32-bit float width, sets, permutations, arrays, `unique_by`, `from_regex` alphabet, and tuples beyond 4.
 - **O6.** X12: `AGENTS.md` refers to `GAPS.md`, `plan.md` and `examples/workload.ml`, which don't exist. Fix the references.
-- **O7.** XL, including X8 and L2 for `Hegel.main` (`lib/cli.ml`).
+- **O7.** XL, including X8 and L2 for `Hegel.main` (`lib/runner/cli.ml`).
 
 ---
 

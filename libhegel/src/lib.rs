@@ -3871,6 +3871,15 @@ unsafe fn free_engine_buffer(data: *mut u8, len: usize) {
     drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(data, len)) });
 }
 
+/// Copy `s` into an engine-allocated buffer of exactly `s.len() + 1` bytes,
+/// NUL-terminated, for the caller to release with `free_engine_buffer`.
+fn nul_terminated_buffer(s: &str) -> *mut c_char {
+    let mut bytes = Vec::with_capacity(s.len() + 1);
+    bytes.extend_from_slice(s.as_bytes());
+    bytes.push(0);
+    Box::into_raw(bytes.into_boxed_slice()).cast::<c_char>()
+}
+
 /// Shared prologue/epilogue for the typed `hegel_generate_*` draws: clear
 /// the error channel, check the test-case handle, require a non-null out
 /// pointer (reporting "<fn_name>: out parameter is null"), run `draw`
@@ -5615,6 +5624,36 @@ pub unsafe extern "C" fn hegel_unpause_faults(
             HEGEL_E_INVALID_ARG
         }
     }
+}
+
+/// Tell [Antithesis](https://antithesis.com/) that setup is over, then
+/// wait for the fuzzing campaign to start. Call it once the system under
+/// test is up: everything before it runs once and is shared by every
+/// timeline, and everything after it (per-timeline setup and the test
+/// itself) runs afresh in each timeline.
+///
+/// Inside Antithesis this sends the setup complete event as the Antithesis
+/// SDKs do: through libvoidstar's `fuzz_json_data`, or, when that cannot
+/// be loaded, appended to `$ANTITHESIS_OUTPUT_DIR/sdk.jsonl`. On tenants
+/// running Antithesis 69 or later it then returns once the first
+/// Antithesis rollout starts, which marks the start of the fuzzing
+/// campaign. A
+/// later call, or one from a process started after the first rollout,
+/// returns at once. Release any runtime lock (Python's GIL, OCaml's domain
+/// lock) around it.
+///
+/// Outside Antithesis nothing happens. Without
+/// `/opt/antithesis/rollouts/new`, as on older tenants or under
+/// `snouty validate`, setup complete is reported and the call returns at
+/// once. A failure to report setup complete or to watch the rollouts
+/// directory is logged to stderr, and the call returns without waiting.
+///
+/// Always returns `HEGEL_OK`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hegel_antithesis_setup_complete(ctx: *mut HegelContext) -> hegel_result_t {
+    clear_last_error(ctx);
+    crate::antithesis::setup_complete();
+    HEGEL_OK
 }
 
 /// Release a state-machine handle from `hegel_new_state_machine`. Safe to
@@ -8703,9 +8742,7 @@ pub unsafe extern "C" fn hegel_printer_speculative_value(
     match rendered {
         Ok(s) => {
             let len = s.len();
-            let mut bytes = s.into_bytes();
-            bytes.push(0);
-            let data = Box::into_raw(bytes.into_boxed_slice()).cast::<c_char>();
+            let data = nul_terminated_buffer(&s);
             unsafe { *out_result = hegel_printer_value_result_t { data, len } };
             HEGEL_OK
         }
@@ -8835,10 +8872,7 @@ pub unsafe extern "C" fn hegel_printer_value(
     match handle.inner.lock().value() {
         Ok(s) => {
             let len = s.len();
-            let mut bytes = s.as_bytes().to_vec();
-            bytes.push(0);
-            let boxed = bytes.into_boxed_slice();
-            let data = Box::into_raw(boxed).cast::<c_char>();
+            let data = nul_terminated_buffer(s);
             unsafe { *out_result = hegel_printer_value_result_t { data, len } };
             HEGEL_OK
         }

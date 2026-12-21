@@ -1,0 +1,12 @@
+; test_concurrency.ml.in is cppo-preprocessed: the Concurrency.domains tests
+; exist only where Concurrency.domains does (not under OxCaml).
+
+(rule
+ (target test_concurrency.ml)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../../lib/cppo-flags}
+   -o
+   %{target}
+   %{dep:test_concurrency.ml.in})))

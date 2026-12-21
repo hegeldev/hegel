@@ -288,6 +288,9 @@ val settings_show_statistics : context -> settings -> bool -> unit
     leaves the default, [Some ""] disables it, [Some dir] uses [dir]. *)
 val settings_database : context -> settings -> string option -> unit
 
+(** [None] disables files, [Some ""] selects the default directory. *)
+val settings_observability : context -> settings -> string option -> unit
+
 (** [settings_database_key ctx s key] scopes stored/replayed examples; [None]
     clears it. *)
 val settings_database_key : context -> settings -> string option -> unit
@@ -312,6 +315,8 @@ val settings_test_location
 (** [settings_phases ctx s mask] enables exactly the phases in the bitmask. *)
 val settings_phases : context -> settings -> int -> unit
 
+val settings_observability_phases : context -> settings -> int -> unit
+
 (** [settings_suppress_health_check ctx s mask] disables the health checks in
     the bitmask. *)
 val settings_suppress_health_check : context -> settings -> int -> unit
@@ -330,7 +335,9 @@ val settings_get_verbosity : context -> settings -> verbosity
 val settings_get_seed : context -> settings -> int option
 val settings_get_derandomize : context -> settings -> bool
 val settings_get_database : context -> settings -> string option
+val settings_get_observability : context -> settings -> string option
 val settings_get_phases : context -> settings -> int
+val settings_get_observability_phases : context -> settings -> int
 val settings_get_suppress_health_check : context -> settings -> int
 val settings_get_report_multiple_failures : context -> settings -> bool
 val settings_get_stop_on_first_failure : context -> settings -> bool
@@ -405,6 +412,28 @@ val test_case_block : context -> test_case -> indent:int -> test_case
     derived blocks and clones inherit the attribution. *)
 val test_case_set_worker : context -> test_case -> worker_index:int -> unit
 
+(** Read once at case start. A true result requests the arguments and
+    metadata before {!mark_complete} and implies {!test_case_wants_output}. *)
+val test_case_wants_observation : context -> test_case -> bool
+
+val test_case_set_observation_data : context -> test_case -> string -> unit
+val test_case_set_observation_metadata : context -> test_case -> string -> unit
+
+(** Cumulative seconds spent in minor collections, major slices and finalizers
+    on the calling thread. The first call installs the runtime timing hooks.
+    [~start_case:true] clears any unmatched begin hook left by a raising
+    finalizer before taking the case's baseline. *)
+val gc_cumulative_time : ?start_case:bool -> unit -> float
+
+(** Monotonic time in seconds, paused during GC on the calling thread.
+    Only differences between readings on the same thread are meaningful. *)
+val non_gc_time : unit -> float
+
+(** Register for the duration of the thunk. The callback runs on the
+    producing thread after libhegel returns. With [all_threads], the caller
+    must supply a callback safe for concurrent use. *)
+val with_observer : all_threads:bool -> callback:(string -> unit) -> (unit -> 'a) -> 'a
+
 (** [test_case_wants_output ctx tc] reports whether libhegel uses what [tc]
     prints: a verbose run streams it, and a case stamped for capture keeps it
     for its failure report ({!failure_output}). Printing draws and notes and
@@ -413,7 +442,7 @@ val test_case_wants_output : context -> test_case -> bool
 
 (** [test_case_wants_detail ctx tc] reports whether libhegel uses the full
     diagnostic of [tc] if it fails: printed at debug verbosity, and kept for
-    the failure report of a case stamped for capture.
+    the failure report of a case stamped for capture and for observations.
     A failing [tc] must then pass a [detail] to {!mark_complete}; rendering a
     backtrace is wasted work when it is [false]. Implies
     {!test_case_wants_output}. *)

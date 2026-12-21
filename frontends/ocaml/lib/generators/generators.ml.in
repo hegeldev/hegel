@@ -1,0 +1,85 @@
+module Public = struct
+  include Generators_core
+  include Generators_primitives
+  include Generators_collections
+  include Generators_combinators
+  include Generators_functions
+  module Temporal = Generators_temporal
+  include Generators_temporal.Legacy
+end
+
+include Public
+
+#ifdef OXCAML
+(* The compiler fills these arguments at the caller, including through aliases
+   such as Hegel.draw. Forward explicitly so the core sees the original site. *)
+let draw ?label ~(loc : [%call_pos]) tc gen = Generators_core.draw ?label ~loc tc gen
+
+let draw_named ~label ~(loc : [%call_pos]) ~repeatable tc gen =
+  Generators_core.draw_named ~label ~loc ~repeatable tc gen
+;;
+
+#else
+let draw = Generators_core.draw
+let draw_named = Generators_core.draw_named
+#endif
+
+module Private = struct
+  module Labels = Generators_core.Labels
+  module Pool_table = Generators_core.Pool_table
+
+  let group = Generators_core.group
+  let label_of = Generators_core.label_of
+  let live_temporal_specs () = Atomic.get Generators_temporal.live_specs
+  let live_zone_sources () = Atomic.get Generators_temporal.Zone_source.live
+  let zone_loader_target = Generators_temporal.Zone_source.loader_target
+end
+
+#ifdef OXCAML
+#define MODE(m) @ m
+#else
+#define MODE(m)
+#endif
+
+module Ppx_internal = struct
+  type field = Sexplib0.Sexp.t * Yojson.Safe.t
+
+  let printed_field sexp_of value = render_sexp sexp_of Observed value
+
+  let field : type a p. (a, p) generator -> (a -> Sexp.t) -> a -> field =
+    fun gen sexp_of value ->
+    match gen with
+    | Printable { render; _ } -> render Observed value
+    | Unprintable _ -> printed_field sexp_of value
+  ;;
+
+  let list_field render values = render_list Observed render values
+  let tuple_field fields = list_field Fun.id fields
+  let option_field = render_observed_option
+
+  let%template with_record_printer
+    (sexp_of : ('a -> Sexp.t) MODE(m))
+    (fields : ('a -> (string * field) list) MODE(m))
+    (gen : ('a, unprintable) generator MODE(m))
+    : ('a, printable) generator MODE(m)
+    =
+    let render (type r) (output : r output) value : r =
+      match output with
+      | Sexp_only -> sexp_of value
+      | Observed ->
+        let entry (name, (sexp, json)) =
+          Sexp.List [ Sexp.Atom name; sexp ], (name, json)
+        in
+        let sexp, fields = render_entries entry (fields value) in
+        sexp, `Assoc fields
+    in
+    Printable { core = (core_of [@mode m]) gen; render }
+  [@@mode m = (nonportable, portable)]
+  ;;
+
+  module Labels = Generators_core.Labels
+
+  let%template composite_with_label = (Generators_core.composite_with_label [@mode m])
+  [@@mode m = (nonportable, portable)]
+  ;;
+end

@@ -31,7 +31,7 @@ Add the dependency with Maven:
 <dependency>
   <groupId>dev.hegel</groupId>
   <artifactId>hegel</artifactId> <!-- or "hegel-jna" for Java 17-21 -->
-  <version>0.16.2</version>
+  <version>0.16.3</version>
   <scope>test</scope>
 </dependency>
 ```
@@ -39,13 +39,13 @@ Add the dependency with Maven:
 or with Gradle:
 
 ```kotlin
-testImplementation("dev.hegel:hegel:0.16.2") // or "dev.hegel:hegel-jna:0.16.2"
+testImplementation("dev.hegel:hegel:0.16.3") // or "dev.hegel:hegel-jna:0.16.3"
 ```
 
 Depend on exactly one of the two — they contain the same classes and differ only in how they call
-the native engine. The engine is bundled in both jars for Linux (x86-64 and arm64), macOS (Apple
-Silicon), and Windows (x86-64 and arm64). Both pull in a third, small artifact,
-`dev.hegel:hegel-lowlevel`, which holds the binding contract; you never need to depend on it
+the native engine. Both pull in `dev.hegel:hegel-natives`, which bundles the engine for Linux
+(x86-64 and arm64), macOS (Apple Silicon), and Windows (x86-64 and arm64), and a small artifact,
+`dev.hegel:hegel-lowlevel`, which holds the binding contract; you never need to depend on either
 directly unless you are [binding Hegel yourself](#binding-hegel-yourself).
 
 Because Hegel calls native code, pass `--enable-native-access=ALL-UNNAMED` to silence the JVM's
@@ -277,6 +277,7 @@ audiences that do not want the Java frontend:
   registered the same way.
 - **Building a frontend from scratch** — depend on `hegel-lowlevel` plus one binding, call
   `Libhegel.load()` to get the engine, and drive the run loop and per-case primitives yourself.
-  `Abi` holds the constants; `LibraryLoader` resolves the shared library.
+  `Abi` holds the constants; `LibraryLoader` resolves the shared library, which the binding's
+  `dev.hegel:hegel-natives` dependency bundles.
 
 The package is experimental: new engine functions become new `Libhegel` methods.

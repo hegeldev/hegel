@@ -22,6 +22,8 @@ let map_constr_arg_types f = function
     Pcstr_record (List.map (fun ld -> { ld with pld_type = f ld.pld_type }) labels)
 ;;
 
+let sexp_of_core_type ct = Ppx_sexp_conv_expander.Sexp_of.core_type ct ~stackify:false
+
 let sexp_of_str_type_decl ~loc ~path decls =
   Ppx_sexp_conv_expander.Sexp_of.str_type_decl
     ~loc

@@ -297,6 +297,7 @@
 #![forbid(future_incompatible)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+pub mod antithesis;
 #[doc(hidden)]
 pub mod backend;
 pub(crate) mod cli;

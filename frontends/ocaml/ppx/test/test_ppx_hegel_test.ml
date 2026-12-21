@@ -127,6 +127,31 @@ let test_failing_reraises () =
     Alcotest.(check string) "original failure" "deliberate failure" msg
 ;;
 
+let%hegel_test named_draws (tc : Hegel.test_case) =
+  let named = Hegel.draw tc (Hegel.integers ()) in
+  let silent = Hegel.draw_silent tc (Hegel.booleans ()) in
+  let draw_silent_2 = Hegel.draw tc (Hegel.booleans ()) in
+  ignore ((named, silent, draw_silent_2) : int * bool * bool);
+  ignore (Hegel.draw_silent tc (Hegel.just ()) : unit);
+  ignore (Hegel.draw_silent tc (Hegel.just ()) : unit)
+[@@settings { (Hegel.Settings.create ~test_cases:3 ~seed:0 ()) with database = Disabled }]
+;;
+
+let test_observed_bindings () =
+  let cases = ref [] in
+  Hegel.observe
+    ~f:(function
+      | Test_case c -> cases := c :: !cases
+      | Info _ -> ())
+    named_draws;
+  Alcotest.(check int) "observed cases" 3 (List.length !cases);
+  List.iter !cases ~f:(fun (c : Hegel.Observation.test_case) ->
+    Alcotest.(check (list string))
+      "PPX names and silent draw collisions"
+      [ "draw_silent"; "draw_silent_2"; "draw_silent_3"; "named"; "silent" ]
+      (List.sort (List.map c.arguments ~f:fst) ~compare:String.compare))
+;;
+
 let invariant_checks = ref 0
 
 module%hegel_state_machine Counter = struct
@@ -259,6 +284,7 @@ let () =
             "passing test writes sdk.jsonl"
             `Quick
             test_passing_writes_sdk_jsonl
+        ; Alcotest.test_case "observed bindings" `Quick test_observed_bindings
         ; Alcotest.test_case "failing test re-raises" `Quick test_failing_reraises
         ; Alcotest.test_case "let%hegel_main" `Quick test_main_reports
         ; Alcotest.test_case

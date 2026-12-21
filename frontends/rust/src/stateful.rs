@@ -163,6 +163,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{LazyLock, Mutex, mpsc};
+use std::time::Instant;
 
 /// The label of the span around each round of rule invocations, grouping
 /// every draw the round makes so the shrinker can delete a whole step at
@@ -337,10 +338,7 @@ fn finish_filtered<T>(
     }
     match outcome {
         Ok(Some(value)) => value,
-        Ok(None) => {
-            tc.assume(false);
-            unreachable!()
-        }
+        Ok(None) => tc.reject_internal(),
         Err(rc) => raise_for_rc(rc),
     }
 }
@@ -422,7 +420,9 @@ impl<'a, T> Generator<&'a T> for ValuesReusable<'a, T> {
     }
 
     fn do_draw(&self, tc: &TestCase) -> &'a T {
-        tc.assume(!self.values.is_empty());
+        if self.values.is_empty() {
+            tc.reject_internal();
+        }
         let variable_id = pool_generate(tc, self.pool, false);
         self.values.get(&variable_id).unwrap()
     }
@@ -453,7 +453,9 @@ impl<T> Generator<T> for ValuesConsumed<'_, T> {
     }
 
     fn do_draw(&self, tc: &TestCase) -> T {
-        tc.assume(!self.values.borrow().is_empty());
+        if self.values.borrow().is_empty() {
+            tc.reject_internal();
+        }
         let variable_id = pool_generate(tc, self.pool, true);
         self.values.borrow_mut().remove(&variable_id).unwrap()
     }
@@ -739,37 +741,14 @@ fn note_panic_trailer(tc: &TestCase, e: &(dyn std::any::Any + Send), trailer: &s
     }
 }
 
-/// Fault injection paused on a test case for the guard's lifetime
-/// (`hegel_pause_faults` on creation, `hegel_unpause_faults` on drop), so
-/// an invariant body that unwinds still unpauses. An engine error from
-/// either call surfaces through [`raise_for_rc`]; from the drop of an
-/// already unwinding invariant that aborts the process, which is acceptable
-/// for an error the engine only reports for a dead handle.
-struct FaultsPaused<'a> {
-    tc: &'a TestCase,
-}
-
-impl<'a> FaultsPaused<'a> {
-    fn new(tc: &'a TestCase) -> Self {
-        tc.with_ctc(|ctc| ctc.pause_faults())
-            .unwrap_or_else(|rc| raise_for_rc(rc));
-        FaultsPaused { tc }
-    }
-}
-
-impl Drop for FaultsPaused<'_> {
-    fn drop(&mut self) {
-        self.tc
-            .with_ctc(|ctc| ctc.unpause_faults())
-            .unwrap_or_else(|rc| raise_for_rc(rc));
-    }
-}
-
 /// Run an invariant body, with fault injection paused around it when the
 /// invariant asks for that (see [`Invariant::pause_faults`]).
 fn apply_invariant(tc: &TestCase, pause_faults: bool, body: impl FnOnce()) {
-    let _paused = pause_faults.then(|| FaultsPaused::new(tc));
-    body();
+    if pause_faults {
+        crate::antithesis::with_faults_paused(tc, |_| body());
+    } else {
+        body();
+    }
 }
 
 /// Run invariants at a join point. With a machine, each invariant runs only
@@ -789,7 +768,7 @@ fn check_invariants<M: StateMachine>(
                 continue;
             }
         }
-        let inv_tc = tc.child(2); // nocov
+        let (inv_tc, _timer) = tc.step_child("invariant", &invariant.name, None); // nocov
         let body = || apply_invariant(tc, invariant.pause_faults, || (invariant.apply)(m, inv_tc));
         if let Err(e) = catch_unwind(AssertUnwindSafe(body)) {
             note_panic_trailer(
@@ -1148,7 +1127,12 @@ fn run_sequential<M: StateMachine>(mut m: M, tc: TestCase, step_count: i64) {
         // that is engine policy, not protocol: pull rules until the join
         // point.
         let mut round_rejected = false;
-        while let Some(rule_index) = machine_next_rule(&tc, &machine, 0) {
+        loop {
+            let selecting = Instant::now();
+            let Some(rule_index) = machine_next_rule(&tc, &machine, 0) else {
+                break;
+            };
+            let selection_seconds = selecting.elapsed().as_secs_f64();
             hegel_internal_assert!(
                 (0..rules.len() as i64).contains(&rule_index),
                 "state_machine_next_rule returned out-of-range rule index {rule_index}"
@@ -1156,9 +1140,10 @@ fn run_sequential<M: StateMachine>(mut m: M, tc: TestCase, step_count: i64) {
             let rule = &rules[rule_index as usize];
             tc.note(&format!("Step {}: {} {{", steps_attempted + 1, rule.name));
 
-            let rule_tc = tc.child(2);
+            let (rule_tc, timer) = tc.step_child("rule", &rule.name, Some(selection_seconds));
             let thunk = || (rule.apply)(&mut m, rule_tc);
             let result = catch_unwind(AssertUnwindSafe(thunk));
+            drop(timer);
 
             steps_attempted += 1;
             match result {
@@ -1342,7 +1327,7 @@ fn check_concurrent_invariants<M: ConcurrentStateMachine + ?Sized>(
                 continue;
             }
         }
-        let inv_tc = tc.child(2);
+        let (inv_tc, _timer) = tc.step_child("invariant", &invariant.name, None);
         let body = || apply_invariant(tc, invariant.pause_faults, || (invariant.apply)(m, inv_tc));
         if let Err(e) = catch_unwind(AssertUnwindSafe(body)) {
             note_panic_trailer(
@@ -1418,6 +1403,7 @@ fn run_worker_round<M: ConcurrentStateMachine + ?Sized>(
     machine: &StateMachineHandle,
 ) -> WorkerEvent {
     loop {
+        let selecting = Instant::now();
         let next = catch_unwind(AssertUnwindSafe(|| {
             let next = machine_next_rule(tc, machine, worker as i64);
             if let Some(rule_index) = next {
@@ -1434,10 +1420,12 @@ fn run_worker_round<M: ConcurrentStateMachine + ?Sized>(
             Err(e) => return classify_worker_unwind(e),
         };
 
+        let selection_seconds = selecting.elapsed().as_secs_f64();
         let rule = &rules[rule_index as usize];
         tc.note(&format!("Rule: {} {{", rule.name));
-        let rule_tc = tc.child(2);
+        let (rule_tc, timer) = tc.step_child("rule", &rule.name, Some(selection_seconds));
         let result = catch_unwind(AssertUnwindSafe(|| (rule.apply)(m, rule_tc)));
+        drop(timer);
         match result {
             Ok(()) => tc.note("}"),
             Err(e) => match classify_worker_unwind(e) {
@@ -1696,7 +1684,7 @@ fn resolve_round(events: Vec<WorkerEvent>, tc: &TestCase) {
         if saw_overrun {
             raise_control(StopTest);
         }
-        raise_control(AssumeFailed);
+        raise_control(AssumeFailed { location: None });
     }
     if !panics.is_empty() {
         note_dropped(&panics[1..]);

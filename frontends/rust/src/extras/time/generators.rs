@@ -490,10 +490,10 @@ impl Generator<OffsetDateTime> for OffsetDateTimeGenerator {
             temporal::UtcOffset::Known(seconds) => UtcOffset::from_whole_seconds(seconds).unwrap(),
             temporal::UtcOffset::Unknown => UtcOffset::UTC,
         };
-        let civil = time_datetime(z.civil).unwrap_or_else(|| tc.reject());
+        let civil = time_datetime(z.civil).unwrap_or_else(|| tc.reject_internal());
         let dt = OffsetDateTime::new_in_offset(civil.date(), civil.time(), offset);
         if dt.checked_to_offset(UtcOffset::UTC).is_none() {
-            tc.reject();
+            tc.reject_internal();
         }
         dt
     }

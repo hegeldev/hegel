@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.1 - 2026-12-19
+
+This release updates the bundled libhegel engine to 0.53.8.
+
+## 0.6.0 - 2026-12-18
+
+This patch fixes a bug where `gs.deferred` could call a self-referential
+definition repeatedly until it hit Python's recursion limit.
+
+This release changes the Python `observability` setting to treat strings and
+path objects as literal directories. Use `True` for `.hegel/observed/` and
+`False` to disable file output. For example, replace `observability="disabled"`
+with `observability=False` to avoid writing files to `./disabled/`. An empty
+string now selects the working directory.
+
+`Settings.observability` now reports `False` for disabled file output and
+`True` for the default directory. Passing `None` still disables file output.
+
 ## 0.5.9 - 2026-12-15
 
 This release updates the bundled libhegel engine to 0.53.7.

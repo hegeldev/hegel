@@ -31,6 +31,24 @@ let with_tempdir ~prefix ~f =
     ~f:(fun () -> f dir)
 ;;
 
+let rec remove_tree path =
+  if Stdlib.Sys.is_directory path
+  then (
+    Stdlib.Sys.readdir path
+    |> Array.iter ~f:(fun name -> remove_tree (Filename.concat path name));
+    Unix.rmdir path)
+  else Stdlib.Sys.remove path
+;;
+
+(* A tree under a fresh tempdir, removed (recursively, unlike
+   [with_tempdir]'s flat cleanup) on exit. *)
+let with_temp_tree ~prefix ~f =
+  with_tempdir ~prefix ~f:(fun dir ->
+    let root = Filename.concat dir "root" in
+    Unix.mkdir_p root;
+    Exn.protect ~finally:(fun () -> remove_tree root) ~f:(fun () -> f root))
+;;
+
 let expect_usage_error gen substring =
   match
     Hegel.run_hegel_test ~settings:(Hegel.Settings.create ~test_cases:20 ()) (fun tc ->
@@ -84,4 +102,21 @@ let parallel_concurrency : unit Hegel.Concurrency.t =
 let sequential_concurrency : unit Hegel.Concurrency.t =
   Hegel.Concurrency.create ~spawn_join_n:(fun ~n ~f ->
     Stdlib.List.init n (fun i -> f () i))
+;;
+
+let with_captured_stderr f =
+  with_tempdir ~prefix:"hegel-stderr" ~f:(fun dir ->
+    let path = Filename.concat dir "stderr.txt" in
+    let saved = Caml_unix.dup Caml_unix.stderr in
+    let fd = Caml_unix.openfile path [ Caml_unix.O_WRONLY; Caml_unix.O_CREAT ] 0o600 in
+    Out_channel.flush Out_channel.stderr;
+    Caml_unix.dup2 fd Caml_unix.stderr;
+    Caml_unix.close fd;
+    Fun.protect
+      ~finally:(fun () ->
+        Out_channel.flush Out_channel.stderr;
+        Caml_unix.dup2 saved Caml_unix.stderr;
+        Caml_unix.close saved)
+      f;
+    In_channel.read_all path)
 ;;

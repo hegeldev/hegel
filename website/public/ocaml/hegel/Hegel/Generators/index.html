@@ -101,6 +101,7 @@
     in
     assert (List.length m &lt;= 5)
   ;;</code></pre></div></div><div class="odoc-spec"><div class="spec value anchored" id="val-make_hash_tables"><a href="#val-make_hash_tables" class="anchor"></a><code><span><span class="keyword">val</span> make_hash_tables : 
+  <span><span class="optlabel">?to_pairs</span>:<span>(<span><span class="type-var">'t</span> <span class="arrow">&#45;&gt;</span></span> <span><span>(<span class="type-var">'a</span> * <span class="type-var">'b</span>)</span> list</span>)</span> <span class="arrow">&#45;&gt;</span></span>
   <span><span class="label">of_pairs</span>:<span>(<span><span><span>(<span class="type-var">'a</span> * <span class="type-var">'b</span>)</span> list</span> <span class="arrow">&#45;&gt;</span></span> <span class="type-var">'t</span>)</span> <span class="arrow">&#45;&gt;</span></span>
   <span><span class="label">sexp_of_t</span>:
     <span>(<span><span>(<span><span class="type-var">'a</span> <span class="arrow">&#45;&gt;</span></span> <span class="xref-unresolved">Sexplib0</span>.Sexp.t)</span> <span class="arrow">&#45;&gt;</span></span>
@@ -112,7 +113,7 @@
   <span><span class="optlabel">?min_size</span>:int <span class="arrow">&#45;&gt;</span></span>
   <span><span class="optlabel">?max_size</span>:int <span class="arrow">&#45;&gt;</span></span>
   <span>unit <span class="arrow">&#45;&gt;</span></span>
-  <span><span>(<span class="type-var">'t</span>, <a href="#type-printable">printable</a>)</span> <a href="#type-generator">generator</a></span></span></code></div><div class="spec-doc"><p><code>make_hash_tables ~of_pairs ~sexp_of_t keys values ?min_size ?max_size ()</code> builds a hash-table generator over any table type <code>'t</code>.</p></div></div><div class="odoc-spec"><div class="spec value anchored" id="val-hash_tables"><a href="#val-hash_tables" class="anchor"></a><code><span><span class="keyword">val</span> hash_tables : 
+  <span><span>(<span class="type-var">'t</span>, <a href="#type-printable">printable</a>)</span> <a href="#type-generator">generator</a></span></span></code></div><div class="spec-doc"><p><code>make_hash_tables ?to_pairs ~of_pairs ~sexp_of_t keys values ?min_size ?max_size ()</code> builds a generator for tables of type <code>'t</code>. <code>of_pairs</code> builds a table from the generated entries.</p><p>By default, observations derive the argument from <code>sexp_of_t</code>. Supply <code>to_pairs</code> to record a JSON object with typed values. Observed draws then print the list of pairs in the order returned by <code>to_pairs</code>. Use the same order as <code>sexp_of_t</code> for consistent output.</p></div></div><div class="odoc-spec"><div class="spec value anchored" id="val-hash_tables"><a href="#val-hash_tables" class="anchor"></a><code><span><span class="keyword">val</span> hash_tables : 
   <span><span><span>(<span class="type-var">'a</span>, <a href="#type-printable">printable</a>)</span> <a href="#type-generator">generator</a></span> <span class="arrow">&#45;&gt;</span></span>
   <span><span><span>(<span class="type-var">'b</span>, <a href="#type-printable">printable</a>)</span> <a href="#type-generator">generator</a></span> <span class="arrow">&#45;&gt;</span></span>
   <span><span class="optlabel">?min_size</span>:int <span class="arrow">&#45;&gt;</span></span>

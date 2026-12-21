@@ -1,3 +1,5 @@
+(include_subdirs no)
+
 ; The optional Core companion library
 ; Core-typed generators.
 

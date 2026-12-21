@@ -83,7 +83,7 @@ fn resolve_round_unwind(events: Vec<WorkerEvent>, tc: &TestCase) -> Box<dyn std:
 #[test]
 fn note_panic_trailer_notes_real_panics_and_skips_control_unwinds() {
     let (_run, tc, lines) = capturing_test_case();
-    let assume: Box<dyn std::any::Any + Send> = Box::new(AssumeFailed);
+    let assume: Box<dyn std::any::Any + Send> = Box::new(AssumeFailed { location: None });
     let stop: Box<dyn std::any::Any + Send> = Box::new(StopTest);
     note_panic_trailer(&tc, assume.as_ref(), "unwanted");
     note_panic_trailer(&tc, stop.as_ref(), "unwanted");
@@ -187,7 +187,7 @@ fn resolve_round_treats_a_dead_worker_as_an_internal_error() {
 #[test]
 fn classify_worker_unwind_maps_every_payload() {
     assert!(matches!(
-        classify_worker_unwind(Box::new(AssumeFailed)),
+        classify_worker_unwind(Box::new(AssumeFailed { location: None })),
         WorkerEvent::Invalid
     ));
     assert!(matches!(

@@ -2,7 +2,7 @@
 
 (name hegel)
 
-(version 0.28.3)
+(version 0.29.0)
 
 (generate_opam_files true)
 
@@ -30,6 +30,7 @@
   (cppo :build)
   (ocaml
    (>= 5.1))
+  (yojson (>= 2.0))
   (sexplib0
    (>= v0.17))
   (ctypes

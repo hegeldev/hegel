@@ -58,7 +58,9 @@ class Component:
     the version it replaces to the new one.
 
     A `weekly` component (the OCaml frontend, whose every release is a pull
-    request a maintainer of opam-repository reviews) is not released by a
+    request a maintainer of opam-repository reviews, and the Java frontend,
+    because Maven Central limits how many releases and bytes an organization
+    publishes in a month) is not released by a
     push to main: its release files stay on main until the weekly run
     (`release --weekly`) folds them into one release. A libhegel release
     leaves it an `engine_bump_file` instead of patch-bumping it.
@@ -205,10 +207,11 @@ JAVA = Component(
     manifests=(
         "frontends/java/pom.xml",
         "frontends/java/hegel-lowlevel/pom.xml",
+        "frontends/java/hegel-natives/pom.xml",
         "frontends/java/hegel/pom.xml",
         "frontends/java/hegel-jna/pom.xml",
     ),
-    crates=("hegel-parent", "hegel-lowlevel", "hegel", "hegel-jna"),
+    crates=("hegel-parent", "hegel-lowlevel", "hegel-natives", "hegel", "hegel-jna"),
     source_dirs=(
         "frontends/java/shared/src/main/",
         "frontends/java/hegel-lowlevel/src/main/",
@@ -216,11 +219,13 @@ JAVA = Component(
         "frontends/java/hegel-jna/src/main/",
         "frontends/java/pom.xml",
         "frontends/java/hegel-lowlevel/pom.xml",
+        "frontends/java/hegel-natives/pom.xml",
         "frontends/java/hegel/pom.xml",
         "frontends/java/hegel-jna/pom.xml",
     ),
     engine_bump_entry="This release updates the bundled libhegel engine to {version}.",
     install_docs=("frontends/java/README.md",),
+    weekly=True,
 )
 # The C# frontend's version is the <Version> of Directory.Build.props, which
 # every project in the solution inherits: the `Hegel` package and the

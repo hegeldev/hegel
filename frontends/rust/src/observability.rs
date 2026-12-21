@@ -63,10 +63,14 @@
 //! hegel warns once and records `"isolation": "shared"`. A process that
 //! crashes keeps the records and the profile up to its last checkpoint.
 
+use crate::control::hegel_internal_error;
 use crate::ffi::{CTestCase, ListenerHandle};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 use std::marker::PhantomData;
+use std::panic::Location;
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A registered thread-local listener, removed when dropped. Returned by
 /// [`add_listener`].
@@ -109,16 +113,111 @@ pub fn add_global_listener(listener: impl Fn(&str, u64) + Send + Sync + 'static)
     }
 }
 
-/// What the frontend contributes to one observed test case: each printed
-/// draw's representation and the time spent drawing it, gathered from
-/// every handle onto the case and sent once before it completes.
+/// A drawn value as JSON, for the arguments of an observed test case: what
+/// [`Generator::observation_json`](crate::generators::Generator::observation_json)
+/// returns.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ObservationJson {
+    /// `null`.
+    Null,
+    /// `true` or `false`.
+    Bool(bool),
+    /// An integer. One of magnitude 2^63 or more is written as a float, as
+    /// the other Hegel frontends write it.
+    Integer(i128),
+    /// A float. NaN and the infinities, which JSON has no numbers for, are
+    /// written as the strings `"NaN"`, `"inf"` and `"-inf"`.
+    Float(f64),
+    /// A string.
+    String(String),
+    /// An array.
+    Array(Vec<ObservationJson>),
+    /// An object, its entries written in this order.
+    Object(Vec<(String, ObservationJson)>),
+}
+
+impl ObservationJson {
+    /// This value as the key of a JSON object: a string as itself, anything
+    /// else as its JSON text.
+    pub(crate) fn into_key(self) -> String {
+        match self {
+            ObservationJson::String(s) => s,
+            other => {
+                let mut key = String::new();
+                other.write_to(&mut key);
+                key
+            }
+        }
+    }
+
+    pub(crate) fn write_to(&self, out: &mut String) {
+        match self {
+            ObservationJson::Null => out.push_str("null"),
+            ObservationJson::Bool(b) => write!(out, "{b}").unwrap(),
+            ObservationJson::Integer(i) if (-(1i128 << 63) + 1..1i128 << 63).contains(i) => {
+                write!(out, "{i}").unwrap();
+            }
+            ObservationJson::Integer(i) => write!(out, "{:e}", *i as f64).unwrap(),
+            ObservationJson::Float(f) if f.is_finite() => write!(out, "{f:?}").unwrap(),
+            ObservationJson::Float(f) => push_json_string(out, &format!("{f:?}")),
+            ObservationJson::String(s) => push_json_string(out, s),
+            ObservationJson::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    item.write_to(out);
+                }
+                out.push(']');
+            }
+            ObservationJson::Object(entries) => {
+                out.push('{');
+                for (i, (key, value)) in entries.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    push_json_string(out, key);
+                    out.push(':');
+                    value.write_to(out);
+                }
+                out.push('}');
+            }
+        }
+    }
+}
+
+/// What the frontend contributes to one observed test case: each draw's
+/// value and the time spent drawing it, the time each stateful step spent,
+/// and how each `assume` and `reject` call site went, gathered from every
+/// handle onto the case and sent once before it completes.
 #[derive(Default)]
 pub(crate) struct Observation {
-    arguments: BTreeMap<String, String>,
-    timing: BTreeMap<String, f64>,
+    draws: BTreeMap<String, Draw>,
     counts: HashMap<String, usize>,
-    keys: HashSet<String>,
+    timing: BTreeMap<String, f64>,
+    predicates: HashMap<Predicate, PredicateCounts>,
     coverage: Option<String>,
+}
+
+/// One draw's contribution, under the key [`Observation::argument_key`]
+/// gave it: its time unless a stateful rule claimed it, and its value once
+/// it has been drawn, as its generator's JSON or else as its printed
+/// representation.
+#[derive(Default)]
+struct Draw {
+    seconds: Option<f64>,
+    representation: Option<ObservationJson>,
+}
+
+/// An `assume` or `reject` call site: the method's name and where it was
+/// called.
+type Predicate = (&'static str, &'static Location<'static>);
+
+#[derive(Default)]
+struct PredicateCounts {
+    satisfied: u64,
+    unsatisfied: u64,
 }
 
 impl Observation {
@@ -131,17 +230,52 @@ impl Observation {
         } else {
             format!("generate:{name}_{suffix}")
         };
-        while self.keys.contains(&key) {
+        while self.draws.contains_key(&key) {
             suffix += 1;
             key = format!("generate:{name}_{suffix}");
         }
-        self.counts.insert(name.to_string(), suffix);
-        self.keys.insert(key.clone());
+        match self.counts.get_mut(name) {
+            Some(count) => *count = suffix,
+            None => {
+                self.counts.insert(name.to_string(), suffix);
+            }
+        }
+        self.draws.insert(key.clone(), Draw::default());
         key
     }
 
+    /// Add `seconds` to the timing entry `key`: a draw's key, or a key of
+    /// its own such as a stateful rule's.
     pub(crate) fn add_time(&mut self, key: &str, seconds: f64) {
-        *self.timing.entry(key.to_string()).or_insert(0.0) += seconds;
+        match self.draws.get_mut(key) {
+            Some(draw) => *draw.seconds.get_or_insert(0.0) += seconds,
+            None => *self.timing.entry(key.to_string()).or_insert(0.0) += seconds,
+        }
+    }
+
+    /// Count one evaluation of the `method` call at `location`.
+    pub(crate) fn record_predicate(
+        &mut self,
+        method: &'static str,
+        location: &'static Location<'static>,
+        satisfied: bool,
+    ) {
+        let counts = self.predicates.entry((method, location)).or_default();
+        if satisfied {
+            counts.satisfied += 1;
+        } else {
+            counts.unsatisfied += 1;
+        }
+    }
+
+    pub(crate) fn record(&mut self, key: &str, representation: ObservationJson) {
+        self.draw(key).representation = Some(representation);
+    }
+
+    fn draw(&mut self, key: &str) -> &mut Draw {
+        self.draws
+            .get_mut(key)
+            .unwrap_or_else(|| hegel_internal_error!("no observed draw has the key {key:?}"))
     }
 
     #[cfg(feature = "coverage")]
@@ -149,37 +283,64 @@ impl Observation {
         self.coverage = Some(coverage);
     }
 
-    pub(crate) fn record(&mut self, key: String, representation: String) {
-        self.arguments.insert(key, representation);
-    }
-
     /// Hand the collected data to the engine for `tc`'s observation.
-    pub(crate) fn submit(&self, tc: &CTestCase) {
+    /// `rejection` is `Some` when the case was rejected, holding where the
+    /// assumption failed when that is known.
+    pub(crate) fn submit(
+        &self,
+        tc: &CTestCase,
+        rejection: Option<Option<&'static Location<'static>>>,
+    ) {
         let mut arguments = String::from("{");
-        for (i, (key, representation)) in self.arguments.iter().enumerate() {
+        let printed = self
+            .draws
+            .iter()
+            .filter_map(|(key, draw)| Some((key, draw.representation.as_ref()?)));
+        for (i, (key, representation)) in printed.enumerate() {
             if i > 0 {
                 arguments.push(',');
             }
             push_json_string(&mut arguments, key);
             arguments.push(':');
-            push_json_string(&mut arguments, representation);
+            representation.write_to(&mut arguments);
         }
         arguments.push('}');
 
-        let mut metadata = String::from("{\"sys.argv\":[");
-        for (i, arg) in std::env::args_os().enumerate() {
-            if i > 0 {
-                metadata.push(',');
+        let mut metadata = String::from("{\"sys.argv\":");
+        metadata.push_str(sys_argv_json());
+        write!(metadata, ",\"imported_at\":{}", imported_at()).unwrap();
+        if let Some(location) = rejection {
+            metadata.push_str(",\"status_reason\":\"failed to satisfy an assumption\"");
+            if let Some(location) = location {
+                metadata.push_str(",\"status_reason_location\":");
+                push_json_string(&mut metadata, &location.to_string());
             }
-            push_json_string(&mut metadata, &arg.to_string_lossy());
         }
-        metadata.push_str("],\"timing\":{");
-        for (i, (key, seconds)) in self.timing.iter().enumerate() {
+        metadata.push_str(",\"timing\":{");
+        let draw_timing = self
+            .draws
+            .iter()
+            .filter_map(|(key, draw)| Some((key, draw.seconds?)));
+        let timing = draw_timing.chain(self.timing.iter().map(|(key, seconds)| (key, *seconds)));
+        for (i, (key, seconds)) in timing.enumerate() {
             if i > 0 {
                 metadata.push(',');
             }
             push_json_string(&mut metadata, key);
             write!(metadata, ":{seconds}").unwrap();
+        }
+        metadata.push_str("},\"predicates\":{");
+        for (i, ((method, location), counts)) in self.predicates.iter().enumerate() {
+            if i > 0 {
+                metadata.push(',');
+            }
+            push_json_string(&mut metadata, &format!("{method}() at {location}"));
+            write!(
+                metadata,
+                ":{{\"satisfied\":{},\"unsatisfied\":{}}}",
+                counts.satisfied, counts.unsatisfied
+            )
+            .unwrap();
         }
         metadata.push('}');
         if let Some(coverage) = &self.coverage {
@@ -190,6 +351,35 @@ impl Observation {
         tc.set_observation_data(&arguments);
         tc.set_observation_metadata(&metadata);
     }
+}
+
+/// When Hegel was first used in this process, in seconds since the Unix
+/// epoch: the counterpart of the time another frontend's module was
+/// imported. Each run reads it as it starts.
+pub(crate) fn imported_at() -> f64 {
+    static IMPORTED_AT: OnceLock<f64> = OnceLock::new();
+    *IMPORTED_AT.get_or_init(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0.0, |since| since.as_secs_f64())
+    })
+}
+
+/// The process's arguments as a JSON array, built on first use: they do not
+/// change while it runs.
+fn sys_argv_json() -> &'static str {
+    static SYS_ARGV: OnceLock<String> = OnceLock::new();
+    SYS_ARGV.get_or_init(|| {
+        let mut json = String::from("[");
+        for (i, arg) in std::env::args_os().enumerate() {
+            if i > 0 {
+                json.push(',');
+            }
+            push_json_string(&mut json, &arg.to_string_lossy());
+        }
+        json.push(']');
+        json
+    })
 }
 
 pub(crate) fn push_json_string(out: &mut String, s: &str) {

@@ -1142,7 +1142,7 @@ impl ZonedGenerator {
                  {name:?} the zones generator drew: {message}"
                 )
             });
-        jiff_zoned(&z, zone).unwrap_or_else(|| tc.reject())
+        jiff_zoned(&z, zone).unwrap_or_else(|| tc.reject_internal())
     }
 }
 
@@ -1177,7 +1177,7 @@ impl Generator<Zoned> for ZonedGenerator {
             return self.draw_in_zone(tc, zone);
         }
         let z = self.inner().do_draw(tc);
-        jiff_zoned(&z, jiff_time_zone(&z.zone.name)).unwrap_or_else(|| tc.reject())
+        jiff_zoned(&z, jiff_time_zone(&z.zone.name)).unwrap_or_else(|| tc.reject_internal())
     }
 }
 

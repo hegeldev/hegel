@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.9 - 2026-12-19
+
+This release updates the bundled libhegel engine to 0.53.8.
+
 ## 0.18.8 - 2026-12-16
 
 This release adds prebuilt C++20 packages for Linux amd64 and arm64.

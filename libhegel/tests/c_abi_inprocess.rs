@@ -22,9 +22,9 @@ use hegel_c::hegel_result_t::*;
 use hegel_c::{
     HEGEL_STATE_MACHINE_DONE, HegelCollection, HegelContext, HegelFailure, HegelPool,
     HegelRecursion, HegelRepeat, HegelRun, HegelRunResult, HegelStateMachine, HegelTestCase,
-    hegel_backend_t, hegel_collection_free, hegel_collection_more, hegel_collection_reject,
-    hegel_context_free, hegel_context_last_error, hegel_context_new, hegel_event,
-    hegel_event_value, hegel_failure_caveat, hegel_failure_free, hegel_failure_origin,
+    hegel_antithesis_setup_complete, hegel_backend_t, hegel_collection_free, hegel_collection_more,
+    hegel_collection_reject, hegel_context_free, hegel_context_last_error, hegel_context_new,
+    hegel_event, hegel_event_value, hegel_failure_caveat, hegel_failure_free, hegel_failure_origin,
     hegel_failure_reproduction_blob, hegel_generate_boolean, hegel_generate_integer,
     hegel_label_combine, hegel_label_from_name, hegel_mark_complete, hegel_new_collection,
     hegel_new_pool, hegel_new_recursion, hegel_new_repeat, hegel_new_state_machine,
@@ -2693,6 +2693,7 @@ fn state_machine_and_primitive_boolean_paths() {
         assert!(last_error(ctx).contains("hegel_unpause_faults: test case pointer is null"));
         assert_eq!(hegel_pause_faults(ctx, tc), HEGEL_OK);
         assert_eq!(hegel_unpause_faults(ctx, tc), HEGEL_OK);
+        assert_eq!(hegel_antithesis_setup_complete(ctx), HEGEL_OK);
         let mut should_check = false;
         assert_eq!(
             hegel_state_machine_should_check_invariant(ctx, null_tc, checked, 0, &mut should_check),

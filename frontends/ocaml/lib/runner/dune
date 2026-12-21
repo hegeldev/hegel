@@ -1,0 +1,29 @@
+(rule
+ (target internal.ml)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:internal.ml.in})))
+
+(rule
+ (target internal.mli)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:internal.mli.in})))
+
+(rule
+ (target settings.mli)
+ (action
+  (run
+   %{bin:cppo}
+   %{read-strings:../cppo-flags}
+   -o
+   %{target}
+   %{dep:settings.mli.in})))
