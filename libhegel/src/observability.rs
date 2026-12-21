@@ -212,6 +212,7 @@ pub(crate) struct FrontendObservationData {
     pub(crate) timing: BTreeMap<String, f64>,
     pub(crate) predicates: BTreeMap<String, PredicateCounts>,
     pub(crate) backend: Map<String, Value>,
+    pub(crate) coverage: Option<Value>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -414,6 +415,9 @@ impl TestCaseObservation {
                 "choice_spans": self.include_choices.then(|| spans_json(&NativeDataSource::take_spans(handle))),
             }
         });
+        if let Some(coverage) = frontend.coverage {
+            record["metadata"]["coverage"] = coverage;
+        }
         #[cfg(not(target_family = "wasm"))]
         {
             record["metadata"]["os.getpid()"] = crate::sys::pid().into();
@@ -535,6 +539,16 @@ impl ObservabilityConfig {
             {
                 self.testcase_file = None;
             }
+        }
+    }
+
+    /// Write a frontend's run-level `info` record, titled `title`.
+    pub fn deliver_info(&mut self, title: &str, content: Value) {
+        if self.enabled() {
+            self.deliver(
+                json!({"type":"info","title":title,"content":content}),
+                "info",
+            );
         }
     }
 

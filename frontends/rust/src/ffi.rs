@@ -749,6 +749,21 @@ impl RunHandle {
         }
     }
 
+    /// Add an `info` record titled `title` with the JSON `content` to the
+    /// run's observations.
+    #[cfg(feature = "coverage")]
+    pub(crate) fn add_observation_info(&self, title: &str, content: &str) {
+        // SAFETY: self.raw is a live run handle; both strings outlive the call.
+        require_ok(with_context(|ctx| unsafe {
+            hegel_c::hegel_run_add_observation_info(
+                ctx,
+                self.raw,
+                view(title.as_bytes()),
+                view(content.as_bytes()),
+            )
+        }));
+    }
+
     /// Read the aggregate result as an owned snapshot, independent of the
     /// run's lifetime; freed on drop.
     pub(crate) fn result(&self) -> RunResult {

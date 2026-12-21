@@ -118,6 +118,8 @@ jiff = { version = "0.2", default-features = false, features = ["std"], optional
 # copy of the database.
 chrono-tz = { version = "0.10.4", default-features = false, optional = true }
 time = { version = "0.3.45", default-features = false, optional = true }
+miniz_oxide = { version = "0.8", optional = true }
+rustc-demangle = { version = "0.1", optional = true }
 
 [dev-dependencies]
 regex = "1.0"
@@ -156,6 +158,9 @@ serde_json = ["dep:serde_json"]
 serde_json_raw_value = ["serde_json", "serde_json/raw_value"]
 # Deprecated no-op: the engine is always linked in as a Rust dependency now.
 static-engine = []
+# Records the coverage each observed test case reaches, read from the LLVM
+# profile counters of a binary built with `-C instrument-coverage`.
+coverage = ["dep:miniz_oxide", "dep:rustc-demangle"]
 
 
 [package.metadata.docs.rs]

@@ -1,0 +1,5 @@
+RELEASE_TYPE: minor
+
+This release adds the `coverage` feature. In a binary built with `-C instrument-coverage`, for example by `cargo llvm-cov`, each observed test case's record gets `metadata.coverage`. It counts the tracked LLVM counters the case moved, and how many of them reached a hit-count bucket that no earlier case of the run reached. The run also writes its profile to `<observability dir>/coverage/` as it goes, and adds `Hegel Coverage` info records when it starts and when it finishes, with the run's totals and the tracked functions that never ran.
+
+By default hegel tracks every function outside hegel and its dependencies. `HEGEL_COVERAGE_FILTER` narrows the tracking to functions whose name contains one of its comma-separated entries. `HEGEL_COVERAGE_FORCE=1` at build time links against the profile runtime when only C code is instrumented. Hegel warns once when other tests may share the process's counters. Run under cargo nextest, or with `--test-threads=1`, for per-test coverage.

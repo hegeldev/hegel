@@ -156,6 +156,18 @@ pub enum Observability {
     Path(String),
 }
 
+impl Observability {
+    /// The directory records are written to, or `None` when disabled.
+    #[cfg(feature = "coverage")]
+    pub(crate) fn dir(&self) -> Option<&str> {
+        match self {
+            Observability::Default => Some(".hegel/observed"),
+            Observability::Disabled => None,
+            Observability::Path(path) => Some(path),
+        }
+    }
+}
+
 impl From<Option<String>> for Observability {
     fn from(observability: Option<String>) -> Self {
         match observability {

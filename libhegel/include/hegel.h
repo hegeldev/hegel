@@ -2579,6 +2579,27 @@ hegel_result_t hegel_run_set_observability_callback(hegel_context_t *ctx,
                                                     void *user_data);
 
 /*
+ Add a frontend's own `info` record to the run's observations, such as a
+ summary of the coverage the run reached.
+
+ Parameters:
+ `title`: The record's `title`, a present UTF-8 string.
+ `content`: The record's `content`, a JSON value.
+
+ Returns `HEGEL_OK`, also when the run records no observations, or
+ `HEGEL_E_INVALID_ARG` when `title` is not UTF-8 or `content` is not JSON.
+
+ The record is `{"type": "info", "title": ..., "content": ...}` with the
+ run's `property` and `run_start`, delivered like the run's statistics
+ record: to the observability callback, the listeners and the `_info.jsonl`
+ file. It may be added at any point of the run, also after it finishes.
+ */
+hegel_result_t hegel_run_add_observation_info(hegel_context_t *ctx,
+                                              hegel_run_t *run,
+                                              hegel_string_t title,
+                                              hegel_string_t content);
+
+/*
  Parameters:
  `out_test_case`: Receives a handle for the next test case, or NULL
    once the run is finished.
@@ -4313,7 +4334,8 @@ hegel_result_t hegel_test_case_set_observation_data(hegel_context_t *ctx,
  strings. `timing` maps labels to nonnegative seconds. Use `generate:<name>`
  for a draw and `execute:test` for time spent in the test body.
  `predicates` maps labels to objects with unsigned `satisfied` and
- `unsatisfied` counts. `backend` is a JSON object.
+ `unsatisfied` counts. `backend` is a JSON object. `coverage` is any JSON
+ value, written to the record's `metadata.coverage`.
  Call before marking the case complete. Each successful call replaces the
  previous metadata. Unknown fields are rejected. The engine skips parsing
  metadata for unobserved cases.
