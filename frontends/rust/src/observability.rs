@@ -35,7 +35,9 @@ use crate::ffi::{CTestCase, ListenerHandle};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 use std::marker::PhantomData;
+use std::panic::Location;
 use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A registered thread-local listener, removed when dropped. Returned by
 /// [`add_listener`].
@@ -152,22 +154,36 @@ impl ObservationJson {
     }
 }
 
-/// What the frontend contributes to one observed test case: each printed
-/// draw's representation and the time spent drawing it, gathered from
-/// every handle onto the case and sent once before it completes.
+/// What the frontend contributes to one observed test case: each draw's
+/// value and the time spent drawing it, the time each stateful step spent,
+/// and how each `assume` and `reject` call site went, gathered from every
+/// handle onto the case and sent once before it completes.
 #[derive(Default)]
 pub(crate) struct Observation {
     draws: BTreeMap<String, Draw>,
     counts: HashMap<String, usize>,
+    timing: BTreeMap<String, f64>,
+    predicates: HashMap<Predicate, PredicateCounts>,
 }
 
 /// One draw's contribution, under the key [`Observation::argument_key`]
-/// gave it: its time, and its value once it has been drawn, as its
-/// generator's JSON or else as its printed representation.
+/// gave it: its time unless a stateful rule claimed it, and its value once
+/// it has been drawn, as its generator's JSON or else as its printed
+/// representation.
 #[derive(Default)]
 struct Draw {
-    seconds: f64,
+    seconds: Option<f64>,
     representation: Option<ObservationJson>,
+}
+
+/// An `assume` or `reject` call site: the method's name and where it was
+/// called.
+type Predicate = (&'static str, &'static Location<'static>);
+
+#[derive(Default)]
+struct PredicateCounts {
+    satisfied: u64,
+    unsatisfied: u64,
 }
 
 impl Observation {
@@ -194,8 +210,28 @@ impl Observation {
         key
     }
 
+    /// Add `seconds` to the timing entry `key`: a draw's key, or a key of
+    /// its own such as a stateful rule's.
     pub(crate) fn add_time(&mut self, key: &str, seconds: f64) {
-        self.draw(key).seconds += seconds;
+        match self.draws.get_mut(key) {
+            Some(draw) => *draw.seconds.get_or_insert(0.0) += seconds,
+            None => *self.timing.entry(key.to_string()).or_insert(0.0) += seconds,
+        }
+    }
+
+    /// Count one evaluation of the `method` call at `location`.
+    pub(crate) fn record_predicate(
+        &mut self,
+        method: &'static str,
+        location: &'static Location<'static>,
+        satisfied: bool,
+    ) {
+        let counts = self.predicates.entry((method, location)).or_default();
+        if satisfied {
+            counts.satisfied += 1;
+        } else {
+            counts.unsatisfied += 1;
+        }
     }
 
     pub(crate) fn record(&mut self, key: &str, representation: ObservationJson) {
@@ -209,7 +245,13 @@ impl Observation {
     }
 
     /// Hand the collected data to the engine for `tc`'s observation.
-    pub(crate) fn submit(&self, tc: &CTestCase) {
+    /// `rejection` is `Some` when the case was rejected, holding where the
+    /// assumption failed when that is known.
+    pub(crate) fn submit(
+        &self,
+        tc: &CTestCase,
+        rejection: Option<Option<&'static Location<'static>>>,
+    ) {
         let mut arguments = String::from("{");
         let printed = self
             .draws
@@ -227,19 +269,57 @@ impl Observation {
 
         let mut metadata = String::from("{\"sys.argv\":");
         metadata.push_str(sys_argv_json());
+        write!(metadata, ",\"imported_at\":{}", imported_at()).unwrap();
+        if let Some(location) = rejection {
+            metadata.push_str(",\"status_reason\":\"failed to satisfy an assumption\"");
+            if let Some(location) = location {
+                metadata.push_str(",\"status_reason_location\":");
+                push_json_string(&mut metadata, &location.to_string());
+            }
+        }
         metadata.push_str(",\"timing\":{");
-        for (i, (key, draw)) in self.draws.iter().enumerate() {
+        let draw_timing = self
+            .draws
+            .iter()
+            .filter_map(|(key, draw)| Some((key, draw.seconds?)));
+        let timing = draw_timing.chain(self.timing.iter().map(|(key, seconds)| (key, *seconds)));
+        for (i, (key, seconds)) in timing.enumerate() {
             if i > 0 {
                 metadata.push(',');
             }
             push_json_string(&mut metadata, key);
-            write!(metadata, ":{}", draw.seconds).unwrap();
+            write!(metadata, ":{seconds}").unwrap();
+        }
+        metadata.push_str("},\"predicates\":{");
+        for (i, ((method, location), counts)) in self.predicates.iter().enumerate() {
+            if i > 0 {
+                metadata.push(',');
+            }
+            push_json_string(&mut metadata, &format!("{method}() at {location}"));
+            write!(
+                metadata,
+                ":{{\"satisfied\":{},\"unsatisfied\":{}}}",
+                counts.satisfied, counts.unsatisfied
+            )
+            .unwrap();
         }
         metadata.push_str("}}");
 
         tc.set_observation_data(&arguments);
         tc.set_observation_metadata(&metadata);
     }
+}
+
+/// When Hegel was first used in this process, in seconds since the Unix
+/// epoch: the counterpart of the time another frontend's module was
+/// imported. Each run reads it as it starts.
+pub(crate) fn imported_at() -> f64 {
+    static IMPORTED_AT: OnceLock<f64> = OnceLock::new();
+    *IMPORTED_AT.get_or_init(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0.0, |since| since.as_secs_f64())
+    })
 }
 
 /// The process's arguments as a JSON array, built on first use: they do not

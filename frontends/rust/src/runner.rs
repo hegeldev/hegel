@@ -832,6 +832,7 @@ where
     /// `Cannot have max_value < min_value`. A bug that Hegel detects in
     /// itself panics with a message starting `Internal error in hegel`.
     pub fn run(self) {
+        crate::observability::imported_at();
         let mut settings = self.settings;
         if self.single_test_case {
             settings = settings.for_single_test_case();

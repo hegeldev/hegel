@@ -15,7 +15,7 @@ fn timing_accumulates_per_key() {
     let key = observation.argument_key("x");
     observation.add_time(&key, 0.25);
     observation.add_time(&key, 0.5);
-    assert_eq!(observation.draws[&key].seconds, 0.75);
+    assert_eq!(observation.draws[&key].seconds, Some(0.75));
 }
 
 #[test]
@@ -25,14 +25,52 @@ fn a_draw_keeps_its_representation_with_its_timing() {
     observation.add_time(&key, 0.25);
     observation.record(&key, ObservationJson::Integer(5));
     let draw = &observation.draws[&key];
-    assert_eq!(draw.seconds, 0.25);
+    assert_eq!(draw.seconds, Some(0.25));
     assert_eq!(draw.representation, Some(ObservationJson::Integer(5)));
 }
 
 #[test]
+fn timing_a_key_that_is_not_a_draw_gets_an_entry_of_its_own() {
+    let mut observation = Observation::default();
+    observation.add_time("execute:rule:r", 0.25);
+    observation.add_time("execute:rule:r", 0.5);
+    assert_eq!(observation.timing["execute:rule:r"], 0.75);
+    assert!(observation.draws.is_empty());
+}
+
+#[test]
+fn a_draw_timed_under_another_key_has_no_time_of_its_own() {
+    let mut observation = Observation::default();
+    let key = observation.argument_key("x");
+    observation.add_time("generate:rule:r", 0.25);
+    assert_eq!(observation.draws[&key].seconds, None);
+}
+
+#[test]
 #[should_panic(expected = "no observed draw has the key")]
-fn timing_a_key_that_was_not_given_out_is_an_internal_error() {
-    Observation::default().add_time("generate:x", 0.25);
+fn recording_a_key_that_was_not_given_out_is_an_internal_error() {
+    Observation::default().record("generate:x", ObservationJson::Null);
+}
+
+#[test]
+fn predicates_count_each_call_site_separately() {
+    let mut observation = Observation::default();
+    let here = Location::caller();
+    observation.record_predicate("assume", here, true);
+    observation.record_predicate("assume", here, false);
+    observation.record_predicate("assume", here, true);
+    observation.record_predicate("reject", here, false);
+    let assume = &observation.predicates[&("assume", here)];
+    assert_eq!((assume.satisfied, assume.unsatisfied), (2, 1));
+    let reject = &observation.predicates[&("reject", here)];
+    assert_eq!((reject.satisfied, reject.unsatisfied), (0, 1));
+}
+
+#[test]
+fn the_import_time_is_fixed_once() {
+    let first = imported_at();
+    assert!(first > 0.0);
+    assert_eq!(imported_at(), first);
 }
 
 #[test]

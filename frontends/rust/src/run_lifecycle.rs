@@ -301,9 +301,15 @@ pub(crate) fn run_test_case(
 
     let mut summary = None;
     let mut detail = None;
+    let mut rejection = None;
     let (tc_result, payload) = match result {
         Ok(()) => (TestCaseResult::Valid, None),
-        Err(e) if e.downcast_ref::<AssumeFailed>().is_some() => (TestCaseResult::Invalid, None),
+        Err(e) if e.downcast_ref::<AssumeFailed>().is_some() => {
+            rejection = e
+                .downcast_ref::<AssumeFailed>()
+                .map(|failed| failed.location);
+            (TestCaseResult::Invalid, None)
+        }
         Err(e) if e.downcast_ref::<StopTest>().is_some() => (TestCaseResult::Overrun, None),
         Err(e) if e.downcast_ref::<LoopDone>().is_some() => (TestCaseResult::Valid, None),
         Err(e) => {
@@ -338,7 +344,7 @@ pub(crate) fn run_test_case(
     };
 
     if let Some(observation) = &observation {
-        observation.lock().submit(&c_tc);
+        observation.lock().submit(&c_tc, rejection);
     }
     report_outcome(&c_tc, &tc_result, summary.as_deref(), detail.as_deref());
 

@@ -62,8 +62,7 @@ pub trait Generator<T> {
             }
             tc.stop_span(true);
         }
-        tc.assume(false);
-        unreachable!()
+        tc.reject_internal()
     }
 
     /// `value` as JSON, for the arguments of an observed test case, or `None`
@@ -377,8 +376,7 @@ pub trait PrintableGenerator<T>: Generator<T> {
             speculation.abort();
             tc.stop_span(true);
         }
-        tc.assume(false);
-        unreachable!()
+        tc.reject_internal()
     }
 
     /// Convert this generator into a type-erased boxed printable generator,
