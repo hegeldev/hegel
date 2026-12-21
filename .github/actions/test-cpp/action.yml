@@ -47,14 +47,15 @@ runs:
       id: objects
       with:
         path: ${{ github.workspace }}/.ccache
-        key: cpp-objects-${{ inputs.compiler }}-${{ hashFiles('frontends/cpp/include/**', 'frontends/cpp/src/**', 'frontends/cpp/tests/**', 'libhegel/include/**') }}
-        restore-keys: cpp-objects-${{ inputs.compiler }}-
+        key: cpp-objects-v2-${{ inputs.compiler }}-${{ hashFiles('frontends/cpp/include/**', 'frontends/cpp/src/**', 'frontends/cpp/tests/**', 'libhegel/include/**') }}
+        restore-keys: cpp-objects-v2-${{ inputs.compiler }}-
     - name: Run tests
       shell: bash
       env:
         CCACHE_DIR: ${{ github.workspace }}/.ccache
         CCACHE_MAXSIZE: 300M
         CCACHE_SLOPPINESS: pch_defines,time_macros
+        CCACHE_DEPEND: "true"
         CC: ${{ inputs.cc }}
         CXX: ${{ inputs.cxx }}
         CMAKE_CXX_COMPILER_LAUNCHER: ${{ runner.temp }}/ccache
