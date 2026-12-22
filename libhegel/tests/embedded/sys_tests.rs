@@ -163,6 +163,22 @@ fn fs_rename_moves_and_replaces() {
     assert_eq!(fs::read(&to).unwrap(), b"new".to_vec());
 }
 
+#[cfg(unix)]
+#[test]
+fn fs_modified_reads_the_modification_time_in_nanoseconds() {
+    let dir = TempDir::new().unwrap();
+    let file = temp_path(&dir, "file");
+    fs::write(&file, b"x").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::new(42, 7))
+        .unwrap();
+    assert_eq!(fs::modified(&file).unwrap(), 42_000_000_007);
+    assert!(fs::modified(&temp_path(&dir, "missing")).is_err());
+}
+
 #[test]
 fn fs_rename_of_missing_source_fails() {
     let dir = TempDir::new().unwrap();
@@ -244,9 +260,22 @@ fn urandom_is_unavailable() {
     assert!(urandom(&mut buf).is_err());
 }
 
+/// Create `path` if needed and set its modification time to `secs` after
+/// the epoch, as Antithesis's touch does.
+#[cfg(unix)]
+pub(crate) fn touch(path: &std::path::Path, secs: u64) {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs))
+        .unwrap();
+}
+
 /// Compile `source` into a shared library in `dir` and return its path.
 #[cfg(unix)]
-fn build_library(dir: &TempDir, name: &str, source: &str) -> String {
+pub(crate) fn build_library(dir: &TempDir, name: &str, source: &str) -> String {
     let c_file = temp_path(dir, &format!("{name}.c"));
     std::fs::write(&c_file, source).unwrap();
     let lib = temp_path(dir, &format!("lib{name}.so"));

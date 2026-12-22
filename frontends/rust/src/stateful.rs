@@ -739,37 +739,14 @@ fn note_panic_trailer(tc: &TestCase, e: &(dyn std::any::Any + Send), trailer: &s
     }
 }
 
-/// Fault injection paused on a test case for the guard's lifetime
-/// (`hegel_pause_faults` on creation, `hegel_unpause_faults` on drop), so
-/// an invariant body that unwinds still unpauses. An engine error from
-/// either call surfaces through [`raise_for_rc`]; from the drop of an
-/// already unwinding invariant that aborts the process, which is acceptable
-/// for an error the engine only reports for a dead handle.
-struct FaultsPaused<'a> {
-    tc: &'a TestCase,
-}
-
-impl<'a> FaultsPaused<'a> {
-    fn new(tc: &'a TestCase) -> Self {
-        tc.with_ctc(|ctc| ctc.pause_faults())
-            .unwrap_or_else(|rc| raise_for_rc(rc));
-        FaultsPaused { tc }
-    }
-}
-
-impl Drop for FaultsPaused<'_> {
-    fn drop(&mut self) {
-        self.tc
-            .with_ctc(|ctc| ctc.unpause_faults())
-            .unwrap_or_else(|rc| raise_for_rc(rc));
-    }
-}
-
 /// Run an invariant body, with fault injection paused around it when the
 /// invariant asks for that (see [`Invariant::pause_faults`]).
 fn apply_invariant(tc: &TestCase, pause_faults: bool, body: impl FnOnce()) {
-    let _paused = pause_faults.then(|| FaultsPaused::new(tc));
-    body();
+    if pause_faults {
+        crate::antithesis::with_faults_paused(tc, |_| body());
+    } else {
+        body();
+    }
 }
 
 /// Run invariants at a join point. With a machine, each invariant runs only

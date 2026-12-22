@@ -182,6 +182,29 @@ pub(super) fn exists(path: &str) -> bool {
     rustix::fs::stat(path).is_ok()
 }
 
+pub(super) fn modified(path: &str) -> Result<i128, Error> {
+    let stat = rustix::fs::stat(path)?;
+    Ok(i128::from(stat.st_mtime) * 1_000_000_000 + i128::from(stat.st_mtime_nsec))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn wait_for_change(path: &str, mut waiting: impl FnMut() -> bool) -> Result<(), Error> {
+    use rustix::fs::inotify::{CreateFlags, Reader, WatchFlags, add_watch, init};
+    let fd = init(CreateFlags::CLOEXEC)?;
+    add_watch(&fd, path, WatchFlags::MODIFY | WatchFlags::ATTRIB)?;
+    let mut buf = [core::mem::MaybeUninit::uninit(); 4096];
+    let mut reader = Reader::new(&fd, &mut buf);
+    while waiting() {
+        retry_intr(|| reader.next().map(drop))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn wait_for_change(_path: &str, _waiting: impl FnMut() -> bool) -> Result<(), Error> {
+    Err(Error)
+}
+
 /// Nanoseconds on the monotonic clock (`CLOCK_MONOTONIC`).
 pub(super) fn monotonic_nanos() -> Option<u64> {
     let ts = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);

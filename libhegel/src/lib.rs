@@ -5576,6 +5576,36 @@ pub unsafe extern "C" fn hegel_unpause_faults(
     }
 }
 
+/// Tell [Antithesis](https://antithesis.com/) that setup is over, then
+/// wait for the fuzzing campaign to start. Call it once the system under
+/// test is up: everything before it runs once and is shared by every
+/// timeline, and everything after it (per-timeline setup and the test
+/// itself) runs afresh in each timeline.
+///
+/// Inside Antithesis this sends the setup complete event as the Antithesis
+/// SDKs do: through libvoidstar's `fuzz_json_data`, or, when that cannot
+/// be loaded, appended to `$ANTITHESIS_OUTPUT_DIR/sdk.jsonl`. On tenants
+/// running Antithesis 69 or later it then returns once the first
+/// Antithesis rollout starts, which marks the start of the fuzzing
+/// campaign. A
+/// later call, or one from a process started after the first rollout,
+/// returns at once. Release any runtime lock (Python's GIL, OCaml's domain
+/// lock) around it.
+///
+/// Outside Antithesis nothing happens. Without
+/// `/opt/antithesis/rollouts/new`, as on older tenants or under
+/// `snouty validate`, setup complete is reported and the call returns at
+/// once. A failure to report setup complete or to watch the rollouts
+/// directory is logged to stderr, and the call returns without waiting.
+///
+/// Always returns `HEGEL_OK`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hegel_antithesis_setup_complete(ctx: *mut HegelContext) -> hegel_result_t {
+    clear_last_error(ctx);
+    crate::antithesis::setup_complete();
+    HEGEL_OK
+}
+
 /// Release a state-machine handle from `hegel_new_state_machine`. Safe to
 /// call with NULL (a no-op that returns `HEGEL_OK`), and safe at any point
 /// in any order relative to freeing the test case or the run. Each handle

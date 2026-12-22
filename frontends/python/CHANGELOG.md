@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1 - 2026-12-19
+
+This release updates the bundled libhegel engine to 0.53.8.
+
 ## 0.6.0 - 2026-12-18
 
 This patch fixes a bug where `gs.deferred` could call a self-referential

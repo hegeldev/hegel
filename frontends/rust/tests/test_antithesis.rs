@@ -295,3 +295,8 @@ fn test_nondeterminism_notice_is_printed_outside_antithesis() {
         "the notice must still appear outside Antithesis:\n{text}"
     );
 }
+
+#[test]
+fn setup_complete_returns_outside_antithesis() {
+    hegel::antithesis::setup_complete();
+}
