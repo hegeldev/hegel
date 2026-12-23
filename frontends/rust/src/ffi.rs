@@ -148,6 +148,14 @@ pub(crate) fn last_error_string() -> String {
     CONTEXT.with(|c| c.last_error())
 }
 
+/// Report setup complete to Antithesis and wait for the first rollout
+/// (`hegel_antithesis_setup_complete`).
+pub(crate) fn antithesis_setup_complete() {
+    require_ok(with_context(|ctx| unsafe {
+        hegel_c::hegel_antithesis_setup_complete(ctx)
+    }));
+}
+
 fn view(bytes: &[u8]) -> hegel_c::hegel_string_t {
     hegel_c::hegel_string_t {
         data: if bytes.is_empty() {
@@ -1529,7 +1537,7 @@ impl CTestCase {
 
     /// Ask the engine whether invariant `invariant_index` should run at the
     /// current join point: a recorded draw that is true with probability
-    /// `1 / step_count`. The guaranteed initial and final checks
+    /// `max(0.01, 1 / step_count)`. The guaranteed initial and final checks
     /// are the caller's and run without asking.
     pub(crate) fn state_machine_should_check_invariant(
         &self,

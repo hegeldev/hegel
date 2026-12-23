@@ -1,4 +1,5 @@
 name: Install tools
+description: Install selected CI tools from pinned releases
 inputs:
   tools:
     required: true
@@ -11,7 +12,7 @@ runs:
       run: |
         for tool in $TOOLS; do
           case "$tool" in
-            just|uv|doxygen|cargo-nextest) echo "$tool=true" >> "$GITHUB_OUTPUT" ;;
+            just|uv|doxygen|cargo-nextest|cargo-llvm-cov) echo "$tool=true" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::Unknown tool: $tool"; exit 1 ;;
           esac
         done
@@ -40,7 +41,7 @@ runs:
         archive="just-${JUST_VERSION}-${arch}-unknown-linux-musl.tar.gz"
         dir="$RUNNER_TEMP/just-${JUST_VERSION}"
         mkdir -p "$dir"
-        curl -sSfL --retry 5 --retry-delay 10 -o "$dir/$archive" \
+        curl -sSfL --retry 5 --retry-delay 10 --retry-all-errors -o "$dir/$archive" \
           "https://github.com/casey/just/releases/download/${JUST_VERSION}/$archive"
         echo "$sha  $dir/$archive" | sha256sum -c -
         tar -xzf "$dir/$archive" -C "$dir" just
@@ -58,9 +59,11 @@ runs:
         $dir = Join-Path $env:RUNNER_TEMP "just-${env:JUST_VERSION}"
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         $zip = Join-Path $dir $archive
-        Invoke-WebRequest `
-          -Uri "https://github.com/casey/just/releases/download/${env:JUST_VERSION}/$archive" `
-          -OutFile $zip -MaximumRetryCount 5 -RetryIntervalSec 10
+        # Not Invoke-WebRequest: its -MaximumRetryCount reuses the request on
+        # retry and throws "The request message was already sent".
+        curl.exe -sSfL --retry 5 --retry-delay 10 --retry-all-errors -o $zip `
+          "https://github.com/casey/just/releases/download/${env:JUST_VERSION}/$archive"
+        if ($LASTEXITCODE -ne 0) { throw "downloading $archive failed: curl exited $LASTEXITCODE" }
         $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
         if ($actual -ne ${env:JUST_SHA256}) {
           throw "SHA256 mismatch for ${archive}: expected ${env:JUST_SHA256}, got $actual"
@@ -76,14 +79,14 @@ runs:
       run: just --version
       shell: bash
     - if: steps.parse.outputs.uv == 'true'
-      uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
     # Ubuntu's packaged doxygen is 1.9.8, which has a parallel-dot race that
     # spuriously reports "problems opening map file" and trips WARN_AS_ERROR.
     # Fixed in 1.10+, so the upstream Linux binary is pinned instead.
     - if: steps.parse.outputs.doxygen == 'true'
       env:
-        DOXYGEN_VERSION: 1.15.0
-        DOXYGEN_SHA256: 0ec2e5b2c3cd82b7106d19cb42d8466450730b8cb7a9e85af712be38bf4523a1
+        DOXYGEN_VERSION: 1.18.0
+        DOXYGEN_SHA256: 14fa81bdc34171edb5f1f02b1d60e74802f0439b77fa44e592565d517d72df90
       run: |
         set -euo pipefail
         sudo apt-get update && sudo apt-get install -y graphviz
@@ -99,8 +102,8 @@ runs:
     # release's cargo-nextest-<version>-x86_64-unknown-linux-gnu.sha256.
     - if: steps.parse.outputs.cargo-nextest == 'true' && runner.os == 'Linux' && runner.arch == 'X64'
       env:
-        NEXTEST_VERSION: 0.9.148
-        NEXTEST_SHA256: 223ba936714cc861a9cdedad5a8eb664dfdd69d6fbdf6cea6aa8184f523290dc
+        NEXTEST_VERSION: 0.9.154
+        NEXTEST_SHA256: 4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31
       run: |
         set -euo pipefail
         archive="cargo-nextest-${NEXTEST_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
@@ -111,4 +114,37 @@ runs:
         mkdir -p "$bin"
         tar -xzf "$RUNNER_TEMP/$archive" -C "$bin" cargo-nextest
         cargo nextest --version
+      shell: bash
+    - if: steps.parse.outputs.cargo-nextest == 'true' && runner.os == 'Windows' && runner.arch == 'X64'
+      env:
+        NEXTEST_VERSION: 0.9.154
+        NEXTEST_SHA256: 5e12f72b603894c6e0a2b2b8c4421e1a3009633ff6ef49be8c85be61f43a9e83
+      run: | # zizmor: ignore[github-env]
+        $ErrorActionPreference = 'Stop'
+        $archive = "cargo-nextest-${env:NEXTEST_VERSION}-x86_64-pc-windows-msvc.zip"
+        $dir = Join-Path $env:RUNNER_TEMP "cargo-nextest-${env:NEXTEST_VERSION}"
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $zip = Join-Path $dir $archive
+        curl.exe -sSfL --retry 5 --retry-delay 10 --retry-all-errors -o $zip `
+          "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${env:NEXTEST_VERSION}/$archive"
+        if ($LASTEXITCODE -ne 0) { throw "downloading $archive failed: curl exited $LASTEXITCODE" }
+        $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+        if ($actual -ne ${env:NEXTEST_SHA256}) {
+          throw "SHA256 mismatch for ${archive}: expected ${env:NEXTEST_SHA256}, got $actual"
+        }
+        Expand-Archive -Path $zip -DestinationPath $dir -Force
+        Add-Content -Path $env:GITHUB_PATH -Value $dir
+      shell: pwsh
+    - if: steps.parse.outputs.cargo-llvm-cov == 'true' && runner.os == 'Linux' && runner.arch == 'X64'
+      env:
+        LLVM_COV_VERSION: 0.9.4
+        LLVM_COV_SHA256: d01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/cargo-llvm-cov.tar.gz"
+        curl -fsSL --retry 5 --retry-delay 10 -o "$archive" \
+          "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz"
+        echo "${LLVM_COV_SHA256}  $archive" | sha256sum -c -
+        tar -xzf "$archive" -C "${CARGO_HOME:-$HOME/.cargo}/bin" cargo-llvm-cov
+        cargo llvm-cov --version
       shell: bash

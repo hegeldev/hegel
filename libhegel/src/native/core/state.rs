@@ -1735,6 +1735,14 @@ pub struct Span {
     pub discarded: bool,
 }
 
+/// Record span indices in call order. Read the final discard flag when
+/// indexing the run, since a retry can discard an already closed span.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SpanBoundary {
+    Open(usize),
+    Close(usize),
+}
+
 /// Maximum nested span depth before the engine marks the test case
 /// `Status::Invalid`.
 ///
@@ -2056,6 +2064,7 @@ pub struct NativeTestCase {
     /// Each entry was pushed by `start_span` and is awaiting a matching
     /// `stop_span` call.
     pub span_stack: Vec<usize>,
+    pub(crate) span_events: Option<Vec<SpanBoundary>>,
     /// Whether the replay serves draws by address (see
     /// [`Replay::addressed`]), so that [`Self::draw_address`] is asked at
     /// every draw and the per-span bookkeeping below is kept; otherwise it
@@ -2148,6 +2157,10 @@ impl NativeTestCase {
         let mut ntc = Self::new_random_with_params(rng, params, max_size);
         ntc.unrecorded = true;
         ntc
+    }
+
+    pub(crate) fn is_recorded(&self) -> bool {
+        !self.unrecorded
     }
 
     /// Replay `choices` in order, then for every further draw resolve via
@@ -2329,6 +2342,7 @@ impl NativeTestCase {
             clone_children: Vec::new(),
             spans: Spans { inner: spare.spans },
             span_stack: Vec::new(),
+            span_events: None,
             addressed,
             span_ordinals: Vec::with_capacity(bookkept),
             sibling_counts: HashMap::with_capacity_and_hasher(bookkept, Default::default()),
@@ -2542,6 +2556,7 @@ impl NativeTestCase {
             child_id,
         );
         child.unrecorded = self.unrecorded;
+        child.span_events = self.span_events.as_ref().map(|_| Vec::new());
         let handle = Arc::new(Mutex::new(child));
         if !self.unrecorded {
             self.record(ChoiceNode::clone_stream(
@@ -2569,7 +2584,9 @@ impl NativeTestCase {
             let mut child = handle.lock();
             child.freeze();
             child.reassemble();
-            let stream = RealizedStream::new(child.nodes.clone(), child.spans.clone().into_vec());
+            let mut stream =
+                RealizedStream::new(child.nodes.clone(), child.spans.clone().into_vec());
+            stream.span_events = child.span_events.take().unwrap_or_default();
             let was_forced = self.nodes[idx].was_forced;
             self.nodes[idx] = ChoiceNode::clone_stream(Arc::new(stream), was_forced);
         }
@@ -2635,6 +2652,9 @@ impl NativeTestCase {
             parent,
             discarded: false,
         });
+        if let Some(events) = &mut self.span_events {
+            events.push(SpanBoundary::Open(idx));
+        }
         if self.addressed {
             self.address_span(parent, label);
         }
@@ -2757,6 +2777,9 @@ impl NativeTestCase {
     fn close_span(&mut self, idx: usize, end: usize) {
         if self.unrecorded {
             return;
+        }
+        if let Some(events) = &mut self.span_events {
+            events.push(SpanBoundary::Close(idx));
         }
         let span = &mut self.spans[idx];
         span.end = end;

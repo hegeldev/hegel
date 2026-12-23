@@ -20,7 +20,7 @@ setup:
 
 # Build libhegel (release) into the workspace's target/.
 build-libhegel:
-    cargo build --release -p hegeltest-c --manifest-path ../../Cargo.toml
+    test -n "${HEGEL_LIBHEGEL_PATH:-}" || cargo build --release -p hegeltest-c --manifest-path ../../Cargo.toml
 
 # Print the path of the in-tree libhegel build the tests load.
 libhegel-path:
@@ -38,6 +38,7 @@ check-test: build-libhegel
     # diagnostic messages when a test hangs.
     dune build --instrument-with bisect_ppx \
       test/test_hegel.exe \
+      test/test_observation_choices.exe \
       test/test_lazy_load.exe \
       ppx/test/test_ppx_derive.exe \
       ppx/test/test_ppx_hegel_test.exe
@@ -45,6 +46,7 @@ check-test: build-libhegel
     ./_build/default/ppx/test/test_ppx_derive.exe
     ./_build/default/ppx/test/test_ppx_hegel_test.exe
     ./_build/default/test/test_hegel.exe
+    ./_build/default/test/test_observation_choices.exe
     ./_build/default/test/test_lazy_load.exe
     # The ppx_expect tests are an inline-tests library (no standalone exe), so
     # run them through dune; coverage merges via BISECT_FILE.
@@ -66,11 +68,12 @@ check-test-no-coverage: build-libhegel
     set -euo pipefail
     eval $(opam env)
     export HEGEL_LIBHEGEL_PATH="${HEGEL_LIBHEGEL_PATH:-$(scripts/libhegel-path.sh)}"
-    dune build test/test_hegel.exe test/test_lazy_load.exe \
+    dune build test/test_hegel.exe test/test_observation_choices.exe test/test_lazy_load.exe \
       ppx/test/test_ppx_derive.exe ppx/test/test_ppx_hegel_test.exe
     ./_build/default/ppx/test/test_ppx_derive.exe
     ./_build/default/ppx/test/test_ppx_hegel_test.exe
     ./_build/default/test/test_hegel.exe
+    ./_build/default/test/test_observation_choices.exe
     ./_build/default/test/test_lazy_load.exe
     # ppx_expect tests are an inline-tests library (no standalone exe), so run
     # them through dune. --force ensures they execute even if dune considers

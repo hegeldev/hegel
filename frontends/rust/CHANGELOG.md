@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.54.8 - 2026-12-19
+
+This patch adds `hegel::antithesis::setup_complete`, which tells [Antithesis](https://antithesis.com/) that setup is over and, on tenants running Antithesis 69 or later, waits until the first Antithesis rollout starts, which marks the start of the fuzzing campaign. Call it from a driver once the system under test is up: everything before it runs once and is shared by every timeline, and everything after it runs afresh in each timeline. Outside Antithesis it does nothing, and a failure to report setup complete is logged to stderr rather than raised.
+
+`hegel::antithesis::with_faults_paused(&tc, f)` runs a closure with fault injection paused, resuming it when the closure returns or panics, for a check that must observe the system under test without a fault landing in the middle of it. The closure gets the test case, so it can draw. Outside Antithesis it just runs the closure.
+
+```rust
+let healthy = hegel::antithesis::with_faults_paused(&tc, |tc| cluster.check(tc));
+```
+
+## 0.54.7 - 2026-12-15
+
+This release updates the `hegeltest-c` dependency to 0.53.7.
+
+## 0.54.6 - 2026-12-14
+
+This release updates the `hegeltest-c` dependency to 0.53.6.
+
+## 0.54.5 - 2026-12-08
+
+This release updates the `hegeltest-c` dependency to 0.53.5.
+
+## 0.54.4 - 2026-12-07
+
+This release updates the `hegeltest-c` dependency to 0.53.4.
+
+## 0.54.3 - 2026-12-01
+
+This release updates the `hegeltest-c` dependency to 0.53.3.
+
+## 0.54.2 - 2026-11-24
+
+This release updates the `hegeltest-c` dependency to 0.53.2.
+
+## 0.54.1 - 2026-11-20
+
+This patch sets a lower bound for the probability of checking a sampled invariant.
+
 ## 0.54.0 - 2026-11-19
 
 This release moves date and time generation into the engine, which now bundles a pinned IANA time zone database (`gs::temporal::tzdb_version()` names the release), gathers it under the new module `hegel::generators::temporal`, and rebuilds the `jiff` and `chrono` integrations on it. Time zones, zoned datetimes, instants, offsets, durations and calendar spans are now engine draws with the engine's shrinking, a drawn zone is stored by name so a saved failure means the same zone on every machine, and one draw in twenty on average targets a transition of the zone or an interesting calendar value, so the skipped and repeated wall times where date bugs live are generated deliberately rather than by luck. These parts of it are breaking:

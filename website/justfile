@@ -11,6 +11,12 @@ setup:
 build:
     npm run build
 
+generate-workload-snippets:
+    python3 scripts/workload-snippets.py
+
+check-workload-snippets:
+    python3 scripts/workload-snippets.py --check
+
 alias dev := serve
 
 # Run the dev server.

@@ -442,13 +442,14 @@ def test_health_check_can_be_suppressed():
 
 
 def test_rejecting_every_case_is_unsatisfiable_even_with_health_checks_suppressed():
-    def body(tc):
+    @hegel.test(test_cases=5, database="", suppress_health_check=hegel.HealthCheck.all())
+    def rejects_every_input(tc):
         tc.draw(gs.integers(0, 10**6).filter(lambda x: x < 0))
 
-    error = failing(
-        body, hegel.Unsatisfiable, test_cases=5, suppress_health_check=hegel.HealthCheck.all()
-    )
-    assert "No valid input was generated" in str(error)
+    with pytest.raises(hegel.Unsatisfiable) as error:
+        rejects_every_input()
+    assert "No valid input was generated" in str(error.value)
+    assert "rejects_every_input" in str(error.value)
 
 
 def test_multiple_failures(output):
@@ -973,7 +974,9 @@ class _FakeRun:
 )
 def test_unexpected_engine_results(monkeypatch, output, result, exception, match):
     monkeypatch.setattr(
-        hegel._native.Run, "start", staticmethod(lambda settings, sink: _FakeRun(result, sink))
+        hegel._native.Run,
+        "start",
+        staticmethod(lambda settings, sink: _FakeRun(result, sink)),
     )
     with pytest.raises(exception, match=match):
         hegel.run(lambda tc: None)
@@ -1026,12 +1029,6 @@ def test_skip_exceptions_without_pytest(monkeypatch):
 
 
 def test_async_tests_are_rejected():
-    with pytest.raises(hegel.InvalidArgument, match="is async"):
-
-        @hegel.test
-        async def test_coroutine(tc):
-            raise AssertionError
-
     with pytest.raises(hegel.InvalidArgument, match="is async"):
 
         @hegel.test

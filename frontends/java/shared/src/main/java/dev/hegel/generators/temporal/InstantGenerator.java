@@ -1,8 +1,8 @@
 package dev.hegel.generators.temporal;
 
 import dev.hegel.EngineAccess;
-import dev.hegel.Generator;
 import dev.hegel.TestCase;
+import dev.hegel.generators.ValueGenerator;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -29,7 +29,7 @@ import java.util.Objects;
  * a {@code max} can follow in either order, and without one the first draw fails with an {@link
  * IllegalArgumentException} because the default {@code max} is the last day of 9999.
  */
-public final class InstantGenerator implements Generator<Instant> {
+public final class InstantGenerator extends ValueGenerator<Instant> {
     /** The engine's instant range: the civil range of years {@code [-999999, 999999]}. */
     static final Instant MIN_ENGINE = Instant.ofEpochSecond(-31_619_087_596_800L);
 

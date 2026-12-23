@@ -13,9 +13,10 @@ import traceback
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from types import TracebackType
-from typing import Any, NoReturn, TypeVar
+from typing import Any, Concatenate, NoReturn, ParamSpec, Protocol, TypeVar, overload
 
 from hegel import _native
+from hegel._observability import _Observation
 from hegel.errors import (
     AssumeFailed,
     DidNotReproduce,
@@ -52,6 +53,23 @@ __all__ = [
 ]
 
 T = TypeVar("T")
+P = ParamSpec("P")
+S = TypeVar("S")
+
+
+class _TestDecorator(Protocol):
+    @overload
+    def __call__(self, fn: Callable[Concatenate[TestCase, P], Any], /) -> Callable[P, None]: ...
+
+    @overload
+    def __call__(
+        self, fn: Callable[Concatenate[S, TestCase, P], Any], /
+    ) -> Callable[Concatenate[S, P], None]: ...
+
+
+class _MainFunction(Protocol):
+    def __call__(self, argv: Sequence[str] | None = None) -> None: ...
+
 
 _HEGEL_DIR = os.path.dirname(os.path.abspath(__file__))
 _output_override = threading.local()
@@ -198,12 +216,17 @@ def _run_test_case(handle: _native.TestCase, test_fn: Callable[[TestCase], Any])
     wants_output = handle.wants_output()
     wants_detail = handle.wants_detail()
     tc = TestCase(handle, wants_output)
+    observation = _Observation() if handle.wants_observation() else None
+    tc._global.observation = observation
     outcome = _CaseOutcome(_native.STATUS_VALID, None, None, wants_output)
     try:
         _call_test(test_fn, tc)
     except (AssumeFailed, LoopDone) as signal:
         if isinstance(signal, AssumeFailed):
             outcome.status = _native.STATUS_INVALID
+            if observation is not None:
+                observation.metadata["status_reason"] = "failed to satisfy an assumption"
+                observation.metadata["status_reason_location"] = _user_location(signal)
     except StopTest:
         outcome.status = _native.STATUS_OVERRUN
     except (InvalidArgument, InternalError, KeyboardInterrupt, SystemExit):
@@ -219,6 +242,8 @@ def _run_test_case(handle: _native.TestCase, test_fn: Callable[[TestCase], Any])
         summary = _summary(outcome.exception)
         if wants_detail:
             detail = _format_exception(outcome.exception)
+    if observation is not None:
+        observation.submit(handle)
     handle.mark_complete(outcome.status, outcome.origin, summary, detail)
     return outcome
 
@@ -684,6 +709,26 @@ def _database_key_of(fn: Callable[..., Any]) -> str:
     return f"{getattr(fn, '__module__', '')}.{getattr(fn, '__qualname__', fn.__name__)}"
 
 
+@overload
+def test(fn: Callable[Concatenate[TestCase, P], Any], /) -> Callable[P, None]: ...
+
+
+@overload
+def test(
+    fn: Callable[Concatenate[S, TestCase, P], Any], /
+) -> Callable[Concatenate[S, P], None]: ...
+
+
+@overload
+def test(
+    fn: None = None,
+    /,
+    *,
+    settings: Settings | None = None,
+    **overrides: Any,
+) -> _TestDecorator: ...
+
+
 def test(
     fn: Callable[..., Any] | None = None,
     /,
@@ -792,6 +837,20 @@ def test(
             raise InvalidArgument("@hegel.test takes either a function or keyword settings")
         return decorate(fn)
     return decorate
+
+
+@overload
+def main(fn: Callable[[TestCase], Any], /) -> _MainFunction: ...
+
+
+@overload
+def main(
+    fn: None = None,
+    /,
+    *,
+    settings: Settings | None = None,
+    **overrides: Any,
+) -> Callable[[Callable[[TestCase], Any]], _MainFunction]: ...
 
 
 def main(

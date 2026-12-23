@@ -9,10 +9,11 @@ import queue
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 
 from hegel import _native
 from hegel._labels import combine_labels, label_from_name
+from hegel._observability import non_gc_time
 from hegel.errors import (
     AssumeFailed,
     InternalError,
@@ -40,6 +41,7 @@ __all__ = [
 ]
 
 T = TypeVar("T")
+F = TypeVar("F", bound=Callable[..., Any])
 
 RULE_LABEL = label_from_name("hegel.stateful.rule")
 VALUES_REUSABLE_LABEL = label_from_name("hegel.pool.values_reusable")
@@ -146,6 +148,26 @@ class Machine:
         self._min_concurrency = 1
         self._max_concurrency = 1
 
+    @overload
+    def rule(
+        self,
+        name: str,
+        apply: None = None,
+        *,
+        groups: Iterable[str] | None = None,
+        weight: float = 1.0,
+    ) -> Callable[[F], F]: ...
+
+    @overload
+    def rule(
+        self,
+        name: str,
+        apply: Callable[[TestCase], Any],
+        *,
+        groups: Iterable[str] | None = None,
+        weight: float = 1.0,
+    ) -> Machine: ...
+
     def rule(
         self,
         name: str,
@@ -190,6 +212,26 @@ class Machine:
         add(apply)
         return self
 
+    @overload
+    def invariant(
+        self,
+        name: str,
+        apply: None = None,
+        *,
+        always_run: bool = False,
+        pause_faults: bool = False,
+    ) -> Callable[[F], F]: ...
+
+    @overload
+    def invariant(
+        self,
+        name: str,
+        apply: Callable[[TestCase], Any],
+        *,
+        always_run: bool = False,
+        pause_faults: bool = False,
+    ) -> Machine: ...
+
     def invariant(
         self,
         name: str,
@@ -201,11 +243,10 @@ class Machine:
         """Add an invariant called ``name``, checked by ``apply(tc)``;
         usable as a decorator when ``apply`` is omitted.
 
-        Every invariant runs on the initial and final state. Between steps
-        each one runs with probability ``1 / steps``, keeping its expected
-        cost constant as the step count grows, unless ``always_run`` is
-        set, in which case it runs after every step. With ``pause_faults``
-        set, fault injection is paused for the duration of each check:
+        Every invariant runs on the initial and final state. Hegel samples
+        invariants at intermediate steps. Set ``always_run`` to check the
+        invariant after every step. With ``pause_faults`` set, fault
+        injection is paused for the duration of each check:
         inside `Antithesis <https://antithesis.com/>`_ the fuzzer stops
         injecting faults while the invariant runs, so it observes the
         system under test without a fault landing in the middle of the
@@ -282,6 +323,40 @@ def _note_trailer(tc: TestCase, exception: BaseException, trailer: str) -> None:
         tc.note(trailer)
 
 
+def _apply_step(tc: TestCase, step: Rule | Invariant) -> None:
+    child = tc._child(2)
+    observation = tc._global.observation
+    if observation is None:
+        step.apply(child)
+        return
+    if isinstance(step, Rule):
+        kind = "rule"
+        child._draw_state.rule_timing_key = f"generate:rule:{step.name}"
+    else:
+        kind = "invariant"
+    started = non_gc_time()
+    try:
+        step.apply(child)
+    finally:
+        elapsed = non_gc_time() - started - child._draw_state.draw_time
+        observation.add_time(f"execute:{kind}:{step.name}", max(0.0, elapsed))
+
+
+def _next_rule(tc: TestCase, machine: NativeMachine, worker: int, rules: list[Rule]) -> Rule | None:
+    observation = tc._global.observation
+    if observation is not None:
+        started = non_gc_time()
+    index = machine.next_rule(tc._handle, worker)
+    if index is None:
+        return None
+    if not 0 <= index < len(rules):  # nocov
+        raise InternalError(f"state_machine_next_rule returned out-of-range rule index {index}")
+    rule = rules[index]
+    if observation is not None:
+        observation.add_time(f"generate:rule:{rule.name}", non_gc_time() - started)
+    return rule
+
+
 def _check_invariants(
     tc: TestCase,
     invariants: list[Invariant],
@@ -299,11 +374,11 @@ def _check_invariants(
 
 def _apply_invariant(tc: TestCase, inv: Invariant) -> None:
     if not inv.pause_faults:
-        inv.apply(tc._child(2))
+        _apply_step(tc, inv)
         return
     tc._handle.pause_faults()
     try:
-        inv.apply(tc._child(2))
+        _apply_step(tc, inv)
     finally:
         tc._handle.unpause_faults()
 
@@ -345,16 +420,11 @@ def _run_sequential(
             tc.stop_span(False)
             break
         round_rejected = False
-        while (rule_index := machine.next_rule(tc._handle, 0)) is not None:
-            if not 0 <= rule_index < len(rules):  # nocov
-                raise InternalError(
-                    f"state_machine_next_rule returned out-of-range rule index {rule_index}"
-                )
-            current = rules[rule_index]
+        while (current := _next_rule(tc, machine, 0, rules)) is not None:
             tc.note(f"Step {steps_attempted + 1}: {current.name} {{")
             steps_attempted += 1
             try:
-                current.apply(tc._child(2))
+                _apply_step(tc, current)
             except AssumeFailed:
                 machine.rule_rejected(tc._handle, 0)
                 round_rejected = True
@@ -395,20 +465,14 @@ def _classify(exception: BaseException) -> _Event:
 def _worker_round(worker: int, tc: TestCase, rules: list[Rule], machine: NativeMachine) -> _Event:
     while True:
         try:
-            rule_index = machine.next_rule(tc._handle, worker)
-            if rule_index is not None and not 0 <= rule_index < len(rules):  # nocov
-                raise InternalError(
-                    f"state_machine_next_rule returned out-of-range rule index {rule_index}"
-                )
+            current = _next_rule(tc, machine, worker, rules)
         except BaseException as exception:  # nocov - the engine abandoned the case
             return _classify(exception)
-        if rule_index is None:
+        if current is None:
             return _Event("done")
-        current = rules[rule_index]
         tc.note(f"Rule: {current.name} {{")
-        rule_tc = tc._child(2)
         try:
-            current.apply(rule_tc)
+            _apply_step(tc, current)
         except BaseException as exception:
             event = _classify(exception)
             if event.kind == "invalid":
@@ -584,6 +648,26 @@ def _check_step_method(kind: str, method: Callable[..., Any]) -> None:
         pass
 
 
+@overload
+def rule(
+    fn: F,
+    *,
+    groups: Iterable[str] | None = None,
+    weight: float = 1.0,
+    name: str | None = None,
+) -> F: ...
+
+
+@overload
+def rule(
+    fn: None = None,
+    *,
+    groups: Iterable[str] | None = None,
+    weight: float = 1.0,
+    name: str | None = None,
+) -> Callable[[F], F]: ...
+
+
 def rule(
     fn: Callable[..., Any] | None = None,
     *,
@@ -618,6 +702,26 @@ def rule(
     return decorate if fn is None else decorate(fn)
 
 
+@overload
+def invariant(
+    fn: F,
+    *,
+    always_run: bool = False,
+    pause_faults: bool = False,
+    name: str | None = None,
+) -> F: ...
+
+
+@overload
+def invariant(
+    fn: None = None,
+    *,
+    always_run: bool = False,
+    pause_faults: bool = False,
+    name: str | None = None,
+) -> Callable[[F], F]: ...
+
+
 def invariant(
     fn: Callable[..., Any] | None = None,
     *,
@@ -629,11 +733,11 @@ def invariant(
     machine's state that fails by raising. The method takes the test case:
     ``def valid(self, tc)``.
 
-    Every invariant runs on the initial and final state. Between steps
-    each one runs with probability ``1 / steps``, unless
-    ``always_run=True``, in which case it runs after every step. With
-    ``pause_faults=True``, fault injection is paused for the duration of
-    each check: inside `Antithesis <https://antithesis.com/>`_ the fuzzer
+    Every invariant runs on the initial and final state. Hegel samples
+    invariants at intermediate steps. Set ``always_run=True`` to check the
+    invariant after every step. With ``pause_faults=True``, fault
+    injection is paused for the duration of each check: inside
+    `Antithesis <https://antithesis.com/>`_ the fuzzer
     stops injecting faults while the invariant runs; elsewhere the flag
     has no effect. Usable as ``@hegel.invariant`` or
     ``@hegel.invariant(...)``; ``name`` replaces the method name in the
@@ -811,16 +915,16 @@ def state_machine_test(machine: type[StateMachine], **settings: Any) -> Callable
 # -- pools ------------------------------------------------------------------
 
 
-class _PoolValues(_PrintsValue[Any]):
-    def __init__(self, pool: Pool, consume: bool) -> None:
+class _PoolValues(_PrintsValue[T]):
+    def __init__(self, pool: Pool[T], consume: bool) -> None:
         self.pool = pool
         self.consume = consume
         self.label = VALUES_CONSUMED_LABEL if consume else VALUES_REUSABLE_LABEL
 
-    def do_draw(self, tc: TestCase) -> Any:
+    def do_draw(self, tc: TestCase) -> T:
         return self.pool._draw(tc, self.consume)
 
-    def filter(self, predicate: Callable[[Any], bool]) -> Generator[Any]:
+    def filter(self, predicate: Callable[[T], Any]) -> Generator[T]:
         """A filtered consuming draw consumes only the value it yields;
         see :class:`_FilteredPoolValues`. A reusable draw has nothing to
         undo, so it filters like any other generator."""
@@ -835,7 +939,7 @@ class _PoolValues(_PrintsValue[Any]):
 FILTER_ATTEMPTS = _native.FILTER_ATTEMPTS
 
 
-class _FilteredPoolValues(_PrintsValue[Any]):
+class _FilteredPoolValues(_PrintsValue[T]):
     """``values_consumed().filter(...)``: each attempt consumes an
     engine-chosen value and tests it while it is still in the pool, so a
     rejected value never leaves the pool's map. Rejected values stay
@@ -845,18 +949,18 @@ class _FilteredPoolValues(_PrintsValue[Any]):
     rejected, and the draw then rejects the test case as a filter whose
     attempts run out does."""
 
-    def __init__(self, pool: Pool, predicates: list[Callable[[Any], bool]]) -> None:
+    def __init__(self, pool: Pool[T], predicates: list[Callable[[T], Any]]) -> None:
         self.pool = pool
         self.predicates = predicates
         self.label = combine_labels([FILTER_LABEL, VALUES_CONSUMED_LABEL])
 
-    def filter(self, predicate: Callable[[Any], bool]) -> Generator[Any]:
+    def filter(self, predicate: Callable[[T], Any]) -> Generator[T]:
         return _FilteredPoolValues(self.pool, [*self.predicates, predicate])
 
-    def _accepts(self, value: Any) -> bool:
+    def _accepts(self, value: T) -> bool:
         return all(p(value) for p in self.predicates)
 
-    def do_draw(self, tc: TestCase) -> Any:
+    def do_draw(self, tc: TestCase) -> T:
         return self.pool._draw_filtered(tc, self._accepts)
 
     def __repr__(self) -> str:
@@ -869,7 +973,7 @@ _REJECTED = object()
 _EXHAUSTED = object()
 
 
-class Pool:
+class Pool(Generic[T]):
     """A pool of values a stateful test accumulates, with generators that
     draw from it: :meth:`values_reusable` leaves the value in the pool,
     :meth:`values_consumed` removes it. Drawing from an empty pool rejects
@@ -898,7 +1002,7 @@ class Pool:
     def __init__(self, tc: TestCase) -> None:
         self._tc = tc
         self._handle = tc._handle.new_pool()
-        self._values: dict[int, Any] = {}
+        self._values: dict[int, T] = {}
 
     def __len__(self) -> int:
         return len(self._values)
@@ -908,7 +1012,7 @@ class Pool:
         """Whether the pool has no values."""
         return not self._values
 
-    def add(self, value: Any, tc: TestCase | None = None) -> None:
+    def add(self, value: T, tc: TestCase | None = None) -> None:
         """Add ``value`` to the pool. ``tc`` is the test case of the step
         adding it, by default the one the pool was created with."""
         handle = (tc or self._tc)._handle
@@ -917,26 +1021,26 @@ class Pool:
             raise InternalError("unexpected variable id in pool")
         self._values[variable_id] = value
 
-    def values_reusable(self) -> Generator[Any]:
+    def values_reusable(self) -> Generator[T]:
         """A generator of the pool's values that leaves the drawn value in
         the pool."""
         return _PoolValues(self, False)
 
-    def values_consumed(self) -> Generator[Any]:
+    def values_consumed(self) -> Generator[T]:
         """A generator of the pool's values that removes the drawn value
         from the pool, for values a step uses up (a handle it closes, say).
         The value is removed as soon as it is drawn, even if the step then
         rejects. Filtering it removes only the value that passes."""
         return _PoolValues(self, True)
 
-    def _draw(self, tc: TestCase, consume: bool) -> Any:
+    def _draw(self, tc: TestCase, consume: bool) -> T:
         tc.assume(self._values)
         variable_id = self._handle.generate(tc._handle, consume)
         if consume:
             return self._values.pop(variable_id)
         return self._values[variable_id]
 
-    def _draw_filtered(self, tc: TestCase, accepts: Callable[[Any], bool]) -> Any:
+    def _draw_filtered(self, tc: TestCase, accepts: Callable[[T], bool]) -> T:
         """A consuming draw of a value ``accepts``; see :class:`_FilteredPoolValues`.
         The ids the attempts rejected are put back however the attempts end,
         including by an error from the engine or the predicate."""
@@ -951,11 +1055,10 @@ class Pool:
         finally:
             for variable_id in rejected:
                 self._handle.restore(tc._handle, variable_id)
-        tc.reject()
-        raise AssertionError("unreachable")  # nocov
+        tc._reject()
 
     def _filtered_attempt(
-        self, tc: TestCase, accepts: Callable[[Any], bool], rejected: list[int]
+        self, tc: TestCase, accepts: Callable[[T], bool], rejected: list[int]
     ) -> Any:
         """One attempt: the accepted value, removed from the pool, or
         ``_REJECTED`` (its id left in ``rejected``), or ``_EXHAUSTED``
@@ -981,7 +1084,7 @@ class Pool:
         return f"Pool({len(self._values)} values)"
 
 
-class ConcurrentPool(Pool):
+class ConcurrentPool(Pool[T]):
     """A :class:`Pool` safe to share between the worker threads of a
     concurrent state machine. :meth:`add` must be given the worker's test
     case (the one the rule received), or it is an
@@ -1000,7 +1103,7 @@ class ConcurrentPool(Pool):
         with self._lock:
             return not self._values
 
-    def add(self, value: Any, tc: TestCase | None = None) -> None:
+    def add(self, value: T, tc: TestCase | None = None) -> None:
         if tc is None:
             raise InvalidArgument("ConcurrentPool.add needs the worker's test case: add(value, tc)")
         with self._lock:
@@ -1009,7 +1112,7 @@ class ConcurrentPool(Pool):
                 raise InternalError("unexpected variable id in pool")
             self._values[variable_id] = value
 
-    def _draw(self, tc: TestCase, consume: bool) -> Any:
+    def _draw(self, tc: TestCase, consume: bool) -> T:
         with self._lock:
             if not self._values:
                 tc.reject()
@@ -1019,7 +1122,7 @@ class ConcurrentPool(Pool):
             return self._values[variable_id]
 
     def _filtered_attempt(
-        self, tc: TestCase, accepts: Callable[[Any], bool], rejected: list[int]
+        self, tc: TestCase, accepts: Callable[[T], bool], rejected: list[int]
     ) -> Any:
         """Holds the lock from the engine draw to the map lookup, as
         ``_draw`` does, so the predicate runs under it. Other workers'

@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.6.8 - 2026-12-19
+
+This release updates the bundled libhegel engine to 0.53.8.
+
+## 0.6.7 - 2026-12-15
+
+This release updates the bundled libhegel engine to 0.53.7.
+
+## 0.6.6 - 2026-12-14
+
+This release updates the bundled libhegel engine to 0.53.6.
+
+## 0.6.5 - 2026-12-08
+
+This release updates the bundled libhegel engine to 0.53.5.
+
+## 0.6.4 - 2026-12-07
+
+This release updates the bundled libhegel engine to 0.53.4.
+
+## 0.6.3 - 2026-12-01
+
+This release updates the bundled libhegel engine to 0.53.3.
+
+## 0.6.2 - 2026-11-24
+
+This release updates the bundled libhegel engine to 0.53.2.
+
+## 0.6.1 - 2026-11-20
+
+This patch sets a lower bound for the probability of checking a sampled invariant.
+
 ## 0.6.0 - 2026-11-19
 
 This release moves the date and time generators into a new `gs.temporal` namespace, changes them to draw value objects instead of ISO strings, and adds generators for the other date and time values the engine now draws: zoned datetimes, instants, UTC offsets, time zones, calendar spans and JavaScript `Date`s.

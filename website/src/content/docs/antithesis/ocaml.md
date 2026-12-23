@@ -14,6 +14,8 @@ open Hegel
 
 let busy_timeout_ms = 5_000
 
+let inject_bug = Option.is_some (Sys.getenv_opt "BANK_INJECT_BUG")
+
 type config =
   { accounts : int
   ; initial_balance : int
@@ -74,8 +76,7 @@ let open_db path = ...
 
 let with_db path f =
   let db = open_db path in
-  Fun.protect ~finally:(fun () -> 
-    ignore (Sqlite3.db_close db)) (fun () -> f db)
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db)) (fun () -> f db)
 ;;
 ```
  `step` prepares a SQL statement, binds its parameters, runs it, and returns the first column of the first row or `None` if there is no row. `select_int` returns the integer from a query. `execute` executes a statement and throws away the resulting value. `open_db` opens a connection with the busy timeout set, and `with_db` opens a connection, runs a function on it, and closes the connection.
@@ -149,7 +150,7 @@ let transfer t ~source ~dest ~amount =
           ~params:[ int source ]
           ()
       in
-      if balance < amount
+      if (not inject_bug) && balance < amount
       then (
         execute db "ROLLBACK" ();
         Insufficient_funds)

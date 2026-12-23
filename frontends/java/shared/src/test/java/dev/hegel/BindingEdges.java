@@ -3,11 +3,13 @@ package dev.hegel;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hegel.generators.temporal.ZoneSource;
 import dev.hegel.lowlevel.Abi;
 import dev.hegel.lowlevel.Libhegel;
+import dev.hegel.lowlevel.LibhegelException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -27,6 +29,12 @@ final class BindingEdges {
 
     /** Every structured draw rejects a NULL test case before writing anything out. */
     static void structuredDrawsReportNullHandles(Libhegel lib) {
+        byte[][] bytes = new byte[1][];
+        assertEquals(Abi.E_INVALID_HANDLE, lib.generateBytes(0, 0, 4, bytes));
+        assertNull(bytes[0]);
+        assertEquals(Abi.E_INVALID_HANDLE, lib.generateIntegerBig(0, new byte[] {0}, new byte[] {1}, bytes));
+        assertNull(bytes[0]);
+
         LocalDate d = LocalDate.of(2000, 1, 1);
         LocalDate[] date = new LocalDate[1];
         assertEquals(Abi.E_INVALID_HANDLE, lib.generateDate(0, d, d, 0, date));
@@ -450,5 +458,131 @@ final class BindingEdges {
             ZoneSource.setDefault(ZoneSource.getDefault());
         }
         lib.zoneSourceFree(source);
+    }
+
+    private static void oneCaseRun(Libhegel lib, java.util.function.LongConsumer beforeFirstCase) {
+        oneCaseRun(lib, beforeFirstCase, tc -> {});
+    }
+
+    /**
+     * Drive a run of one passing test case, after {@code beforeFirstCase} has seen the run handle;
+     * {@code duringCase} sees the test case before it is completed.
+     */
+    private static void oneCaseRun(
+            Libhegel lib, java.util.function.LongConsumer beforeFirstCase, java.util.function.LongConsumer duringCase) {
+        long[] out = new long[1];
+        assertEquals(Abi.OK, lib.settingsNew(out));
+        long settings = out[0];
+        lib.settingsTestCases(settings, 1);
+        lib.settingsDatabase(settings, "");
+        long run = lib.runStart(settings, null);
+        beforeFirstCase.accept(run);
+        long tc = lib.nextTestCase(run);
+        duringCase.accept(tc);
+        assertEquals(Abi.OK, lib.markComplete(tc, Abi.STATUS_VALID, null, null, null));
+        lib.testCaseFree(tc);
+        assertEquals(0, lib.nextTestCase(run));
+        lib.runFree(run);
+        lib.settingsFree(settings);
+    }
+
+    /**
+     * Every observability call through the binding: the two settings, a run's own record callback,
+     * the data a frontend adds to a test case's record, and listeners with and without a release hook, including ones that throw. {@code
+     * liveObservers} counts the listeners the binding still holds state for.
+     */
+    static void observability(Libhegel lib, IntSupplier liveObservers) {
+        long[] out = new long[1];
+        assertEquals(Abi.OK, lib.settingsNew(out));
+        long settings = out[0];
+        lib.settingsObservability(settings, null);
+        assertNull(lib.settingsGetObservability(settings));
+        lib.settingsObservability(settings, "default");
+        assertEquals("", lib.settingsGetObservability(settings));
+        lib.settingsObservability(settings, "some/records");
+        assertEquals("some/records", lib.settingsGetObservability(settings));
+        lib.settingsObservability(settings, "disabled");
+        assertNull(lib.settingsGetObservability(settings));
+        lib.settingsObservabilityPhases(settings, Abi.PHASE_SHRINK);
+        assertEquals(Abi.PHASE_SHRINK, lib.settingsGetObservabilityPhases(settings));
+        lib.settingsFree(settings);
+
+        List<String> records = new java.util.ArrayList<>();
+        oneCaseRun(lib, run -> lib.runSetObservabilityCallback(run, records::add));
+        assertEquals(2, records.size(), records.toString());
+        assertTrue(records.get(0).contains("\"type\":\"test_case\""), records.get(0));
+        assertTrue(records.get(1).contains("\"type\":\"info\""), records.get(1));
+
+        records.clear();
+        oneCaseRun(lib, run -> lib.runSetObservabilityCallback(run, records::add), tc -> {
+            assertTrue(lib.testCaseWantsObservation(tc));
+            lib.testCaseSetObservationData(tc, "{\"generate:x\":[1,\"✓\"]}");
+            lib.testCaseSetObservationMetadata(
+                    tc,
+                    "{\"timing\":{\"generate:x\":0.25},\"predicates\":{\"assume() in t (line 1)\":"
+                            + "{\"satisfied\":1,\"unsatisfied\":0}},\"sys.argv\":[\"a\",\"\"],\"imported_at\":12.5}");
+            LibhegelException unknown =
+                    assertThrows(LibhegelException.class, () -> lib.testCaseSetObservationMetadata(tc, "{\"nope\":1}"));
+            assertTrue(unknown.getMessage().contains("invalid observation metadata"), unknown.getMessage());
+        });
+        assertTrue(records.get(0).contains("\"arguments\":{\"x\":[1,\"✓\"]}"), records.get(0));
+        assertTrue(records.get(0).contains("\"generate:x\":0.25"), records.get(0));
+        assertTrue(records.get(0).contains("\"sys.argv\":[\"a\",\"\"]"), records.get(0));
+        assertTrue(records.get(0).contains("\"imported_at\":12.5"), records.get(0));
+        assertTrue(records.get(0).contains("\"satisfied\":1"), records.get(0));
+
+        records.clear();
+        oneCaseRun(
+                lib,
+                run -> {
+                    lib.runSetObservabilityCallback(run, records::add);
+                    lib.runSetObservabilityCallback(run, null);
+                },
+                tc -> {
+                    assertFalse(lib.testCaseWantsObservation(tc));
+                    lib.testCaseSetObservationData(tc, "not read");
+                    lib.testCaseSetObservationMetadata(tc, "not read");
+                });
+        assertEquals(List.of(), records);
+
+        int held = liveObservers.getAsInt();
+        AtomicInteger released = new AtomicInteger();
+        List<Long> threads = new java.util.ArrayList<>();
+        long own = lib.addObservabilityCallback(
+                (record, thread) -> {
+                    records.add(record);
+                    threads.add(thread);
+                },
+                false,
+                released::incrementAndGet);
+        long everywhere = lib.addObservabilityCallback((record, thread) -> records.add("all:" + record), true, null);
+        assertEquals(held + 2, liveObservers.getAsInt());
+        oneCaseRun(lib, run -> {});
+        assertEquals(4, records.size(), records.toString());
+        assertTrue(records.get(0).contains("\"type\":\"test_case\""), records.get(0));
+        assertTrue(records.get(1).startsWith("all:"), records.get(1));
+        assertEquals(threads.get(0), threads.get(1));
+        lib.removeObservabilityCallback(own);
+        assertEquals(1, released.get());
+        lib.removeObservabilityCallback(everywhere);
+        assertEquals(held, liveObservers.getAsInt());
+        lib.removeObservabilityCallback(own);
+
+        records.clear();
+        long throwing = lib.addObservabilityCallback(
+                (record, thread) -> {
+                    records.add(record);
+                    throw new IllegalStateException("listener");
+                },
+                false,
+                () -> {
+                    released.incrementAndGet();
+                    throw new IllegalStateException("release");
+                });
+        oneCaseRun(lib, run -> {});
+        assertEquals(2, records.size(), records.toString());
+        lib.removeObservabilityCallback(throwing);
+        assertEquals(2, released.get());
+        assertEquals(held, liveObservers.getAsInt());
     }
 }

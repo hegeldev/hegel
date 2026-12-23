@@ -24,12 +24,40 @@ fn fs_write_truncates_an_existing_file() {
 fn fs_append_creates_then_extends_a_file() {
     let dir = TempDir::new().unwrap();
     let path = temp_path(&dir, "file");
-    fs::append(&path, b"first line\n").unwrap();
-    fs::append(&path, b"second line\n").unwrap();
+    let mut first = fs::AppendFile::open(&path).unwrap();
+    let mut second = fs::AppendFile::open(&path).unwrap();
+    first.append(b"first line\n").unwrap();
+    second.append(b"second line\n").unwrap();
+    first.append(b"third line\n").unwrap();
     assert_eq!(
         fs::read(&path).unwrap(),
-        b"first line\nsecond line\n".to_vec()
+        b"first line\nsecond line\nthird line\n".to_vec()
     );
+}
+
+#[test]
+#[cfg(unix)]
+fn append_holds_the_lock_across_short_writes() {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    let dir = TempDir::new().unwrap();
+    let path = temp_path(&dir, "file");
+    let mut writer = fs::AppendFile::open(&path).unwrap();
+    let other = open(&path, OFlags::WRONLY, Mode::empty()).unwrap();
+    let try_lock = || flock(&other, FlockOperation::NonBlockingLockExclusive);
+    writer
+        .with_lock(|fd| {
+            imp::write_all(b"record\n", |chunk| {
+                assert_eq!(try_lock(), Err(rustix::io::Errno::WOULDBLOCK));
+                rustix::io::write(fd, &chunk[..1])
+            })
+        })
+        .unwrap();
+    try_lock().unwrap();
+    flock(&other, FlockOperation::Unlock).unwrap();
+    assert!(writer.with_lock(|_| Err(Error)).is_err());
+    try_lock().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"record\n");
 }
 
 #[test]
@@ -135,6 +163,22 @@ fn fs_rename_moves_and_replaces() {
     assert_eq!(fs::read(&to).unwrap(), b"new".to_vec());
 }
 
+#[cfg(unix)]
+#[test]
+fn fs_modified_reads_the_modification_time_in_nanoseconds() {
+    let dir = TempDir::new().unwrap();
+    let file = temp_path(&dir, "file");
+    fs::write(&file, b"x").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::new(42, 7))
+        .unwrap();
+    assert_eq!(fs::modified(&file).unwrap(), 42_000_000_007);
+    assert!(fs::modified(&temp_path(&dir, "missing")).is_err());
+}
+
 #[test]
 fn fs_rename_of_missing_source_fails() {
     let dir = TempDir::new().unwrap();
@@ -216,9 +260,22 @@ fn urandom_is_unavailable() {
     assert!(urandom(&mut buf).is_err());
 }
 
+/// Create `path` if needed and set its modification time to `secs` after
+/// the epoch, as Antithesis's touch does.
+#[cfg(unix)]
+pub(crate) fn touch(path: &std::path::Path, secs: u64) {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs))
+        .unwrap();
+}
+
 /// Compile `source` into a shared library in `dir` and return its path.
 #[cfg(unix)]
-fn build_library(dir: &TempDir, name: &str, source: &str) -> String {
+pub(crate) fn build_library(dir: &TempDir, name: &str, source: &str) -> String {
     let c_file = temp_path(dir, &format!("{name}.c"));
     std::fs::write(&c_file, source).unwrap();
     let lib = temp_path(dir, &format!("lib{name}.so"));

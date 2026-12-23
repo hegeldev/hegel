@@ -226,6 +226,55 @@ pub(crate) fn output_callback(
     }
 }
 
+#[pyclass(frozen, module = "hegel._native")]
+struct ObservationListener(Arc<OutputSink>);
+
+unsafe extern "C" fn observe_record(data: *mut c_void, record: c::hegel_string_t, _: u64) {
+    unsafe { output_trampoline(data, record.data, record.len) };
+}
+
+unsafe extern "C" fn release_listener(data: *mut c_void) {
+    // SAFETY: libhegel releases its Arc after the last in-flight delivery.
+    drop(unsafe { Arc::from_raw(data.cast::<OutputSink>()) });
+}
+
+#[pymethods]
+impl ObservationListener {
+    #[new]
+    fn new(sink: Py<PyAny>, all_threads: bool) -> PyResult<Self> {
+        let sink = OutputSink::new(sink);
+        let data = Arc::into_raw(sink.clone()).cast_mut().cast();
+        let result = with_ctx(|ctx| {
+            check(unsafe {
+                c::hegel_add_observability_callback(
+                    ctx,
+                    Some(observe_record),
+                    data,
+                    all_threads,
+                    Some(release_listener),
+                )
+            })
+        });
+        if let Err(error) = result {
+            unsafe { release_listener(data) };
+            return Err(error);
+        }
+        Ok(Self(sink))
+    }
+
+    fn remove(&self) -> PyResult<()> {
+        with_ctx(|ctx| {
+            check(unsafe {
+                c::hegel_remove_observability_callback(
+                    ctx,
+                    Some(observe_record),
+                    self.0.user_data(),
+                )
+            })
+        })
+    }
+}
+
 /// Invoked from inside libhegel calls on the calling thread, with or
 /// without the GIL held. An exception from the sink cannot propagate into
 /// the engine, so it is reported as unraisable.
@@ -315,6 +364,7 @@ fn _native(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("RetrySignal", py.get_type::<RetrySignal>())?;
     m.add_class::<Settings>()?;
     m.add_class::<Run>()?;
+    m.add_class::<ObservationListener>()?;
     m.add_class::<RunResult>()?;
     m.add_class::<TestCase>()?;
     m.add_class::<Collection>()?;

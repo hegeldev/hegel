@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.11.3 - 2026-12-19
+
+This release updates the bundled libhegel engine to 0.53.8.
+
+## 0.11.2 - 2026-12-15
+
+This release updates the bundled libhegel engine to 0.53.7.
+
+## 0.11.1 - 2026-12-14
+
+This release updates the bundled libhegel engine to 0.53.6.
+
+## 0.11.0 - 2026-12-11
+
+This release raises the minimum Go version to 1.26.12.
+
+This patch adds `hegel.WithReplay(blob)`, which replays the reproduction blob of a failure instead of generating test cases, and a matching repeatable `--replay` flag for `hegel.Workload` ([hegel-go#191](https://github.com/hegeldev/hegel-go/issues/191)). Failure reports now end with the option to paste in place of the bare `reproduction blob:` line:
+
+```
+To reproduce this failure, add this option to the test:
+    hegel.WithReplay("AAIAAAAACgEAAABlAAoBAAAACg==")
+```
+
+Every blob given is replayed and every failure it reproduces is reported. A run whose blobs no longer fail is an error, so a fixed failure reminds you to remove the option. An empty blob is ignored, so `hegel.WithReplay(*flagValue)` only replays when the flag is set.
+
+## 0.10.6 - 2026-12-08
+
+This release updates the bundled libhegel engine to 0.53.5.
+
+## 0.10.5 - 2026-12-07
+
+This release updates the bundled libhegel engine to 0.53.4.
+
+## 0.10.4 - 2026-12-01
+
+This release updates the bundled libhegel engine to 0.53.3.
+
+## 0.10.3 - 2026-11-24
+
+This release updates the bundled libhegel engine to 0.53.2.
+
+## 0.10.2 - 2026-11-20
+
+This patch sets a lower bound for the probability of checking a sampled invariant.
+
+## 0.10.1 - 2026-11-20
+
+This patch fixes `hegel.Test` failing a test without saying why when the run ends without a verdict on the property, such as a failed health check, a flaky test or an engine error. The test now fails with the run's error message, for example `FailedHealthCheck: FilterTooMuch` ([#116](https://github.com/hegeldev/hegel/issues/116)).
+
 ## 0.10.0 - 2026-11-19
 
 This release adds the `temporal` package, `hegel.dev/go/hegel/temporal`, which is now where Hegel's date and time generators live, and deprecates `hegel.Dates()` and `hegel.Datetimes()` in favour of `temporal.Dates()` and `temporal.Datetimes()`. The package also has new generators for durations, UTC offsets, time zones and times in time zones (`temporal.Durations()`, `temporal.Offsets()`, `temporal.Zones()` and `temporal.ZonedDatetimes()`), zone sources that say which time zone database they draw from, and new options on `Dates()` and `Datetimes()`. `Default` changes for two types, described at the end.

@@ -144,7 +144,7 @@ use hegel::generators as gs;
 
 **Cargo silently ignores files in `frontends/rust/tests/<lib>/` that aren't referenced from `main.rs`.** A new sibling file isn't compiled until you add `mod <name>;` to `main.rs`. The `just lint` recipe runs `scripts/check-test-modules.py`, which catches orphan files; rely on it rather than memory.
 
-Tests for *every* generator in the lib (per new-generator skill: sanity, per-builder, composition, panic, randomized-bound) and every `default()` impl (per new-default-generator skill) all go under this directory. Panic tests do **not** go into the global `frontends/rust/tests/test_validation.rs` for feature-gated libs — they need the feature flag and live with the rest of the lib's tests.
+Tests for *every* generator in the lib (per new-generator skill: sanity, per-builder, composition, panic, randomized-bound) and every `default()` impl (per new-default-generator skill) all go under this directory. Panic tests do **not** go into the global `frontends/rust/tests/generators/test_validation.rs` for feature-gated libs — they need the feature flag and live with the rest of the lib's tests.
 
 Group sibling files by topic, not by exact type — e.g. all duration-shaped types in `duration.rs`, all timezone types in `tz.rs`. Start with one or two files and split further as the lib grows.
 

@@ -8,9 +8,7 @@
 # events); test_explain_phase_is_separate_from_shrink_phase (Phase.explain);
 # test_stateful_states_are_deduped,
 # test_stateful_with_one_of_bundles_states_are_deduped (Bundle events);
-# test_statistics_for_threshold_problem, test_statistics_with_events_and_target's
-# 'Highest target score' assertion (libhegel reports no target scores).
-# Hegel has no statistics API: the tests read the ``show_statistics`` output.
+# test_statistics_for_threshold_problem.
 # This file is part of Hypothesis, which may be found at
 # https://github.com/HypothesisWorks/hypothesis/
 #
@@ -63,7 +61,7 @@ def test_does_not_report_on_examples():
     assert not unique_events(stats)
 
 
-def test_statistics_with_events():
+def test_statistics_with_events_and_target():
     @hegel.test(show_statistics=True)
     def test(tc):
         value = tc.draw(gs.integers(0, 10_000))
@@ -74,6 +72,12 @@ def test_statistics_with_events():
     stats = call_for_statistics(test)
     assert re.search(r"^  \* \d+: [\d.]+% of test cases$", stats, re.M), stats
     assert re.search(r"^  \* value: count \d+, min \d+", stats, re.M), stats
+    assert "during generate phase" in stats
+    assert "Typical runtimes:" in stats
+    assert "in data generation" not in stats
+    assert "Highest target score:" in stats
+    assert '(label="a target")' in stats
+    assert "Stopped because" in stats
 
 
 @hegel.test

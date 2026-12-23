@@ -18,7 +18,7 @@ import typing
 import uuid
 import zoneinfo
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeVar, overload
 
 from hegel.errors import InvalidArgument, ResolutionFailed
 from hegel.generators.base import Generator
@@ -47,6 +47,8 @@ from hegel.generators.temporal import (
 )
 
 __all__ = ["from_type", "register_type_generator"]
+
+T = TypeVar("T")
 
 _registry: dict[Any, Any] = {}
 _TypeAliasType: Any = getattr(typing, "TypeAliasType", None)  # Python 3.12+
@@ -222,6 +224,14 @@ def _bytes_satisfies(element: Any) -> bool:
     if typing.get_origin(element) in (typing.Union, types.UnionType):
         return any(_bytes_satisfies(member) for member in typing.get_args(element))
     return isinstance(element, type) and _safe_issubclass(int, element)
+
+
+@overload
+def from_type(type_: type[T]) -> Generator[T]: ...
+
+
+@overload
+def from_type(type_: Any) -> Generator[Any]: ...
 
 
 def from_type(type_: Any) -> Generator[Any]:

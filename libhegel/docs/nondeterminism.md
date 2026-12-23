@@ -46,8 +46,10 @@ for it:
 - The **execution cache** (`exec_cache.rs`) keys every executed
   conclusion on its serialized realized values. The same values
   concluding with a different status or origin is the flip's main
-  channel; it also lets exact repeats of a conclusion be served without
-  re-running the body while the run is deterministic.
+  channel. During deterministic shrinking, the **choice tree**
+  (`data_tree.rs`) handles all replay predictions, including exact
+  repeats. Whenever Hegel runs the test, it still checks whether the
+  same choices produced a different status or failure origin.
 - Every generation-discovered failure gets a **first-interesting check**
   before anything consumes it: `FIRST_CHECK_REPLAYS` (4) exact replays,
   stopping at the first miss. A miss flips the run and the check's
@@ -70,9 +72,9 @@ as a lint. Under `error` the engine also keeps a **kind ledger** (map
 from value-prefix hash to the choice kind drawn next) that catches
 structural drift between executions with a position-naming diagnostic.
 
-Once flipped: the execution cache stops recording and serving (serving
-the first recorded verdict is exactly the bias the multi-run machinery
-exists to avoid), and targeting switches to a measured race (below). Every replay executes the body.
+On a flip, the engine clears the execution cache and drops the choice tree.
+The graph shrinker executes every replay to measure how often a candidate
+fails. Targeting switches to a measured race (below).
 
 ## The counterexample
 
@@ -324,9 +326,10 @@ replay, no stored nondeterministic state behind it — is reported without
 one, because another origin's flake says nothing about it. An
 unconfirmed origin still fails the run, caveat-only and without a blob,
 and only when nothing confirmed or trusted was found, so a leaked fluke
-never displaces a real failure. Under `show_statistics` one line reports
-the measurement replays and how many failed — the only sub-Debug surface
-that reveals a quiet flip and its cost.
+never displaces a real failure. When a run switches to nondeterministic
+handling, `show_statistics` reports the measurement replays and how many
+failed. This line is the only sub-Debug output that reveals a quiet flip
+and its cost.
 
 Executions whose failure can become the report are **stamped**
 (`hegel_test_case_wants_detail` reports them): confirmation batches,

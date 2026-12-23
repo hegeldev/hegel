@@ -20,13 +20,13 @@ class FfmCoverageTest {
             MemorySegment line = arena.allocate(bytes.length);
             MemorySegment.copy(bytes, 0, line, ValueLayout.JAVA_BYTE, 0, bytes.length);
             AtomicReference<String> got = new AtomicReference<>();
-            RealLibhegel.emitLine(got::set, MemorySegment.NULL, line, bytes.length);
+            FfmLibhegel.emitLine(got::set, MemorySegment.NULL, line, bytes.length);
             assertEquals("hello", got.get());
             // A throwing consumer must be swallowed: an exception escaping an upcall kills the VM.
             Consumer<String> throwing = s -> {
                 throw new IllegalStateException("never escapes");
             };
-            RealLibhegel.emitLine(throwing, MemorySegment.NULL, line, bytes.length);
+            FfmLibhegel.emitLine(throwing, MemorySegment.NULL, line, bytes.length);
         }
     }
 }

@@ -58,7 +58,9 @@ class Component:
     the version it replaces to the new one.
 
     A `weekly` component (the OCaml frontend, whose every release is a pull
-    request a maintainer of opam-repository reviews) is not released by a
+    request a maintainer of opam-repository reviews, and the Java frontend,
+    because Maven Central limits how many releases and bytes an organization
+    publishes in a month) is not released by a
     push to main: its release files stay on main until the weekly run
     (`release --weekly`) folds them into one release. A libhegel release
     leaves it an `engine_bump_file` instead of patch-bumping it.
@@ -205,10 +207,11 @@ JAVA = Component(
     manifests=(
         "frontends/java/pom.xml",
         "frontends/java/hegel-lowlevel/pom.xml",
+        "frontends/java/hegel-natives/pom.xml",
         "frontends/java/hegel/pom.xml",
         "frontends/java/hegel-jna/pom.xml",
     ),
-    crates=("hegel-parent", "hegel-lowlevel", "hegel", "hegel-jna"),
+    crates=("hegel-parent", "hegel-lowlevel", "hegel-natives", "hegel", "hegel-jna"),
     source_dirs=(
         "frontends/java/shared/src/main/",
         "frontends/java/hegel-lowlevel/src/main/",
@@ -216,11 +219,13 @@ JAVA = Component(
         "frontends/java/hegel-jna/src/main/",
         "frontends/java/pom.xml",
         "frontends/java/hegel-lowlevel/pom.xml",
+        "frontends/java/hegel-natives/pom.xml",
         "frontends/java/hegel/pom.xml",
         "frontends/java/hegel-jna/pom.xml",
     ),
     engine_bump_entry="This release updates the bundled libhegel engine to {version}.",
     install_docs=("frontends/java/README.md",),
+    weekly=True,
 )
 # The C# frontend's version is the <Version> of Directory.Build.props, which
 # every project in the solution inherits: the `Hegel` package and the
@@ -831,6 +836,26 @@ def latest_frontend_tags(root: Path) -> list[str]:
     return [frontend.tag(tagged_version(root, frontend)) for frontend in FRONTENDS]
 
 
+def binary_assets(root: Path, tag: str, output_dir: Path) -> list[Path]:
+    """Require both Linux builds for C++ tags that ship binary archives."""
+    component, version = component_of_tag(tag)
+    if component != CPP or not subprocess.check_output(
+        ["git", "ls-tree", tag, "frontends/cpp/scripts/binary-archive.sh"], cwd=root
+    ):
+        return []
+    assets = []
+    for arch in ("amd64", "arm64"):
+        archive = output_dir / f"{CPP.source_archive_stem(version)}-linux-{arch}.tar.gz"
+        checksum = output_dir / f"{archive.name}.sha256"
+        if not archive.is_file() or not checksum.is_file():
+            raise FileNotFoundError(f"Missing {archive.name} or its checksum. Rerun the C++ release jobs.")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        if checksum.read_text() != f"{digest}  {archive.name}\n":
+            raise ValueError(f"Invalid checksum for {archive.name}")
+        assets.extend([archive, checksum])
+    return assets
+
+
 def publish_source_archive(tag: str, output_dir: Path) -> None:
     """Attach the source archive of the frontend release `tag` names to the
     GitHub release on that tag, creating the release if there is none.
@@ -849,6 +874,7 @@ def publish_source_archive(tag: str, output_dir: Path) -> None:
     if view.returncode == 0 and view.stdout.strip() == "false":
         print(f"The release of {tag} is already published.")
         return
+    binaries = binary_assets(ROOT, tag, output_dir)
     files = build_source_release(ROOT, tag, output_dir)
     if view.returncode != 0:
         subprocess.run(
@@ -863,7 +889,7 @@ def publish_source_archive(tag: str, output_dir: Path) -> None:
             cwd=ROOT,
         )
     subprocess.run(
-        ["gh", "release", "upload", tag, files["archive"], files["checksum"], "--clobber"],
+        ["gh", "release", "upload", tag, files["archive"], files["checksum"], *binaries, "--clobber"],
         check=True,
         cwd=ROOT,
     )

@@ -34,7 +34,7 @@ def test_can_allow_nil_uuid_with_none_version():
 
 
 def test_can_only_allow_nil_uuid_with_none_version():
-    with pytest.raises(InvalidArgument):
+    with pytest.raises(InvalidArgument, match="nil UUID has no version"):
         check_can_generate_examples(gs.uuids(version=4, allow_nil=True))
     with pytest.raises(InvalidArgument):
         check_can_generate_examples(gs.uuids(version=None, allow_nil="not a bool"))

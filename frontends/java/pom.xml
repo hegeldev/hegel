@@ -6,7 +6,7 @@
 
   <groupId>dev.hegel</groupId>
   <artifactId>hegel-parent</artifactId>
-  <version>0.14.1</version>
+  <version>0.16.3</version>
   <packaging>pom</packaging>
 
   <name>hegel-java parent</name>
@@ -44,6 +44,7 @@
 
   <modules>
     <module>hegel-lowlevel</module>
+    <module>hegel-natives</module>
     <module>hegel</module>
     <module>hegel-jna</module>
   </modules>
@@ -54,8 +55,8 @@
     <junit.version>5.11.4</junit.version>
     <jacoco.version>0.8.14</jacoco.version>
     <!-- The engine is the in-tree libhegel (../../libhegel), built by `just java::build-libhegel`;
-         scripts/engine.py stages it into each frontend jar's build output as the bundled native for
-         the host (`local`), or every platform's library from the GitHub release of the libhegel
+         scripts/engine.py stages it into the hegel-natives jar's build output as the bundled native
+         for the host (`local`), or every platform's library from the GitHub release of the libhegel
          version in ../../libhegel/Cargo.toml (`release`, which the release profile selects). -->
     <hegel.natives.source>local</hegel.natives.source>
     <!-- Set -Dhegel.natives.skip=true to skip the staging (e.g. to build the javadoc without an
@@ -145,9 +146,10 @@
           </executions>
         </plugin>
 
-        <!-- Stage the libhegel native libraries into the build output so they are packaged
-             into the jar as classpath resources (native/<os>-<arch>/libhegel.<ext>). Runs
-             before compile/test so the test JVM resolves the bundled native too. -->
+        <!-- Stage the libhegel native libraries into the build output of hegel-natives, the one
+             module that declares this plugin, so they are packaged into its jar as classpath
+             resources (native/<os>-<arch>/libhegel.<ext>). The bindings depend on that module, so
+             their test JVMs resolve the bundled native too. -->
         <plugin>
           <groupId>org.codehaus.mojo</groupId>
           <artifactId>exec-maven-plugin</artifactId>
@@ -309,8 +311,8 @@
       </properties>
     </profile>
 
-    <!-- Activated for publishing to Maven Central, via `mvn deploy -P release`. The jars bundle
-         every platform's library from the libhegel GitHub release. -->
+    <!-- Activated for publishing to Maven Central, via `mvn deploy -P release`. The hegel-natives
+         jar bundles every platform's library from the libhegel GitHub release. -->
     <profile>
       <id>release</id>
       <properties>

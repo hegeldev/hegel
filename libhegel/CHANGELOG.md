@@ -1,5 +1,81 @@
 # Changelog
 
+## 0.53.8 - 2026-12-19
+
+This patch adds `hegel_antithesis_setup_complete`, which tells [Antithesis](https://antithesis.com/) that setup is over and, on tenants running Antithesis 69 or later, waits until the first Antithesis rollout starts, which marks the start of the fuzzing campaign. Everything a driver does before the call runs once and is shared by every timeline, and everything after it runs afresh in each timeline. Outside Antithesis the call does nothing, and on older tenants or under `snouty validate` it reports setup complete and returns at once.
+
+libhegel now sends its Antithesis events, assertions and setup complete, through libvoidstar's `fuzz_json_data` and `fuzz_flush`, as the Antithesis SDKs do, and falls back to appending them to `$ANTITHESIS_OUTPUT_DIR/sdk.jsonl` when libvoidstar cannot be loaded. A failure to report setup complete is logged rather than raised, as a failure to report an assertion already was.
+
+## 0.53.7 - 2026-12-15
+
+This patch improves the performance of writing observability records to disk. Runs that cross midnight now write all records and the summary under the UTC date the run started.
+
+Hegel also skips more redundant test cases during shrinking and can find smaller integers when the values that trigger a failure fall into separate ranges.
+
+## 0.53.6 - 2026-12-14
+
+This patch adds per-test-case JSON observations and end-of-run statistics.
+Turn on the new `observability` setting (`hegel_settings_set_observability`,
+`observability = "default"` in `hegel.toml`, or `HEGEL_OBSERVABILITY=1`) to write
+dated JSON Lines files under `.hegel/observed/`, or give it a directory
+instead (`observability = "records"`, or `HEGEL_OBSERVABILITY=records`) to
+write them there. Register a callback with
+`hegel_run_set_observability_callback` to receive records in memory.
+Use `hegel_add_observability_callback` to listen across runs on the current
+thread or all threads. Listeners receive the same records as files and
+per-run callbacks, including the shrinker’s verdict when the run advances.
+
+By default the engine records the generate and target phases.
+The `observability_phases` setting (`hegel_settings_set_observability_phases`,
+or `HEGEL_OBSERVABILITY_PHASES`) takes the same phase names as `phases` to
+choose others. Each reproduced final failure gets a separate record with
+`how_generated` set to `minimal failing test case` and a null phase, regardless
+of the selected phases. It does not count toward the statistics. Other
+replays and blob reproductions are excluded.
+
+A shrink-phase record names the shrink pass invocation that ran it in
+`metadata.shrink`: the pass, its sweep, an invocation number counting pass
+invocations in order, and a candidate number within that invocation. It also
+says whether the candidate was a full choice sequence or a prefix the test
+extended (`kind`), whether the test's choices drifted from the candidate
+(`misaligned`), and whether the shrinker adopted the result (`accepted`).
+`hegel_test_case_wants_observation` tells a frontend whether to send a test
+case's arguments and optional `generate:<name>` timings.
+Cases excluded by the phase filter require no observation data.
+
+Set `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES=1` to include choice nodes
+and spans in observed cases. Any other value leaves them disabled.
+
+The printed `show_statistics` report and the final observability summary now
+share phase runtimes, case counts, events, nondeterminism replay counts,
+shrink results, target scores and the reason the run stopped. A phase reports
+time spent drawing data only when every case supplied a draw timing.
+
+## 0.53.5 - 2026-12-08
+
+This patch fixes `show_statistics` so the nondeterministic handling line only appears when the run used nondeterministic handling.
+
+Unsatisfiable run errors now include the test function's name when the frontend supplies a test location.
+
+## 0.53.4 - 2026-12-07
+
+This patch stops the values of span labels from changing what a seed generates ([#127](https://github.com/hegeldev/hegel/issues/127)). When generation mutates a test case by copying one span's choices over another span with the same label, it chose which label to work on in an order that followed the labels' hashes. A frontend derives labels from names, so renaming a type or a composite generator, or in Rust reformatting the body of a `compose!`, gave a seeded run different test cases. The labels are now taken in the order they first appear in the test case.
+
+The test cases a given seed generates change once with this release.
+
+## 0.53.3 - 2026-12-01
+
+This patch fixes a wrong bounds check in `hegel_generate_float` which failed with an internal error on the range `[0.0,-0.0]`. It is now rejected with `HEGEL_E_INVALID_ARG`.
+
+## 0.53.2 - 2026-11-24
+
+This patch makes shrinking run the test function much less often. The mutation shrink pass now gives up on a candidate after five of its random continuations in a row run out of data.
+
+## 0.53.1 - 2026-11-20
+
+This patch sets a lower bound of 1% for the probability of checking a sampled invariant. Previously, the probability was always
+1 / step_count, so using a very large step count, such as in Antithesis, meant sampled invariants almost never ran.
+
 ## 0.53.0 - 2026-11-19
 
 This release changes the signatures of `hegel_generate_time`, `hegel_generate_datetime` and `hegel_generate_date`. The first two take a `precision` argument, a `hegel_precision_t` from `HEGEL_PRECISION_NANOSECONDS` to `HEGEL_PRECISION_HOURS`, and draw a time of day that is a whole number of those units, so a frontend whose type holds microseconds or milliseconds draws exactly the values it can hold instead of truncating afterwards. `hegel_generate_date` takes a `hegel_date_options_t` handle, which may be NULL, from `hegel_date_options_new`, with `hegel_date_options_set_weekdays` and `hegel_date_options_set_months` restricting the draw to a bit set of weekdays or months (a drawn day is moved to the nearest allowed day inside the bounds rather than rejected, and bounds holding no allowed day are an argument error); release it with `hegel_date_options_free`.

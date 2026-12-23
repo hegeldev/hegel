@@ -1,9 +1,9 @@
 package dev.hegel.generators.temporal;
 
 import dev.hegel.EngineAccess;
-import dev.hegel.Generator;
 import dev.hegel.SpecHandle;
 import dev.hegel.TestCase;
+import dev.hegel.generators.ValueGenerator;
 import dev.hegel.lowlevel.Abi;
 import dev.hegel.lowlevel.Libhegel;
 import java.lang.ref.Reference;
@@ -44,7 +44,7 @@ import java.util.TreeSet;
  * #allowLinks(boolean)} and {@link #allowLegacy(boolean)} settings admit when no names were. A
  * {@link ZonedDateTimeGenerator} given such a generator fails its own first draw the same way.
  */
-public final class ZoneGenerator implements Generator<ZoneId> {
+public final class ZoneGenerator extends ValueGenerator<ZoneId> {
     private final List<String> names;
     private final boolean allowLinks;
     private final boolean allowLegacy;

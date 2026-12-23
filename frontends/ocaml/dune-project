@@ -1,8 +1,8 @@
-(lang dune 3.16)
+(lang dune 3.18)
 
 (name hegel)
 
-(version 0.27.2)
+(version 0.29.0)
 
 (generate_opam_files true)
 
@@ -14,6 +14,8 @@
 (license MIT)
 
 (maintainers "Ethan Chou <ethan.chou@antithesis.com>")
+
+(maintenance_intent "(latest)")
 
 (authors "Hegel Developers <https://github.com/hegeldev>")
 
@@ -28,6 +30,7 @@
   (cppo :build)
   (ocaml
    (>= 5.1))
+  (yojson (>= 2.0))
   (sexplib0
    (>= v0.17))
   (ctypes

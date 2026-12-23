@@ -1,0 +1,7 @@
+[[profile.default.overrides]]
+filter = 'binary(=test_find_quality) & test(=recursive::test_deferred_json_reaches_a_map_with_an_empty_key_holding_a_list)'
+threads-required = 4
+
+[[profile.default.overrides]]
+filter = 'binary(=test_find_quality) | binary(=test_ui)'
+priority = 10

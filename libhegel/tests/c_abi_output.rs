@@ -338,6 +338,14 @@ fn output_calls_validate_their_arguments() {
             hegel_test_case_wants_detail(ctx, ptr::null(), &mut wants),
             HEGEL_E_INVALID_HANDLE
         );
+        assert_eq!(
+            hegel_c::hegel_test_case_wants_observation(ctx, tc, ptr::null_mut()),
+            HEGEL_E_INVALID_ARG
+        );
+        assert_eq!(
+            hegel_c::hegel_test_case_wants_observation(ctx, ptr::null(), &mut wants),
+            HEGEL_E_INVALID_HANDLE
+        );
         complete(ctx, tc, hegel_status_t::HEGEL_STATUS_VALID);
         ok(hegel_test_case_free(ctx, tc));
         ok(hegel_run_free(ctx, run));

@@ -11,7 +11,7 @@ permissions: {}
 jobs:
   test:
     name: test (${{ matrix.rust }}${{ startsWith(matrix.os, 'windows') && ', windows' || '' }})
-    runs-on: ${{ matrix.os }}
+    runs-on: &test-runner ${{ matrix.os == 'ubuntu-latest' && matrix.rust != 'stable' && 'ubuntu-8-core' || matrix.os }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -28,18 +28,26 @@ jobs:
         # libhegel/Cargo.toml together.
         rust: ["1.86", stable]
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           toolchain: ${{ matrix.rust }}
+          tools: just cargo-nextest
+          optimize-engine-only: "true"
       - name: Run tests
-        run: just rust::check-tests
+        env:
+          RUST_BACKTRACE: "1"
+        run: cargo nextest run -p hegeltest -p hegeltest-macros
+      - name: Run doctests
+        env:
+          RUST_BACKTRACE: "1"
+        run: cargo test --doc -p hegeltest -p hegeltest-macros
 
   test-all-features:
     name: test-all-features (${{ matrix.rust }}${{ startsWith(matrix.os, 'windows') && ', windows' || '' }})
-    runs-on: ${{ matrix.os }}
+    runs-on: *test-runner
     timeout-minutes: 45
     permissions:
       contents: read
@@ -48,15 +56,26 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-8-core]
         rust: ["1.86", stable]
+        exclude:
+          - os: ubuntu-latest
+            rust: stable
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           toolchain: ${{ matrix.rust }}
+          tools: just cargo-nextest
+          optimize-engine-only: "true"
       - name: Run tests
-        run: just rust::check-tests-all-features
+        env:
+          RUST_BACKTRACE: "1"
+        run: cargo nextest run -p hegeltest -p hegeltest-macros --all-features
+      - name: Run doctests
+        env:
+          RUST_BACKTRACE: "1"
+        run: cargo test --doc -p hegeltest -p hegeltest-macros --all-features
 
   compile-examples:
     name: compile-examples (${{ matrix.rust }})
@@ -68,15 +87,20 @@ jobs:
       matrix:
         rust: ["1.86", stable]
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           toolchain: ${{ matrix.rust }}
           components: rustfmt clippy
       - name: Compile examples
         run: just rust::compile-examples
+      - name: Run all-features doctests
+        if: matrix.rust == 'stable'
+        env:
+          RUST_BACKTRACE: "1"
+        run: cargo test --doc -p hegeltest -p hegeltest-macros --all-features
       - name: Check the SQLite bank example
         run: just rust::check-sqlite
 
@@ -87,10 +111,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           toolchain: nightly
       - name: Install cargo-docs-rs
@@ -108,10 +132,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           toolchain: nightly
           components: miri
@@ -127,9 +151,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
       - name: Build from the source archive
         run: just check-source-archive rust

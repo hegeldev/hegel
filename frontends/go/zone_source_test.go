@@ -285,6 +285,33 @@ func TestLocationOracleFindsEveryTransition(t *testing.T) {
 	}
 }
 
+func TestLocationOracleAdvancesPastStaleYearEnd(t *testing.T) {
+	t.Parallel()
+	loc := testEastern(t)
+	december31 := time.Date(2040, time.December, 31, 0, 0, 0, 0, time.UTC)
+	january1 := december31.AddDate(0, 0, 1)
+	want := time.Date(2041, time.March, 10, 7, 0, 0, 0, time.UTC).Unix()
+
+	for _, after := range []time.Time{december31, december31.Add(12 * time.Hour)} {
+		previous := after.Add(-time.Second)
+		oracle := locationOracleWithBounds(loc, func(at time.Time) (time.Time, time.Time) {
+			if !at.After(previous) {
+				t.Fatalf("zone lookup at %v did not advance past %v", at, previous)
+			}
+			previous = at
+			start, end := at.ZoneBounds()
+			if at.Before(january1) && end.After(at) {
+				end = december31.In(loc)
+			}
+			return start, end
+		})
+		next, found, err := oracle.NextTransition(after.Unix())
+		if err != nil || !found || next != want {
+			t.Errorf("the transition after %v = %d, %v, %v; want %d", after, next, found, err, want)
+		}
+	}
+}
+
 func TestLocationOracleAnswers(t *testing.T) {
 	t.Parallel()
 	oracle := locationOracle(mustLoad(t, "America/New_York"))

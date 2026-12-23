@@ -1,9 +1,9 @@
 package dev.hegel.generators.temporal;
 
 import dev.hegel.EngineAccess;
-import dev.hegel.Generator;
 import dev.hegel.SpecHandle;
 import dev.hegel.TestCase;
+import dev.hegel.generators.ValueGenerator;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.Month;
@@ -31,7 +31,7 @@ import java.util.Set;
  * a {@code max} can follow in either order, and without one the first draw fails with an {@link
  * IllegalArgumentException} because the default {@code max} is the last day of 9999.
  */
-public final class DateGenerator implements Generator<LocalDate> {
+public final class DateGenerator extends ValueGenerator<LocalDate> {
     static final LocalDate DEFAULT_MIN = LocalDate.of(1, 1, 1);
     static final LocalDate DEFAULT_MAX = LocalDate.of(9999, 12, 31);
     static final int MAX_ENGINE_YEAR = 999_999;

@@ -14,6 +14,12 @@ inputs:
   targets:
     description: space-separated extra targets, e.g. wasm32-unknown-unknown
     default: ""
+  optimize-engine-only:
+    description: Build the Rust test suites with only hegeltest-c optimized
+    default: "false"
+  exclude-from-defender:
+    description: Exclude the workspace from real-time scanning on Windows
+    default: "true"
   tools:
     description: space-separated tools for ./.github/actions/install-tools
     default: just
@@ -33,8 +39,21 @@ runs:
         for t in $TARGETS; do args+=(-t "$t"); done
         "${args[@]}"
         rustup default "$TOOLCHAIN"
-    - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
-    - uses: ./.github/actions/install-tools
+    # Only main saves, as in setup-opam: PR and merge-queue caches pushed
+    # main's out of the cache quota, and a queue ref can restore only main's.
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    - if: inputs.optimize-engine-only == 'true'
+      shell: bash
+      run: |
+        mkdir -p .cargo
+        cat >> .cargo/config.toml <<'EOF'
+        profile.dev.opt-level = 0
+        profile.dev.package.hegeltest-c.opt-level = 1
+        EOF
+    - if: inputs.tools != ''
+      uses: $/.github/actions/install-tools
       with:
         tools: ${{ inputs.tools }}
     # Windows Defender real-time scanning of every .obj/.exe/.pdb cargo
@@ -44,7 +63,7 @@ runs:
     # Defender provider is occasionally unavailable on runners — never fail
     # the job over it.
     - name: Exclude workspace from Windows Defender
-      if: runner.os == 'Windows'
+      if: runner.os == 'Windows' && inputs.exclude-from-defender == 'true'
       shell: pwsh
       continue-on-error: true
       run: Add-MpPreference -ExclusionPath "${{ github.workspace }}"

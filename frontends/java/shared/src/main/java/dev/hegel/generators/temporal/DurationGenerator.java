@@ -1,8 +1,8 @@
 package dev.hegel.generators.temporal;
 
 import dev.hegel.EngineAccess;
-import dev.hegel.Generator;
 import dev.hegel.TestCase;
+import dev.hegel.generators.ValueGenerator;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 
@@ -20,7 +20,7 @@ import java.time.temporal.ChronoUnit;
  * draw in twenty on average targets a round duration, such as a second, an hour, 25 hours or a
  * week, of either sign.
  */
-public final class DurationGenerator implements Generator<Duration> {
+public final class DurationGenerator extends ValueGenerator<Duration> {
     static final Duration MIN = Duration.ofSeconds(Long.MIN_VALUE);
     static final Duration MAX = Duration.ofSeconds(Long.MAX_VALUE, 999_999_999);
 

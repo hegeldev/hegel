@@ -721,7 +721,7 @@ pub trait StateMachine {
     fn rules(&self) -> Vec<Rule<Self>>;
     /// Invariants: checked on the machine's initial and final state, and
     /// sampled after rules in between with probability
-    /// `1 / step_count` each — except invariants whose
+    /// `max(0.01, 1 / step_count)` each — except invariants whose
     /// [`always_run`](Invariant::always_run) flag is set, which run after
     /// every rule. Fault injection is paused around every check of an
     /// invariant whose [`pause_faults`](Invariant::pause_faults) flag is
@@ -739,37 +739,14 @@ fn note_panic_trailer(tc: &TestCase, e: &(dyn std::any::Any + Send), trailer: &s
     }
 }
 
-/// Fault injection paused on a test case for the guard's lifetime
-/// (`hegel_pause_faults` on creation, `hegel_unpause_faults` on drop), so
-/// an invariant body that unwinds still unpauses. An engine error from
-/// either call surfaces through [`raise_for_rc`]; from the drop of an
-/// already unwinding invariant that aborts the process, which is acceptable
-/// for an error the engine only reports for a dead handle.
-struct FaultsPaused<'a> {
-    tc: &'a TestCase,
-}
-
-impl<'a> FaultsPaused<'a> {
-    fn new(tc: &'a TestCase) -> Self {
-        tc.with_ctc(|ctc| ctc.pause_faults())
-            .unwrap_or_else(|rc| raise_for_rc(rc));
-        FaultsPaused { tc }
-    }
-}
-
-impl Drop for FaultsPaused<'_> {
-    fn drop(&mut self) {
-        self.tc
-            .with_ctc(|ctc| ctc.unpause_faults())
-            .unwrap_or_else(|rc| raise_for_rc(rc));
-    }
-}
-
 /// Run an invariant body, with fault injection paused around it when the
 /// invariant asks for that (see [`Invariant::pause_faults`]).
 fn apply_invariant(tc: &TestCase, pause_faults: bool, body: impl FnOnce()) {
-    let _paused = pause_faults.then(|| FaultsPaused::new(tc));
-    body();
+    if pause_faults {
+        crate::antithesis::with_faults_paused(tc, |_| body());
+    } else {
+        body();
+    }
 }
 
 /// Run invariants at a join point. With a machine, each invariant runs only
@@ -843,7 +820,7 @@ fn machine_rule_rejected(tc: &TestCase, machine: &StateMachineHandle, worker_ind
 /// Ask the engine whether invariant `invariant_index` should run at the
 /// current join point — true unconditionally for an invariant registered
 /// always-run, otherwise a recorded draw that is true with probability
-/// `1 / step_count`, making a sampled invariant's expected sampled
+/// `max(0.01, 1 / step_count)`, making a sampled invariant's expected sampled
 /// runs per test case one regardless of step count.
 fn machine_should_check_invariant(
     tc: &TestCase,
@@ -926,7 +903,7 @@ impl<M> Machine<M> {
     /// step is one completed rule (rules that stop on a violated assumption
     /// do not count); for a concurrent machine it is one round. Each sampled
     /// invariant runs after any given step with probability
-    /// `1 / step_count`. Most test cases run the full `step_count`; the
+    /// `max(0.01, 1 / step_count)`. Most test cases run the full `step_count`; the
     /// shrinker is free to shorten a failing one. The count must be at least
     /// 1, or the run fails with a usage error.
     pub fn steps(mut self, step_count: i64) -> Self {
@@ -944,8 +921,7 @@ impl<M: StateMachine> Machine<M> {
     /// invariant checks may run fall after each rule. Invariants run in full on
     /// the machine's initial and final state; in between, each invariant runs at
     /// a join point only when the engine's sampling draw (probability
-    /// `1 / step_count`) says to, keeping an invariant's expected cost
-    /// per test case constant as the step count grows — except always-run
+    /// `max(0.01, 1 / step_count)`) says to, except always-run
     /// invariants (`#[invariant(always_run)]`), which run at every join point.
     /// Every check of an invariant declared `#[invariant(pause_faults = true)]`
     /// runs with fault injection paused. One consequence of the
@@ -990,7 +966,7 @@ impl<M: ConcurrentStateMachine + Sync> Machine<M> {
     /// overlap, and a rule in several groups takes part in the rounds of
     /// each. Once every worker has finished its rules for the round, the
     /// main thread runs the invariants the engine's sampling draws select
-    /// (probability `1 / step_count` each, and always-run invariants
+    /// (probability `max(0.01, 1 / step_count)` each, and always-run invariants
     /// unconditionally); every invariant runs in full on the machine's initial
     /// and final state, and an invariant declared
     /// `#[invariant(pause_faults = true)]` runs each check with fault
@@ -1321,7 +1297,7 @@ pub trait ConcurrentStateMachine {
     /// Invariants, run on the main thread while the worker threads are
     /// parked: checked on the machine's initial and final state, and
     /// sampled at the join points in between with probability
-    /// `1 / step_count` each — except invariants whose
+    /// `max(0.01, 1 / step_count)` each — except invariants whose
     /// [`always_run`](ConcurrentInvariant::always_run) flag is set, which
     /// run at every join point. Fault injection is paused around every
     /// check of an invariant whose

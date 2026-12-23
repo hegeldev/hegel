@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.4.9 - 2026-12-19
+
+This release updates the bundled libhegel engine to 0.53.8.
+
+## 0.4.8 - 2026-12-15
+
+This release updates the bundled libhegel engine to 0.53.7.
+
+## 0.4.7 - 2026-12-14
+
+This release updates the bundled libhegel engine to 0.53.6.
+
+## 0.4.6 - 2026-12-08
+
+This release updates the bundled libhegel engine to 0.53.5.
+
+## 0.4.5 - 2026-12-07
+
+This release updates the bundled libhegel engine to 0.53.4.
+
+## 0.4.4 - 2026-12-01
+
+This release updates the bundled libhegel engine to 0.53.3.
+
+## 0.4.3 - 2026-11-25
+
+This patch fixes the class name reported for an F# test on .NET 11, where `Settings.TestLocation.ClassName` was `Hegel.UserCode` rather than the module the test is in.
+
+## 0.4.2 - 2026-11-24
+
+This release updates the bundled libhegel engine to 0.53.2.
+
+## 0.4.1 - 2026-11-20
+
+This patch sets a lower bound for the probability of checking a sampled invariant.
+
 ## 0.4.0 - 2026-11-19
 
 This release moves every date and time generator onto the engine's temporal draws and into a temporal namespace, under the names every Hegel frontend shares: the generators are on `Generators.Temporal`, and their types are in the namespace `Hegel.Temporal`. It adds `Instants()`, `Spans()` and `ZonedDateTimes()`, options on the existing generators, and zone sources, which say whose time zone data a draw reads. A few changes can break existing code or tests.

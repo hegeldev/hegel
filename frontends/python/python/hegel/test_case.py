@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
 
 from hegel import _native
 from hegel._draw_names import DrawName, name_for_call
+from hegel._observability import _Observation, non_gc_time
 from hegel.errors import AssumeFailed, InternalError, InvalidArgument, LoopDone, StopTest
 from hegel.pretty import _SILENT_PRINTER, DEFAULT_MAX_WIDTH, PrettyPrinter
 
@@ -56,21 +57,24 @@ class _Global:
     values and notes are printed (the engine reports them), and the
     explicit case supplying its values, if any."""
 
-    __slots__ = ("emit", "explicit")
+    __slots__ = ("emit", "explicit", "observation")
 
     def __init__(self, emit: bool, explicit: Any) -> None:
         self.emit = emit
         self.explicit = explicit
+        self.observation: _Observation | None = None
 
 
 class _DrawState:
-    """Draw-name bookkeeping for one naming scope."""
+    """Draw names and timing for one naming scope."""
 
-    __slots__ = ("allocated", "counts", "lock")
+    __slots__ = ("allocated", "counts", "draw_time", "lock", "rule_timing_key")
 
     def __init__(self) -> None:
         self.counts: dict[str, int] = {}
         self.allocated: set[str] = set()
+        self.draw_time = 0.0
+        self.rule_timing_key: str | None = None
         self.lock = threading.Lock()
 
 
@@ -198,12 +202,16 @@ class TestCase:
         display = self._allocate_display_name(draw_name)
         if display is None:
             return self.draw_and_print(generator, _UNREPORTED)
+        observation = self._global.observation
         self._printing_depth += 1
         try:
             printer = self._with_printer()
             with printer.speculate() as speculation:
                 printer.text(f"{display}{separator}")
-                value = self.draw_and_print(generator, printer)
+                if observation is None:
+                    value = self.draw_and_print(generator, printer)
+                else:
+                    value = self._observed_draw(generator, observation, display, printer)
                 printer.hard_break()
                 speculation.commit()
             return value
@@ -214,11 +222,38 @@ class TestCase:
         """Draw a value from ``generator`` without printing it in the
         failure report. Any generator can be drawn silently, printable or
         not. Use it for values that would only clutter the report, or in a
-        custom :class:`~hegel.generators.Generator`'s ``do_draw``."""
+        custom :class:`~hegel.generators.Generator`'s ``do_draw``. Observations
+        include top-level silent draws as structured values when possible.
+        Otherwise they use the value's pretty-printed repr."""
         explicit = self._global.explicit
         if explicit is not None:
             return explicit.draw_silent(self, generator)
-        return self.draw_and_print(generator, _SILENT_PRINTER)
+        observation = self._global.observation
+        if observation is None or self._span_depth or self._printing_depth:
+            return self.draw_and_print(generator, _SILENT_PRINTER)
+        frame = sys._getframe(1)
+        name = name_for_call(frame.f_code.co_filename, frame.f_lineno)
+        return self._observed_draw(generator, observation, name.name if name else "draw_silent")
+
+    def _observed_draw(
+        self,
+        generator: Generator[T],
+        observation: _Observation,
+        name: str,
+        printer: PrettyPrinter = _SILENT_PRINTER,
+    ) -> T:
+        key = observation.argument_key(name)
+        started = non_gc_time()
+        try:
+            value = self.draw_and_print(generator, printer)
+        finally:
+            elapsed = non_gc_time() - started
+            state = self._draw_state
+            observation.add_time(state.rule_timing_key or key, elapsed)
+            with state.lock:
+                state.draw_time += elapsed
+        observation.record(key, value)
+        return value
 
     def draw_and_print(self, generator: Generator[T], printer: PrettyPrinter) -> T:
         """Draw a value, printing its representation through ``printer``.
@@ -276,13 +311,21 @@ class TestCase:
         ``filter_too_much`` health check; a generator that only produces
         valid inputs is better where one is easy to write.
         """
-        if not condition:
-            self.reject()
+        satisfied = bool(condition)
+        if (observation := self._global.observation) is not None:
+            observation.record_predicate("assume", sys._getframe(1), satisfied)
+        if not satisfied:
+            self._reject()
 
-    def reject(self) -> None:
+    def reject(self) -> NoReturn:
         """Reject the current test case unconditionally, as
         ``tc.assume(False)`` does. It never returns: it raises
         :class:`~hegel.AssumeFailed`, which Hegel catches."""
+        if (observation := self._global.observation) is not None:
+            observation.record_predicate("reject", sys._getframe(1), False)
+        self._reject()
+
+    def _reject(self) -> NoReturn:
         explicit = self._global.explicit
         if explicit is not None:
             explicit.reject()

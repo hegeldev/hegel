@@ -87,8 +87,9 @@ public final class Hegel {
      * Run {@code body} as a property test under {@code settings}, reporting through {@code
      * reporter} and throwing on failure. Equivalent to {@link #run(Consumer, Settings, Reporter)}
      * followed by {@link RunReport#throwIfFailed()}: a failing property rethrows the body's own
-     * exception (or an {@link AssertionError} aggregating several distinct failures), a failed
-     * health check throws {@link HealthCheckFailure}, and an engine error throws {@link
+     * exception (or an {@link AssertionError} aggregating several distinct failures), a run the
+     * engine aborts throws a {@link HegelRunException} ({@link HealthCheckFailure}, {@link
+     * FlakyTestException}, {@link UnsatisfiableException}), and a binding error throws {@link
      * HegelException}.
      *
      * @param body the test body, run once per generated input
@@ -138,6 +139,12 @@ public final class Hegel {
      * @return the run's report
      */
     public static RunReport run(Consumer<TestCase> body, Settings settings, Reporter reporter) {
+        if (settings.testLocation == null) {
+            TestLocation caller = Runner.callerLocation(settings.infrastructurePackages);
+            if (caller != null) {
+                settings = settings.testLocation(caller);
+            }
+        }
         return Runner.run(Engine.get(), settings, body, reporter);
     }
 
@@ -149,7 +156,7 @@ public final class Hegel {
      * @param body the test body, run once
      */
     public static void main(String[] args, Consumer<TestCase> body) {
-        main(args, body, new Settings());
+        Main.exit.accept(Main.run(Engine.get(), args, body, null, callerClassName(), System.out, System.err));
     }
 
     /**
@@ -166,8 +173,8 @@ public final class Hegel {
      * }
      * }</pre>
      *
-     * <p>{@code --help} lists the options. Options override {@code settings}, and {@code settings} override
-     * the profile. The {@code too_slow} and {@code test_cases_too_large} health checks are suppressed. By
+     * <p>{@code --help} lists the options. Options override {@code settings}, which hold the values resolved
+     * when they were created, so {@code --profile} has no effect on them. The {@code too_slow} and {@code test_cases_too_large} health checks are suppressed. By
      * default, the failure database key comes from the name of the class calling this method.
      *
      * @param args the program's command line
@@ -188,5 +195,14 @@ public final class Hegel {
 
     private static Reporter defaultReporter() {
         return Reporter.printing(System.err);
+    }
+
+    /**
+     * The version of the libhegel engine this frontend drives, such as {@code "0.47.1"}.
+     *
+     * @return the engine's version
+     */
+    public static String engineVersion() {
+        return Engine.get().version();
     }
 }

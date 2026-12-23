@@ -21,13 +21,13 @@
  * FetchContent_Declare(
  *     hegel
  *     GIT_REPOSITORY https://github.com/hegeldev/hegel.git
- *     GIT_TAG frontends/cpp/0.18.0
+ *     GIT_TAG frontends/cpp/0.18.9
  *     SOURCE_SUBDIR frontends/cpp
  *     GIT_CONFIG lfs.fetchexclude=website
  * )
  * FetchContent_MakeAvailable(hegel)
  *
- * target_link_libraries(your_target PRIVATE hegel)
+ * target_link_libraries(your_target PRIVATE hegel::hegel)
  * @endcode
  *
  * Hegel requires CMake 3.14 and, by default, a C++20 compiler. The library

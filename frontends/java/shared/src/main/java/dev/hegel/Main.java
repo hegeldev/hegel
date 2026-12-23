@@ -63,7 +63,8 @@ final class Main {
             if (args.profile() != null) {
                 selectProfile(lib, args.profile());
             }
-            Settings effective = settings.name == null ? settings.name(program + "#main") : settings;
+            Settings base = settings == null ? Settings.resolved(lib, null) : settings;
+            Settings effective = base.name == null ? base.name(program + "#main") : base;
             if (args.failureBlob() != null) {
                 effective = effective.reproduceFailure(args.failureBlob());
             }
@@ -76,9 +77,8 @@ final class Main {
             err.println();
             err.print(usage(program));
             return EXIT_USAGE;
-        } catch (BlobNotReproducedException e) {
-            err.println("error: "
-                    + (e.stale() ? STALE_BLOB : "the failure blob replay ended in an error: " + e.replayError()));
+        } catch (DidNotReproduceException e) {
+            err.println("error: " + STALE_BLOB);
             return EXIT_FAILED;
         } catch (LibhegelException | IllegalArgumentException e) {
             err.println("error: " + e.getMessage());
@@ -147,7 +147,7 @@ final class Main {
         }
         String error = lastError(lib);
         lib.setDefaultProfile("");
-        lib.settingsFree(Runner.newSettings(lib));
+        lib.settingsFree(Runner.newSettings(lib, null));
         throw new UsageError("--profile: " + error);
     }
 

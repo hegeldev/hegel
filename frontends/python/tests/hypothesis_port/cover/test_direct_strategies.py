@@ -46,6 +46,10 @@ def pretty(value):
     # Functions print by name, so test ids are stable across workers.
     if callable(value) and not isinstance(value, type):
         return getattr(value, "__name__", None) or repr(value)
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{key!r}: {pretty(v)}" for key, v in value.items()) + "}"
+    if isinstance(value, set):
+        return "{" + ", ".join(sorted(map(pretty, value))) + "}"
     return pretty_repr(value)
 
 

@@ -275,6 +275,10 @@ const secondsPerDay = 24 * 60 * 60
 
 // locationOracle describes loc to the engine by answering its lookups.
 func locationOracle(loc *time.Location) libhegel.ZoneOracle {
+	return locationOracleWithBounds(loc, time.Time.ZoneBounds)
+}
+
+func locationOracleWithBounds(loc *time.Location, zoneBounds func(time.Time) (time.Time, time.Time)) libhegel.ZoneOracle {
 	typeAt := func(instant int64) libhegel.ZoneType {
 		t := time.Unix(instant, 0).In(loc)
 		name, offset := t.Zone()
@@ -287,17 +291,15 @@ func locationOracle(loc *time.Location) libhegel.ZoneOracle {
 		NextTransition: func(after int64) (int64, bool, error) {
 			current := typeAt(after)
 			for at := after; at < oracleHorizon; {
-				_, end := time.Unix(at, 0).In(loc).ZoneBounds()
+				_, end := zoneBounds(time.Unix(at, 0).In(loc))
 				if end.IsZero() {
 					break
 				}
 				next := end.Unix()
 				if next <= at {
-					// Past a zone's last recorded transition Go computes the
-					// year's last period, which runs to the end of the year,
-					// as ending 365 days after the year began: in a leap
-					// year, at the start of December 31. For an instant on
-					// that day the period really ends at the next midnight.
+					// Older Go releases can report the start of December 31
+					// as the end of a leap year's last period when using a
+					// recurring rule. Advance to January 1.
 					next = at - at%secondsPerDay + secondsPerDay
 				}
 				// The same computation reports each new year as a boundary,

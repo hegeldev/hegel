@@ -907,7 +907,16 @@ describe("WasmEngine real run lifecycle", () => {
           showStatistics: true,
         }),
       ).toThrow("failed");
-      reports.push(lines.map((line) => line.replace(/\+\d+\.\d+ms/, "+TIME")));
+      const shrink = lines.findIndex((line) => line.includes("during shrink phase"));
+      expect(shrink).toBeGreaterThan(0);
+      reports.push(
+        lines.map((line, index) =>
+          (index === shrink + 2 || index === shrink + 3 ? line.replace(/\d+/g, "N") : line)
+            .replace(/\+\d+\.\d+ms/, "+TIME")
+            .replace(/\d+\.\d+ seconds/, "TIME seconds")
+            .replace(/Typical runtimes: .*/, "Typical runtimes: TIME"),
+        ),
+      );
     }
     expect(reports[0]).toEqual(reports[1]);
     expect(reports[0][0]).toBe("Statistics (over 2 test cases):");

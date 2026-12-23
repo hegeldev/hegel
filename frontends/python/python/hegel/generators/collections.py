@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, overload
 
 from hegel._labels import combine_labels, label_from_name
 from hegel.errors import InvalidArgument
@@ -30,6 +30,13 @@ __all__ = [
 ]
 
 T = TypeVar("T")
+K = TypeVar("K")
+V = TypeVar("V")
+T1 = TypeVar("T1")
+T2 = TypeVar("T2")
+T3 = TypeVar("T3")
+T4 = TypeVar("T4")
+T5 = TypeVar("T5")
 
 LIST_LABEL = label_from_name("hegel.lists")
 SET_LABEL = label_from_name("hegel.sets")
@@ -217,7 +224,7 @@ def lists(
     min_size: int = 0,
     max_size: int | None = None,
     unique: bool = False,
-    unique_by: Any = None,
+    unique_by: Callable[[T], Hashable] | tuple[Callable[[T], Hashable], ...] | None = None,
 ) -> Generator[list[T]]:
     """Generate lists of values from ``elements``, with between
     ``min_size`` and ``max_size`` elements.
@@ -355,7 +362,7 @@ def iterables(
     min_size: int = 0,
     max_size: int | None = None,
     unique: bool = False,
-    unique_by: Any = None,
+    unique_by: Callable[[T], Hashable] | tuple[Callable[[T], Hashable], ...] | None = None,
 ) -> Generator[Iterable[T]]:
     """Generate one-shot iterables of values from ``elements``: an
     iterator over a list that :func:`lists` would generate, with the same
@@ -386,11 +393,11 @@ class _OneShot:
         return f"iter({self._values!r})"
 
 
-class Dicts(Generator[dict[Any, Any]]):
+class Dicts(Generator[dict[K, V]]):
     def __init__(
         self,
-        keys: Generator[Any],
-        values: Generator[Any],
+        keys: Generator[K],
+        values: Generator[V],
         min_size: int,
         max_size: int | None,
     ) -> None:
@@ -400,9 +407,9 @@ class Dicts(Generator[dict[Any, Any]]):
         self.max_size = max_size
         self.label = combine_labels([DICT_LABEL, keys.label, values.label])
 
-    def _draw(self, tc: TestCase, printer: PrettyPrinter) -> dict[Any, Any]:
+    def _draw(self, tc: TestCase, printer: PrettyPrinter) -> dict[K, V]:
         printer.begin_group(1, "{")
-        result: dict[Any, Any] = {}
+        result: dict[K, V] = {}
         collection = Collection(tc, self.min_size, self.max_size)
         sampler = _WithoutReplacement.of(self.keys)
         while _more(collection, sampler):
@@ -430,10 +437,10 @@ class Dicts(Generator[dict[Any, Any]]):
         printer.end_group("}")
         return result
 
-    def do_draw(self, tc: TestCase) -> dict[Any, Any]:
+    def do_draw(self, tc: TestCase) -> dict[K, V]:
         return self._draw(tc, _SILENT_PRINTER)
 
-    def do_draw_and_print(self, tc: TestCase, printer: PrettyPrinter) -> dict[Any, Any]:
+    def do_draw_and_print(self, tc: TestCase, printer: PrettyPrinter) -> dict[K, V]:
         return self._draw(tc, printer)
 
     def __repr__(self) -> str:
@@ -444,12 +451,12 @@ class Dicts(Generator[dict[Any, Any]]):
 
 
 def dicts(
-    keys: Generator[Any],
-    values: Generator[Any],
+    keys: Generator[K],
+    values: Generator[V],
     *,
     min_size: int = 0,
     max_size: int | None = None,
-) -> Generator[dict[Any, Any]]:
+) -> Generator[dict[K, V]]:
     """Generate dicts with keys drawn from ``keys`` and values from
     ``values``, with between ``min_size`` and ``max_size`` entries.
 
@@ -467,10 +474,8 @@ def dicts(
     return Dicts(keys, values, min_size, max_size)
 
 
-class FixedDicts(Generator[dict[Any, Any]]):
-    def __init__(
-        self, mapping: dict[Any, Generator[Any]], optional: dict[Any, Generator[Any]]
-    ) -> None:
+class FixedDicts(Generator[dict[K, V]]):
+    def __init__(self, mapping: dict[K, Generator[V]], optional: dict[K, Generator[V]]) -> None:
         self.mapping = mapping
         self.optional = optional
         self.label = combine_labels(
@@ -481,9 +486,9 @@ class FixedDicts(Generator[dict[Any, Any]]):
             ]
         )
 
-    def _draw(self, tc: TestCase, printer: PrettyPrinter) -> dict[Any, Any]:
+    def _draw(self, tc: TestCase, printer: PrettyPrinter) -> dict[K, V]:
         printer.begin_group(1, "{")
-        result: dict[Any, Any] = {}
+        result: dict[K, V] = {}
         for key, generator in self.mapping.items():
             if result:
                 printer.text(",")
@@ -505,16 +510,16 @@ class FixedDicts(Generator[dict[Any, Any]]):
         printer.end_group("}")
         return result
 
-    def do_draw(self, tc: TestCase) -> dict[Any, Any]:
+    def do_draw(self, tc: TestCase) -> dict[K, V]:
         return self._draw(tc, _SILENT_PRINTER)
 
-    def do_draw_and_print(self, tc: TestCase, printer: PrettyPrinter) -> dict[Any, Any]:
+    def do_draw_and_print(self, tc: TestCase, printer: PrettyPrinter) -> dict[K, V]:
         return self._draw(tc, printer)
 
 
 def fixed_dicts(
-    mapping: dict[Any, Generator[Any]], *, optional: dict[Any, Generator[Any]] | None = None
-) -> Generator[dict[Any, Any]]:
+    mapping: Mapping[K, Generator[V]], *, optional: Mapping[K, Generator[V]] | None = None
+) -> Generator[dict[K, V]]:
     """Generate dicts with the keys of ``mapping``, each value drawn from
     the generator that ``mapping`` gives for its key.
 
@@ -568,6 +573,45 @@ class Tuples(Generator[tuple[Any, ...]]):
 
     def __repr__(self) -> str:
         return "tuples(" + ", ".join(repr(g) for g in self.generators) + ")"
+
+
+@overload
+def tuples() -> Generator[tuple[()]]: ...
+
+
+@overload
+def tuples(g1: Generator[T1], /) -> Generator[tuple[T1]]: ...
+
+
+@overload
+def tuples(g1: Generator[T1], g2: Generator[T2], /) -> Generator[tuple[T1, T2]]: ...
+
+
+@overload
+def tuples(
+    g1: Generator[T1], g2: Generator[T2], g3: Generator[T3], /
+) -> Generator[tuple[T1, T2, T3]]: ...
+
+
+@overload
+def tuples(
+    g1: Generator[T1], g2: Generator[T2], g3: Generator[T3], g4: Generator[T4], /
+) -> Generator[tuple[T1, T2, T3, T4]]: ...
+
+
+@overload
+def tuples(
+    g1: Generator[T1],
+    g2: Generator[T2],
+    g3: Generator[T3],
+    g4: Generator[T4],
+    g5: Generator[T5],
+    /,
+) -> Generator[tuple[T1, T2, T3, T4, T5]]: ...
+
+
+@overload
+def tuples(*generators: Generator[Any]) -> Generator[tuple[Any, ...]]: ...
 
 
 def tuples(*generators: Generator[Any]) -> Generator[tuple[Any, ...]]:

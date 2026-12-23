@@ -1,5 +1,75 @@
 # Changelog
 
+## 0.6.1 - 2026-12-19
+
+This release updates the bundled libhegel engine to 0.53.8.
+
+## 0.6.0 - 2026-12-18
+
+This patch fixes a bug where `gs.deferred` could call a self-referential
+definition repeatedly until it hit Python's recursion limit.
+
+This release changes the Python `observability` setting to treat strings and
+path objects as literal directories. Use `True` for `.hegel/observed/` and
+`False` to disable file output. For example, replace `observability="disabled"`
+with `observability=False` to avoid writing files to `./disabled/`. An empty
+string now selects the working directory.
+
+`Settings.observability` now reports `False` for disabled file output and
+`True` for the default directory. Passing `None` still disables file output.
+
+## 0.5.9 - 2026-12-15
+
+This release updates the bundled libhegel engine to 0.53.7.
+
+## 0.5.8 - 2026-12-14
+
+This patch adds the `observability` and `observability_phases` settings. `observability` is `None` by default, which writes no files. `""` (or `True`) writes a JSON Lines record of each observed test case and the run statistics under `.hegel/observed`, and a directory path writes them there instead. `observability_phases` takes the `Phase` members whose test cases are recorded, `generate` and `target` by default. Each reproduced final failure gets a separate record regardless of the selected phases. Other replays and blob reproductions are excluded.
+
+Use `with hegel.observe(records.append):` to collect frozen dataclasses
+for test cases and run summaries across one or more runs. The `arguments` field
+contains JSON-compatible values for top-level draws. Values without a structured
+conversion use the value's pretty-printed `repr`. The `representation` field uses Hegel's terminal output. Notes are also available in `metadata.notes`.
+`metadata.predicates` counts satisfied and unsatisfied assumptions and
+explicit rejections at each call site within a test case.
+
+The final statistics record contains the same report printed by
+`show_statistics=True`. Every search phase reports runtimes. A phase also
+reports time spent drawing data when every case has a draw timing.
+
+## 0.5.7 - 2026-12-08
+
+This patch includes the test function's name in `Unsatisfiable` errors from `@hegel.test` when its source location is available.
+
+## 0.5.6 - 2026-12-07
+
+This release updates the bundled libhegel engine to 0.53.4.
+
+## 0.5.5 - 2026-12-07
+
+This patch tightens the type annotations across `hegel` and `hegel.generators` so strict type checkers (`mypy --strict`, `pyright` in strict mode) preserve types through generators, combinators, decorators, and stateful pools:
+
+- `Generator[T]` is now covariant in `T`, `nothing()` returns `Generator[Never]`, and `Generator.filter()` accepts predicates returning any truthy value (such as `str.strip`).
+- `Generator.__or__`, `one_of()`, `sampled_from()`, `dicts()`, `fixed_dicts()`, `tuples()`, `lists(unique_by=...)`, `iterables(unique_by=...)`, `from_regex()`, `ip_addresses()`, `from_type()`, and `builds()` now preserve element, key/value, tuple, and return types instead of collapsing to `Any`.
+- `@hegel.composite`, `@hegel.test`, `@hegel.main`, `@hegel.rule`, `@hegel.invariant`, `Machine.rule()`, and `Machine.invariant()` now preserve parameter and function signatures.
+- `Pool` and `ConcurrentPool` are now generic (`Pool[T]`, `ConcurrentPool[T]`), and `TestCase.reject()` is annotated as `NoReturn`.
+
+## 0.5.4 - 2026-12-01
+
+This release updates the bundled libhegel engine to 0.53.3.
+
+## 0.5.3 - 2026-11-25
+
+This patch adds wheels for Python 3.15, and wheels for Windows on ARM64.
+
+## 0.5.2 - 2026-11-24
+
+This release updates the bundled libhegel engine to 0.53.2.
+
+## 0.5.1 - 2026-11-20
+
+This patch sets a lower bound for the probability of checking a sampled invariant.
+
 ## 0.5.0 - 2026-11-19
 
 This release moves the date and time generators into a `gs.temporal` namespace, under the names every Hegel frontend uses for them, moves date and time generation into the engine, which now bundles a pinned IANA time zone database, and adds `zoned_datetimes()`, `instants()`, `spans()`, `zone_names()`, `offsets()` and `tzdb_version()`.

@@ -300,6 +300,25 @@ impl TestCase {
         Ok(out)
     }
 
+    fn wants_observation(&self) -> PyResult<bool> {
+        let mut out = false;
+        with_ctx(|ctx| {
+            check(unsafe { c::hegel_test_case_wants_observation(ctx, self.tc(), &mut out) })
+        })?;
+        Ok(out)
+    }
+
+    fn set_observation_data(&self, arguments: &str, metadata: &str) -> PyResult<()> {
+        with_ctx(|ctx| {
+            check(unsafe {
+                c::hegel_test_case_set_observation_data(ctx, self.tc(), hstr(arguments))
+            })?;
+            check(unsafe {
+                c::hegel_test_case_set_observation_metadata(ctx, self.tc(), hstr(metadata))
+            })
+        })
+    }
+
     /// Complete the test case. A failure (`STATUS_INTERESTING`) passes its
     /// `origin`, its one-line `summary` when output is wanted and its full
     /// `detail` when detail is wanted; every other status passes none.

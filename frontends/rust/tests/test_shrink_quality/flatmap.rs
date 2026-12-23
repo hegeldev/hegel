@@ -1,5 +1,21 @@
-use crate::common::utils::{Minimal, minimal};
+use crate::common::utils::{Minimal, MinimalWith, minimal};
 use hegel::generators::{self as gs, Generator};
+
+#[test]
+fn test_can_switch_branches_when_only_boolean_probabilities_change() {
+    let result = MinimalWith::new(
+        |tc| {
+            let branch = tc.draw(gs::booleans());
+            let p = if branch { 0.0 } else { 0.1 };
+            let flags = std::array::from_fn(|_| tc.draw(gs::weighted_booleans(p)));
+            (branch, flags)
+        },
+        |&(branch, flags)| branch || flags == [false, false, true, true],
+    )
+    .seed(6)
+    .run();
+    assert_eq!(result, (false, [false, false, true, true]));
+}
 
 #[test]
 fn test_can_simplify_flatmap_with_bounded_left_hand_size() {

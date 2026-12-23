@@ -13,6 +13,7 @@ import com.sun.jna.ptr.LongByReference;
 import com.sun.jna.ptr.PointerByReference;
 import dev.hegel.lowlevel.Abi;
 import dev.hegel.lowlevel.Libhegel;
+import java.lang.ref.Cleaner;
 import java.lang.ref.Reference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
@@ -35,8 +37,9 @@ import java.util.function.Consumer;
  * <p>Every fallible call takes a {@code hegel_context_t*} as its first argument, on which libhegel
  * records the diagnostic of a failed call. A context must not be shared between threads, so each
  * thread lazily creates its own; {@link #lastErrorMessage()} reads the current thread's context,
- * which is what the failing call just wrote. Contexts are never freed — one small allocation per
- * thread that touches the engine, for the life of the process.
+ * which is what the failing call just wrote. A thread's context is freed when the thread releases
+ * it with {@link #releaseThreadContext()} or, failing that, once the thread has ended and been
+ * garbage-collected, so a thread that draws and exits never leaks it.
  */
 final class JnaLibhegel implements Libhegel {
     // hegel_run_start registers the output callback with the engine until hegel_run_free, so a
@@ -55,8 +58,28 @@ final class JnaLibhegel implements Libhegel {
     private final AtomicLong loaderKeys = new AtomicLong();
     private final LoaderRelease releaseLoader = new LoaderRelease();
 
+    // hegel_run_set_observability_callback keeps the run's record callback until it is replaced or
+    // the run is freed, so a strong reference is held per run.
+    private final Map<Long, OutputCallback> runObservers = new ConcurrentHashMap<>();
+
+    // hegel_add_observability_callback keeps a listener until the engine drops the registration
+    // and calls the release hook with the listener's key as user_data. Every registration shares
+    // the two callbacks below, which are held for the life of the binding.
+    private final Map<Long, ObserverState> observers = new ConcurrentHashMap<>();
+    private final AtomicLong observerKeys = new AtomicLong();
+    private final Observe observe = new Observe();
+    private final ObserverRelease releaseObserver = new ObserverRelease();
+
+    private record ObserverState(ObservationListener listener, Runnable release) {}
+
     private final HegelNative lib;
-    private final ThreadLocal<Pointer> context;
+    private static final Cleaner CONTEXTS = Cleaner.create();
+
+    private final ThreadLocal<ThreadContext> context;
+    private final AtomicInteger liveContexts = new AtomicInteger();
+
+    /** A thread's error context, and the registration that frees it once the thread is gone. */
+    private record ThreadContext(Pointer ctx, Cleaner.Cleanable cleanable) {}
 
     JnaLibhegel(Path libraryPath) {
         try {
@@ -66,17 +89,82 @@ final class JnaLibhegel implements Libhegel {
         } catch (UnsatisfiedLinkError e) {
             throw new HegelException("Failed to open libhegel at " + libraryPath + ": " + e.getMessage());
         }
-        this.context = ThreadLocal.withInitial(lib::hegel_context_new);
+        this.context = new ThreadLocal<>();
     }
 
     interface HegelNative extends Library {
         Pointer hegel_context_new();
+
+        int hegel_context_free(Pointer ctx);
 
         HegelString.ByValue hegel_context_last_error(Pointer ctx);
 
         int hegel_settings_new(Pointer ctx, PointerByReference out);
 
         int hegel_settings_free(Pointer ctx, Pointer s);
+
+        int hegel_settings_new_for_profile(Pointer ctx, HegelString.ByValue name, PointerByReference out);
+
+        int hegel_settings_register_profile(Pointer ctx, HegelString.ByValue name, Pointer s);
+
+        int hegel_set_default_profile(Pointer ctx, HegelString.ByValue name);
+
+        int hegel_settings_set_from_string(Pointer ctx, Pointer s, HegelString.ByValue key, HegelString.ByValue value);
+
+        int hegel_settings_get_verbosity(Pointer ctx, Pointer s, IntByReference out);
+
+        int hegel_settings_get_phases(Pointer ctx, Pointer s, IntByReference out);
+
+        int hegel_settings_get_report_multiple_failures(Pointer ctx, Pointer s, ByteByReference out);
+
+        int hegel_settings_get_seed(Pointer ctx, Pointer s, LongByReference outSeed, ByteByReference outHasSeed);
+
+        int hegel_settings_get_derandomize(Pointer ctx, Pointer s, ByteByReference out);
+
+        int hegel_settings_get_database(Pointer ctx, Pointer s, PointerByReference out);
+
+        int hegel_settings_get_observability(Pointer ctx, Pointer s, PointerByReference out);
+
+        int hegel_settings_get_observability_phases(Pointer ctx, Pointer s, IntByReference out);
+
+        int hegel_settings_set_observability(Pointer ctx, Pointer s, HegelString observability);
+
+        int hegel_settings_set_observability_phases(Pointer ctx, Pointer s, int mask);
+
+        int hegel_run_set_observability_callback(Pointer ctx, Pointer run, OutputCallback callback, Pointer userData);
+
+        int hegel_add_observability_callback(
+                Pointer ctx,
+                ObservabilityCallback callback,
+                Pointer userData,
+                byte allThreads,
+                ObservabilityReleaseCallback release);
+
+        int hegel_remove_observability_callback(Pointer ctx, ObservabilityCallback callback, Pointer userData);
+
+        int hegel_settings_get_suppress_health_check(Pointer ctx, Pointer s, IntByReference out);
+
+        int hegel_settings_get_stop_on_first_failure(Pointer ctx, Pointer s, ByteByReference out);
+
+        int hegel_settings_get_show_statistics(Pointer ctx, Pointer s, ByteByReference out);
+
+        int hegel_settings_get_unbounded_choices(Pointer ctx, Pointer s, ByteByReference out);
+
+        int hegel_settings_get_backend(Pointer ctx, Pointer s, IntByReference out);
+
+        int hegel_settings_set_stop_on_first_failure(Pointer ctx, Pointer s, byte yes);
+
+        int hegel_settings_set_show_statistics(Pointer ctx, Pointer s, byte yes);
+
+        int hegel_settings_set_unbounded_choices(Pointer ctx, Pointer s, byte yes);
+
+        int hegel_settings_set_test_location(
+                Pointer ctx,
+                Pointer s,
+                HegelString.ByValue file,
+                int beginLine,
+                HegelString.ByValue className,
+                HegelString.ByValue function);
 
         int hegel_settings_set_backend(Pointer ctx, Pointer s, int backend);
 
@@ -104,14 +192,6 @@ final class JnaLibhegel implements Libhegel {
         int hegel_settings_get_test_cases(Pointer ctx, Pointer s, LongByReference out);
 
         int hegel_settings_get_print_blob(Pointer ctx, Pointer s, ByteByReference out);
-
-        int hegel_settings_get_verbosity(Pointer ctx, Pointer s, IntByReference out);
-
-        int hegel_settings_get_suppress_health_check(Pointer ctx, Pointer s, IntByReference out);
-
-        int hegel_settings_set_from_string(Pointer ctx, Pointer s, HegelString.ByValue key, HegelString.ByValue value);
-
-        int hegel_set_default_profile(Pointer ctx, HegelString.ByValue name);
 
         int hegel_settings_set_nondeterminism_strictness(Pointer ctx, Pointer s, int strictness);
 
@@ -150,15 +230,82 @@ final class JnaLibhegel implements Libhegel {
 
         int hegel_test_case_wants_detail(Pointer ctx, Pointer tc, ByteByReference out);
 
+        int hegel_test_case_wants_observation(Pointer ctx, Pointer tc, ByteByReference out);
+
+        int hegel_test_case_set_observation_data(Pointer ctx, Pointer tc, HegelString.ByValue arguments);
+
+        int hegel_test_case_set_observation_metadata(Pointer ctx, Pointer tc, HegelString.ByValue metadata);
+
         OutputCallback hegel_output_stderr_callback();
 
         int hegel_test_case_clone(Pointer ctx, Pointer tc, PointerByReference out);
 
         int hegel_test_case_set_worker(Pointer ctx, Pointer tc, long workerIndex);
 
-        int hegel_generate_boolean(Pointer ctx, Pointer tc, double p, byte hasForced, byte forced, ByteByReference out);
+        int hegel_test_case_block(Pointer ctx, Pointer tc, long indent, PointerByReference out);
+
+        int hegel_note(Pointer ctx, Pointer tc, HegelString.ByValue text);
+
+        int hegel_test_case_printer(Pointer ctx, Pointer tc, Pointer options, PointerByReference out);
+
+        int hegel_printer_new(Pointer ctx, Pointer options, PointerByReference out);
+
+        int hegel_printer_free(Pointer ctx, Pointer printer);
+
+        int hegel_printer_text(Pointer ctx, Pointer printer, HegelString.ByValue text);
+
+        int hegel_printer_breakable(Pointer ctx, Pointer printer, HegelString.ByValue sep);
+
+        int hegel_printer_hard_break(Pointer ctx, Pointer printer);
+
+        int hegel_printer_begin_group(Pointer ctx, Pointer printer, long indent, HegelString.ByValue open);
+
+        int hegel_printer_end_group(Pointer ctx, Pointer printer, HegelString.ByValue close);
+
+        int hegel_printer_reflow(Pointer ctx, Pointer printer, Pointer options, HegelString.ByValue text);
+
+        int hegel_printer_begin_speculative(Pointer ctx, Pointer printer);
+
+        int hegel_printer_commit_speculative(Pointer ctx, Pointer printer);
+
+        int hegel_printer_abort_speculative(Pointer ctx, Pointer printer);
+
+        int hegel_printer_resolve(Pointer ctx, Pointer printer);
+
+        int hegel_printer_value(Pointer ctx, Pointer printer, HegelString out);
+
+        int hegel_printer_value_result_free(Pointer ctx, HegelString result);
+
+        int hegel_printer_options_new(Pointer ctx, PointerByReference out);
+
+        int hegel_printer_options_set_max_width(Pointer ctx, Pointer options, long maxWidth);
+
+        int hegel_printer_options_free(Pointer ctx, Pointer options);
+
+        int hegel_printer_if_break(Pointer ctx, Pointer printer, HegelString.ByValue text);
+
+        int hegel_printer_comment(Pointer ctx, Pointer printer, HegelString.ByValue text);
+
+        int hegel_printer_shift_indent(Pointer ctx, Pointer printer, long delta);
+
+        int hegel_printer_deferred(Pointer ctx, Pointer printer, PointerByReference out);
+
+        int hegel_printer_is_live(Pointer ctx, Pointer printer, ByteByReference out);
+
+        int hegel_generate_boolean(Pointer ctx, Pointer tc, double p, byte forced, byte hasForced, ByteByReference out);
 
         int hegel_generate_integer(Pointer ctx, Pointer tc, long min, long max, LongByReference out);
+
+        int hegel_generate_integer_big(
+                Pointer ctx,
+                Pointer tc,
+                Pointer min,
+                long minLen,
+                Pointer max,
+                long maxLen,
+                Pointer out,
+                long outCap,
+                LongByReference outLen);
 
         int hegel_generate_float(
                 Pointer ctx,
@@ -385,6 +532,37 @@ final class JnaLibhegel implements Libhegel {
 
         int hegel_string_generator_free(Pointer ctx, Pointer generator);
 
+        int hegel_grammar_builder_new(Pointer ctx, HegelString.ByValue text, PointerByReference out);
+
+        int hegel_grammar_builder_file(Pointer ctx, Pointer builder, long index, HegelString outPath);
+
+        int hegel_grammar_builder_provide(Pointer ctx, Pointer builder, long index, HegelString text);
+
+        int hegel_grammar_builder_free(Pointer ctx, Pointer builder);
+
+        int hegel_grammar_new(
+                Pointer ctx,
+                Pointer builder,
+                HegelString start,
+                long maxSize,
+                int maxDepth,
+                Pointer alphabet,
+                Pointer explicitNames,
+                long explicitLen,
+                PointerByReference out);
+
+        int hegel_grammar_free(Pointer ctx, Pointer grammar);
+
+        int hegel_grammar_draw_new(Pointer ctx, Pointer grammar, long maxSize, PointerByReference out);
+
+        int hegel_grammar_draw_next(Pointer ctx, Pointer tc, Pointer draw, LongByReference outTerminal);
+
+        int hegel_grammar_draw_provide(Pointer ctx, Pointer draw, HegelString.ByValue value);
+
+        int hegel_grammar_draw_result(Pointer ctx, Pointer draw, HegelString out);
+
+        int hegel_grammar_draw_free(Pointer ctx, Pointer draw);
+
         int hegel_start_span(Pointer ctx, Pointer tc, long label);
 
         int hegel_stop_span(Pointer ctx, Pointer tc, byte discard);
@@ -395,11 +573,37 @@ final class JnaLibhegel implements Libhegel {
 
         int hegel_collection_reject(Pointer ctx, Pointer tc, long id, HegelString why);
 
+        int hegel_collection_free(Pointer ctx, long id);
+
+        int hegel_new_repeat(Pointer ctx, Pointer tc, LongByReference out);
+
+        int hegel_repeat_more(Pointer ctx, Pointer tc, long id, ByteByReference out);
+
+        int hegel_repeat_failed(Pointer ctx, Pointer tc, long id);
+
+        int hegel_repeat_free(Pointer ctx, long id);
+
         int hegel_new_pool(Pointer ctx, Pointer tc, LongByReference out);
 
         int hegel_pool_add(Pointer ctx, Pointer tc, long poolId, LongByReference out);
 
         int hegel_pool_generate(Pointer ctx, Pointer tc, long poolId, byte consume, LongByReference out);
+
+        int hegel_pool_restore(Pointer ctx, Pointer tc, long poolId, long variableId);
+
+        int hegel_pool_free(Pointer ctx, long poolId);
+
+        int hegel_new_recursion(Pointer ctx, Pointer tc, long maxDepth, long maxLeaves, LongByReference out);
+
+        int hegel_recursion_branch(Pointer ctx, Pointer tc, long recursion, long depth, ByteByReference out);
+
+        int hegel_recursion_leaf(Pointer ctx, Pointer tc, long recursion);
+
+        int hegel_recursion_retry(Pointer ctx, Pointer tc, long recursion);
+
+        int hegel_recursion_finish(Pointer ctx, Pointer tc, long recursion);
+
+        int hegel_recursion_free(Pointer ctx, long recursion);
 
         // State-machine handles cross as raw addresses (long), like every other opaque handle.
         int hegel_new_state_machine(
@@ -443,12 +647,23 @@ final class JnaLibhegel implements Libhegel {
 
         int hegel_target(Pointer ctx, Pointer tc, double value, HegelString.ByValue label);
 
+        int hegel_event(Pointer ctx, Pointer tc, HegelString.ByValue label);
+
+        int hegel_event_value(Pointer ctx, Pointer tc, double value, HegelString.ByValue label);
+
         int hegel_mark_complete(
                 Pointer ctx, Pointer tc, int status, HegelString origin, HegelString summary, HegelString detail);
 
         int hegel_run_result_status(Pointer ctx, Pointer result, IntByReference out);
 
         int hegel_run_result_error(Pointer ctx, Pointer result, PointerByReference out);
+
+        int hegel_run_result_error_kind(
+                Pointer ctx, Pointer result, IntByReference outKind, IntByReference outHealthCheck);
+
+        int hegel_label_from_name(Pointer ctx, HegelString.ByValue name, LongByReference out);
+
+        int hegel_label_combine(Pointer ctx, long[] labels, long len, LongByReference out);
 
         int hegel_run_result_failure_count(Pointer ctx, Pointer result, LongByReference out);
 
@@ -767,6 +982,54 @@ final class JnaLibhegel implements Libhegel {
         }
     }
 
+    /** {@code hegel_observability_callback_t}. */
+    interface ObservabilityCallback extends Callback {
+        void invoke(Pointer userData, HegelString.ByValue record, long threadId);
+    }
+
+    /** {@code hegel_observability_release_t}. */
+    interface ObservabilityReleaseCallback extends Callback {
+        void invoke(Pointer userData);
+    }
+
+    /**
+     * Hands one record to the listener keyed by {@code userData}. An exception escaping a native
+     * callback must never unwind into the engine, so every throwable is swallowed here.
+     */
+    final class Observe implements ObservabilityCallback {
+        @Override
+        public void invoke(Pointer userData, HegelString.ByValue record, long threadId) {
+            try {
+                observers.get(address(userData)).listener().observe(readString(record), threadId);
+            } catch (Throwable t) {
+                // Deliberately dropped: a listener must never unwind into the engine.
+            }
+        }
+    }
+
+    /**
+     * {@code hegel_observability_release_t}: the engine dropped the registration keyed by {@code
+     * userData} and its last delivery has finished. Nothing may unwind into the engine.
+     */
+    final class ObserverRelease implements ObservabilityReleaseCallback {
+        @Override
+        public void invoke(Pointer userData) {
+            try {
+                ObserverState state = observers.remove(address(userData));
+                if (state.release() != null) {
+                    state.release().run();
+                }
+            } catch (Throwable t) {
+                // Deliberately dropped: a release hook must never unwind into the engine.
+            }
+        }
+    }
+
+    /** How many observation listeners the engine still holds. */
+    int liveObservers() {
+        return observers.size();
+    }
+
     /** How many loaders the engine still holds, each with a live callback. */
     int liveLoaders() {
         return loaders.size();
@@ -777,8 +1040,8 @@ final class JnaLibhegel implements Libhegel {
      * made from the body report to that context, and a throwable becomes its error message.
      */
     private int callback(Pointer ctx, Runnable body) {
-        Pointer saved = context.get();
-        context.set(ctx);
+        ThreadContext saved = context.get();
+        context.set(new ThreadContext(ctx, null));
         try {
             return ZoneCallbacks.guard(body, message -> lib.hegel_context_set_error(ctx, str(message)));
         } finally {
@@ -879,7 +1142,24 @@ final class JnaLibhegel implements Libhegel {
     }
 
     private Pointer ctx() {
-        return context.get();
+        ThreadContext c = context.get();
+        if (c == null) {
+            Pointer ctx = lib.hegel_context_new();
+            liveContexts.incrementAndGet();
+            c = new ThreadContext(ctx, CONTEXTS.register(Thread.currentThread(), () -> freeContext(ctx)));
+            context.set(c);
+        }
+        return c.ctx();
+    }
+
+    private void freeContext(Pointer ctx) {
+        lib.hegel_context_free(ctx);
+        liveContexts.decrementAndGet();
+    }
+
+    /** How many threads' error contexts are currently allocated. */
+    int liveContexts() {
+        return liveContexts.get();
     }
 
     private static Pointer pointer(long handle) {
@@ -1033,6 +1313,20 @@ final class JnaLibhegel implements Libhegel {
     }
 
     @Override
+    public void settingsObservability(long s, String observability) {
+        check(
+                "hegel_settings_set_observability",
+                lib.hegel_settings_set_observability(ctx(), pointer(s), strPtr(observability)));
+    }
+
+    @Override
+    public void settingsObservabilityPhases(long s, int mask) {
+        check(
+                "hegel_settings_set_observability_phases",
+                lib.hegel_settings_set_observability_phases(ctx(), pointer(s), mask));
+    }
+
+    @Override
     public void settingsPhases(long s, int mask) {
         check("hegel_settings_set_phases", lib.hegel_settings_set_phases(ctx(), pointer(s), mask));
     }
@@ -1057,16 +1351,81 @@ final class JnaLibhegel implements Libhegel {
     }
 
     @Override
-    public boolean settingsGetPrintBlob(long s) {
-        ByteByReference out = new ByteByReference();
-        check("hegel_settings_get_print_blob", lib.hegel_settings_get_print_blob(ctx(), pointer(s), out));
-        return out.getValue() != 0;
+    public int settingsNewForProfile(String name, long[] out) {
+        PointerByReference handle = new PointerByReference();
+        int code = lib.hegel_settings_new_for_profile(ctx(), str(name), handle);
+        out[0] = address(handle.getValue());
+        return code;
+    }
+
+    @Override
+    public int settingsRegisterProfile(String name, long s) {
+        return lib.hegel_settings_register_profile(ctx(), str(name), pointer(s));
+    }
+
+    @Override
+    public int setDefaultProfile(String name) {
+        return lib.hegel_set_default_profile(ctx(), str(name));
     }
 
     @Override
     public int settingsGetVerbosity(long s) {
         IntByReference out = new IntByReference();
         check("hegel_settings_get_verbosity", lib.hegel_settings_get_verbosity(ctx(), pointer(s), out));
+        return out.getValue();
+    }
+
+    @Override
+    public int settingsGetPhases(long s) {
+        IntByReference out = new IntByReference();
+        check("hegel_settings_get_phases", lib.hegel_settings_get_phases(ctx(), pointer(s), out));
+        return out.getValue();
+    }
+
+    @Override
+    public boolean settingsGetReportMultipleFailures(long s) {
+        ByteByReference out = new ByteByReference();
+        check(
+                "hegel_settings_get_report_multiple_failures",
+                lib.hegel_settings_get_report_multiple_failures(ctx(), pointer(s), out));
+        return out.getValue() != 0;
+    }
+
+    @Override
+    public OptionalLong settingsGetSeed(long s) {
+        LongByReference seed = new LongByReference();
+        ByteByReference hasSeed = new ByteByReference();
+        check("hegel_settings_get_seed", lib.hegel_settings_get_seed(ctx(), pointer(s), seed, hasSeed));
+        return hasSeed.getValue() != 0 ? OptionalLong.of(seed.getValue()) : OptionalLong.empty();
+    }
+
+    @Override
+    public boolean settingsGetDerandomize(long s) {
+        ByteByReference out = new ByteByReference();
+        check("hegel_settings_get_derandomize", lib.hegel_settings_get_derandomize(ctx(), pointer(s), out));
+        return out.getValue() != 0;
+    }
+
+    @Override
+    public String settingsGetDatabase(long s) {
+        PointerByReference out = new PointerByReference();
+        check("hegel_settings_get_database", lib.hegel_settings_get_database(ctx(), pointer(s), out));
+        return readStringAt(out.getValue());
+    }
+
+    @Override
+    public String settingsGetObservability(long s) {
+        PointerByReference out = new PointerByReference();
+        check("hegel_settings_get_observability", lib.hegel_settings_get_observability(ctx(), pointer(s), out));
+        return readStringAt(out.getValue());
+    }
+
+    @Override
+    public int settingsGetObservabilityPhases(long s) {
+        IntByReference out = new IntByReference();
+        check(
+                "hegel_settings_get_observability_phases",
+                lib.hegel_settings_get_observability_phases(ctx(), pointer(s), out));
         return out.getValue();
     }
 
@@ -1080,13 +1439,74 @@ final class JnaLibhegel implements Libhegel {
     }
 
     @Override
-    public int settingsFromString(long s, String key, String value) {
-        return lib.hegel_settings_set_from_string(ctx(), pointer(s), str(key), str(value));
+    public boolean settingsGetStopOnFirstFailure(long s) {
+        ByteByReference out = new ByteByReference();
+        check(
+                "hegel_settings_get_stop_on_first_failure",
+                lib.hegel_settings_get_stop_on_first_failure(ctx(), pointer(s), out));
+        return out.getValue() != 0;
     }
 
     @Override
-    public int setDefaultProfile(String name) {
-        return lib.hegel_set_default_profile(ctx(), str(name));
+    public boolean settingsGetShowStatistics(long s) {
+        ByteByReference out = new ByteByReference();
+        check("hegel_settings_get_show_statistics", lib.hegel_settings_get_show_statistics(ctx(), pointer(s), out));
+        return out.getValue() != 0;
+    }
+
+    @Override
+    public boolean settingsGetUnboundedChoices(long s) {
+        ByteByReference out = new ByteByReference();
+        check("hegel_settings_get_unbounded_choices", lib.hegel_settings_get_unbounded_choices(ctx(), pointer(s), out));
+        return out.getValue() != 0;
+    }
+
+    @Override
+    public int settingsGetBackend(long s) {
+        IntByReference out = new IntByReference();
+        check("hegel_settings_get_backend", lib.hegel_settings_get_backend(ctx(), pointer(s), out));
+        return out.getValue();
+    }
+
+    @Override
+    public void settingsStopOnFirstFailure(long s, boolean yes) {
+        check(
+                "hegel_settings_set_stop_on_first_failure",
+                lib.hegel_settings_set_stop_on_first_failure(ctx(), pointer(s), cbool(yes)));
+    }
+
+    @Override
+    public void settingsShowStatistics(long s, boolean yes) {
+        check(
+                "hegel_settings_set_show_statistics",
+                lib.hegel_settings_set_show_statistics(ctx(), pointer(s), cbool(yes)));
+    }
+
+    @Override
+    public void settingsUnboundedChoices(long s, boolean yes) {
+        check(
+                "hegel_settings_set_unbounded_choices",
+                lib.hegel_settings_set_unbounded_choices(ctx(), pointer(s), cbool(yes)));
+    }
+
+    @Override
+    public void settingsTestLocation(long s, String file, int beginLine, String className, String function) {
+        check(
+                "hegel_settings_set_test_location",
+                lib.hegel_settings_set_test_location(
+                        ctx(), pointer(s), str(file), beginLine, str(className), str(function)));
+    }
+
+    @Override
+    public boolean settingsGetPrintBlob(long s) {
+        ByteByReference out = new ByteByReference();
+        check("hegel_settings_get_print_blob", lib.hegel_settings_get_print_blob(ctx(), pointer(s), out));
+        return out.getValue() != 0;
+    }
+
+    @Override
+    public int settingsFromString(long s, String key, String value) {
+        return lib.hegel_settings_set_from_string(ctx(), pointer(s), str(key), str(value));
     }
 
     @Override
@@ -1164,6 +1584,39 @@ final class JnaLibhegel implements Libhegel {
     public void runFree(long run) {
         check("hegel_run_free", lib.hegel_run_free(ctx(), pointer(run)));
         runCallbacks.remove(run);
+        runObservers.remove(run);
+    }
+
+    @Override
+    public void runSetObservabilityCallback(long run, Consumer<String> callback) {
+        OutputCallback records = callback(callback);
+        check(
+                "hegel_run_set_observability_callback",
+                lib.hegel_run_set_observability_callback(ctx(), pointer(run), records, null));
+        // Replaced only once the engine has let the previous callback go.
+        if (records == null) {
+            runObservers.remove(run);
+        } else {
+            runObservers.put(run, records);
+        }
+    }
+
+    @Override
+    public long addObservabilityCallback(ObservationListener listener, boolean allThreads, Runnable release) {
+        long key = observerKeys.incrementAndGet();
+        observers.put(key, new ObserverState(listener, release));
+        check(
+                "hegel_add_observability_callback",
+                lib.hegel_add_observability_callback(
+                        ctx(), observe, new Pointer(key), cbool(allThreads), releaseObserver));
+        return key;
+    }
+
+    @Override
+    public void removeObservabilityCallback(long registration) {
+        check(
+                "hegel_remove_observability_callback",
+                lib.hegel_remove_observability_callback(ctx(), observe, new Pointer(registration)));
     }
 
     @Override
@@ -1201,6 +1654,27 @@ final class JnaLibhegel implements Libhegel {
     }
 
     @Override
+    public boolean testCaseWantsObservation(long tc) {
+        ByteByReference out = new ByteByReference();
+        check("hegel_test_case_wants_observation", lib.hegel_test_case_wants_observation(ctx(), pointer(tc), out));
+        return out.getValue() != 0;
+    }
+
+    @Override
+    public void testCaseSetObservationData(long tc, String arguments) {
+        check(
+                "hegel_test_case_set_observation_data",
+                lib.hegel_test_case_set_observation_data(ctx(), pointer(tc), str(arguments)));
+    }
+
+    @Override
+    public void testCaseSetObservationMetadata(long tc, String metadata) {
+        check(
+                "hegel_test_case_set_observation_metadata",
+                lib.hegel_test_case_set_observation_metadata(ctx(), pointer(tc), str(metadata)));
+    }
+
+    @Override
     public int testCaseClone(long tc, long[] out) {
         PointerByReference ref = new PointerByReference();
         int code = lib.hegel_test_case_clone(ctx(), pointer(tc), ref);
@@ -1213,6 +1687,161 @@ final class JnaLibhegel implements Libhegel {
     @Override
     public void testCaseSetWorker(long tc, long workerIndex) {
         check("hegel_test_case_set_worker", lib.hegel_test_case_set_worker(ctx(), pointer(tc), workerIndex));
+    }
+
+    @Override
+    public int testCaseBlock(long tc, long indent, long[] out) {
+        PointerByReference ref = new PointerByReference();
+        int code = lib.hegel_test_case_block(ctx(), pointer(tc), indent, ref);
+        if (code == Abi.OK) {
+            out[0] = address(ref.getValue());
+        }
+        return code;
+    }
+
+    @Override
+    public int note(long tc, String text) {
+        return lib.hegel_note(ctx(), pointer(tc), str(text));
+    }
+
+    @Override
+    public int testCasePrinter(long tc, long[] out) {
+        PointerByReference ref = new PointerByReference();
+        int code = lib.hegel_test_case_printer(ctx(), pointer(tc), null, ref);
+        if (code == Abi.OK) {
+            out[0] = address(ref.getValue());
+        }
+        return code;
+    }
+
+    @Override
+    public long printerNew() {
+        return printerNew(0);
+    }
+
+    @Override
+    public long printerNew(long options) {
+        PointerByReference ref = new PointerByReference();
+        check("hegel_printer_new", lib.hegel_printer_new(ctx(), pointer(options), ref));
+        return address(ref.getValue());
+    }
+
+    @Override
+    public long printerOptionsNew() {
+        PointerByReference ref = new PointerByReference();
+        check("hegel_printer_options_new", lib.hegel_printer_options_new(ctx(), ref));
+        return address(ref.getValue());
+    }
+
+    @Override
+    public int printerOptionsSetMaxWidth(long options, long maxWidth) {
+        return lib.hegel_printer_options_set_max_width(ctx(), pointer(options), maxWidth);
+    }
+
+    @Override
+    public void printerOptionsFree(long options) {
+        check("hegel_printer_options_free", lib.hegel_printer_options_free(ctx(), pointer(options)));
+    }
+
+    @Override
+    public int printerIfBreak(long printer, String text) {
+        return lib.hegel_printer_if_break(ctx(), pointer(printer), str(text));
+    }
+
+    @Override
+    public int printerComment(long printer, String text) {
+        return lib.hegel_printer_comment(ctx(), pointer(printer), str(text));
+    }
+
+    @Override
+    public int printerShiftIndent(long printer, long delta) {
+        return lib.hegel_printer_shift_indent(ctx(), pointer(printer), delta);
+    }
+
+    @Override
+    public int printerDeferred(long printer, long[] out) {
+        PointerByReference ref = new PointerByReference();
+        int code = lib.hegel_printer_deferred(ctx(), pointer(printer), ref);
+        if (code == Abi.OK) {
+            out[0] = address(ref.getValue());
+        }
+        return code;
+    }
+
+    @Override
+    public int printerIsLive(long printer, boolean[] out) {
+        ByteByReference ref = new ByteByReference();
+        int code = lib.hegel_printer_is_live(ctx(), pointer(printer), ref);
+        if (code == Abi.OK) {
+            out[0] = ref.getValue() != 0;
+        }
+        return code;
+    }
+
+    @Override
+    public void printerFree(long printer) {
+        check("hegel_printer_free", lib.hegel_printer_free(ctx(), pointer(printer)));
+    }
+
+    @Override
+    public int printerText(long printer, String text) {
+        return lib.hegel_printer_text(ctx(), pointer(printer), str(text));
+    }
+
+    @Override
+    public int printerBreakable(long printer, String sep) {
+        return lib.hegel_printer_breakable(ctx(), pointer(printer), str(sep));
+    }
+
+    @Override
+    public int printerHardBreak(long printer) {
+        return lib.hegel_printer_hard_break(ctx(), pointer(printer));
+    }
+
+    @Override
+    public int printerBeginGroup(long printer, long indent, String open) {
+        return lib.hegel_printer_begin_group(ctx(), pointer(printer), indent, str(open));
+    }
+
+    @Override
+    public int printerEndGroup(long printer, String close) {
+        return lib.hegel_printer_end_group(ctx(), pointer(printer), str(close));
+    }
+
+    @Override
+    public int printerReflow(long printer, String text) {
+        return lib.hegel_printer_reflow(ctx(), pointer(printer), null, str(text));
+    }
+
+    @Override
+    public int printerBeginSpeculative(long printer) {
+        return lib.hegel_printer_begin_speculative(ctx(), pointer(printer));
+    }
+
+    @Override
+    public int printerCommitSpeculative(long printer) {
+        return lib.hegel_printer_commit_speculative(ctx(), pointer(printer));
+    }
+
+    @Override
+    public int printerAbortSpeculative(long printer) {
+        return lib.hegel_printer_abort_speculative(ctx(), pointer(printer));
+    }
+
+    @Override
+    public int printerResolve(long printer) {
+        return lib.hegel_printer_resolve(ctx(), pointer(printer));
+    }
+
+    @Override
+    public int printerValue(long printer, String[] out) {
+        HegelString result = new HegelString();
+        int code = lib.hegel_printer_value(ctx(), pointer(printer), result);
+        if (code == Abi.OK) {
+            out[0] = new String(copyBuffer(result), StandardCharsets.UTF_8);
+            check("hegel_printer_value_result_free", lib.hegel_printer_value_result_free(ctx(), result));
+        }
+        return code;
     }
 
     // --- draws ---
@@ -1235,6 +1864,26 @@ final class JnaLibhegel implements Libhegel {
             out[0] = ref.getValue();
         }
         return code;
+    }
+
+    @Override
+    public int generateIntegerBig(long tc, byte[] min, byte[] max, byte[][] out) {
+        int cap = Math.max(min.length, max.length);
+        Memory value = new Memory(Math.max(cap, 1));
+        LongByReference len = new LongByReference();
+        int code = lib.hegel_generate_integer_big(
+                ctx(), pointer(tc), bytes(min), min.length, bytes(max), max.length, value, cap, len);
+        if (code == Abi.OK) {
+            out[0] = value.getByteArray(0, (int) len.getValue());
+        }
+        return code;
+    }
+
+    /** A native copy of {@code data}, at least one byte long so it is never NULL. */
+    private static Memory bytes(byte[] data) {
+        Memory m = new Memory(Math.max(data.length, 1));
+        m.write(0, data, 0, data.length);
+        return m;
     }
 
     @Override
@@ -1941,6 +2590,97 @@ final class JnaLibhegel implements Libhegel {
         check("hegel_string_generator_free", lib.hegel_string_generator_free(ctx(), pointer(generator)));
     }
 
+    @Override
+    public int grammarBuilderNew(String text, long[] out) {
+        PointerByReference outRef = new PointerByReference();
+        int code = lib.hegel_grammar_builder_new(ctx(), str(text), outRef);
+        out[0] = address(outRef.getValue());
+        return code;
+    }
+
+    @Override
+    public int grammarBuilderFile(long builder, long index, String[] outPath) {
+        HegelString path = new HegelString();
+        int code = lib.hegel_grammar_builder_file(ctx(), pointer(builder), index, path);
+        outPath[0] = readString(path);
+        return code;
+    }
+
+    @Override
+    public int grammarBuilderProvide(long builder, long index, String text) {
+        return lib.hegel_grammar_builder_provide(ctx(), pointer(builder), index, strPtr(text));
+    }
+
+    @Override
+    public void grammarBuilderFree(long builder) {
+        check("hegel_grammar_builder_free", lib.hegel_grammar_builder_free(ctx(), pointer(builder)));
+    }
+
+    @Override
+    public int grammarNew(
+            long builder,
+            String start,
+            long maxSize,
+            int maxDepth,
+            long alphabet,
+            List<String> explicitNames,
+            long[] out) {
+        PointerByReference outRef = new PointerByReference();
+        int code = lib.hegel_grammar_new(
+                ctx(),
+                pointer(builder),
+                strPtr(start),
+                maxSize,
+                maxDepth,
+                pointer(alphabet),
+                strArray(explicitNames),
+                explicitNames.size(),
+                outRef);
+        out[0] = address(outRef.getValue());
+        return code;
+    }
+
+    @Override
+    public void grammarFree(long grammar) {
+        check("hegel_grammar_free", lib.hegel_grammar_free(ctx(), pointer(grammar)));
+    }
+
+    @Override
+    public long grammarDrawNew(long grammar, long maxSize) {
+        PointerByReference outRef = new PointerByReference();
+        check("hegel_grammar_draw_new", lib.hegel_grammar_draw_new(ctx(), pointer(grammar), maxSize, outRef));
+        return address(outRef.getValue());
+    }
+
+    @Override
+    public int grammarDrawNext(long tc, long draw, long[] outTerminal) {
+        LongByReference ref = new LongByReference();
+        int code = lib.hegel_grammar_draw_next(ctx(), pointer(tc), pointer(draw), ref);
+        outTerminal[0] = ref.getValue();
+        return code;
+    }
+
+    @Override
+    public int grammarDrawProvide(long draw, String value) {
+        return lib.hegel_grammar_draw_provide(ctx(), pointer(draw), str(value));
+    }
+
+    @Override
+    public int grammarDrawResult(long draw, String[] out) {
+        HegelString result = new HegelString();
+        int code = lib.hegel_grammar_draw_result(ctx(), pointer(draw), result);
+        if (code == Abi.OK) {
+            out[0] = new String(copyBuffer(result), StandardCharsets.UTF_8);
+            check("hegel_owned_string_free", lib.hegel_owned_string_free(ctx(), result));
+        }
+        return code;
+    }
+
+    @Override
+    public void grammarDrawFree(long draw) {
+        check("hegel_grammar_draw_free", lib.hegel_grammar_draw_free(ctx(), pointer(draw)));
+    }
+
     // --- structure ---
 
     @Override
@@ -1977,6 +2717,39 @@ final class JnaLibhegel implements Libhegel {
     }
 
     @Override
+    public void collectionFree(long id) {
+        check("hegel_collection_free", lib.hegel_collection_free(ctx(), id));
+    }
+
+    @Override
+    public int newRepeat(long tc, long[] outId) {
+        LongByReference ref = new LongByReference();
+        int code = lib.hegel_new_repeat(ctx(), pointer(tc), ref);
+        outId[0] = ref.getValue();
+        return code;
+    }
+
+    @Override
+    public int repeatMore(long tc, long id, boolean[] outMore) {
+        ByteByReference ref = new ByteByReference();
+        int code = lib.hegel_repeat_more(ctx(), pointer(tc), id, ref);
+        if (code == Abi.OK) {
+            outMore[0] = ref.getValue() != 0;
+        }
+        return code;
+    }
+
+    @Override
+    public int repeatFailed(long tc, long id) {
+        return lib.hegel_repeat_failed(ctx(), pointer(tc), id);
+    }
+
+    @Override
+    public void repeatFree(long id) {
+        check("hegel_repeat_free", lib.hegel_repeat_free(ctx(), id));
+    }
+
+    @Override
     public int newPool(long tc, long[] outId) {
         LongByReference ref = new LongByReference();
         int code = lib.hegel_new_pool(ctx(), pointer(tc), ref);
@@ -1998,6 +2771,54 @@ final class JnaLibhegel implements Libhegel {
         int code = lib.hegel_pool_generate(ctx(), pointer(tc), poolId, cbool(consume), ref);
         outVariableId[0] = ref.getValue();
         return code;
+    }
+
+    @Override
+    public int poolRestore(long tc, long poolId, long variableId) {
+        return lib.hegel_pool_restore(ctx(), pointer(tc), poolId, variableId);
+    }
+
+    @Override
+    public void poolFree(long poolId) {
+        check("hegel_pool_free", lib.hegel_pool_free(ctx(), poolId));
+    }
+
+    @Override
+    public int newRecursion(long tc, long maxDepth, long maxLeaves, long[] out) {
+        LongByReference ref = new LongByReference();
+        int code = lib.hegel_new_recursion(ctx(), pointer(tc), maxDepth, maxLeaves, ref);
+        out[0] = ref.getValue();
+        return code;
+    }
+
+    @Override
+    public int recursionBranch(long tc, long recursion, long depth, boolean[] outBranch) {
+        ByteByReference ref = new ByteByReference();
+        int code = lib.hegel_recursion_branch(ctx(), pointer(tc), recursion, depth, ref);
+        if (code == Abi.OK) {
+            outBranch[0] = ref.getValue() != 0;
+        }
+        return code;
+    }
+
+    @Override
+    public int recursionLeaf(long tc, long recursion) {
+        return lib.hegel_recursion_leaf(ctx(), pointer(tc), recursion);
+    }
+
+    @Override
+    public int recursionRetry(long tc, long recursion) {
+        return lib.hegel_recursion_retry(ctx(), pointer(tc), recursion);
+    }
+
+    @Override
+    public int recursionFinish(long tc, long recursion) {
+        return lib.hegel_recursion_finish(ctx(), pointer(tc), recursion);
+    }
+
+    @Override
+    public void recursionFree(long recursion) {
+        check("hegel_recursion_free", lib.hegel_recursion_free(ctx(), recursion));
     }
 
     @Override
@@ -2093,6 +2914,16 @@ final class JnaLibhegel implements Libhegel {
     }
 
     @Override
+    public int event(long tc, String label) {
+        return lib.hegel_event(ctx(), pointer(tc), str(label));
+    }
+
+    @Override
+    public int eventValue(long tc, double value, String label) {
+        return lib.hegel_event_value(ctx(), pointer(tc), value, str(label));
+    }
+
+    @Override
     public int markComplete(long tc, int status, String origin, String summary, String detail) {
         return lib.hegel_mark_complete(ctx(), pointer(tc), status, strPtr(origin), strPtr(summary), strPtr(detail));
     }
@@ -2111,6 +2942,29 @@ final class JnaLibhegel implements Libhegel {
         PointerByReference ref = new PointerByReference();
         check("hegel_run_result_error", lib.hegel_run_result_error(ctx(), pointer(result), ref));
         return readStringAt(ref.getValue());
+    }
+
+    @Override
+    public int runResultErrorKind(long result, int[] outHealthCheck) {
+        IntByReference kind = new IntByReference();
+        IntByReference check = new IntByReference();
+        check("hegel_run_result_error_kind", lib.hegel_run_result_error_kind(ctx(), pointer(result), kind, check));
+        outHealthCheck[0] = check.getValue();
+        return kind.getValue();
+    }
+
+    @Override
+    public long labelFromName(String name) {
+        LongByReference out = new LongByReference();
+        check("hegel_label_from_name", lib.hegel_label_from_name(ctx(), str(name), out));
+        return out.getValue();
+    }
+
+    @Override
+    public long labelCombine(long[] labels) {
+        LongByReference out = new LongByReference();
+        check("hegel_label_combine", lib.hegel_label_combine(ctx(), labels, labels.length, out));
+        return out.getValue();
     }
 
     @Override
@@ -2186,6 +3040,15 @@ final class JnaLibhegel implements Libhegel {
     public String lastErrorMessage() {
         // Returned by value; the bytes borrow the context's buffer and are copied out here.
         return readString(lib.hegel_context_last_error(ctx()));
+    }
+
+    @Override
+    public void releaseThreadContext() {
+        ThreadContext c = context.get();
+        if (c != null) {
+            context.remove();
+            c.cleanable().clean();
+        }
     }
 
     @Override

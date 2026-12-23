@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.18.9 - 2026-12-19
+
+This release updates the bundled libhegel engine to 0.53.8.
+
+## 0.18.8 - 2026-12-16
+
+This release adds prebuilt C++20 packages for Linux amd64 and arm64.
+Each archive includes the matching engine and a CMake package. Set
+`CMAKE_PREFIX_PATH` to the extracted directory and use `find_package(hegel REQUIRED)`
+to link against `hegel::hegel` without installing Rust.
+
+## 0.18.7 - 2026-12-15
+
+This release updates the bundled libhegel engine to 0.53.7.
+
+## 0.18.6 - 2026-12-14
+
+This release updates the bundled libhegel engine to 0.53.6.
+
+## 0.18.5 - 2026-12-08
+
+This release updates the bundled libhegel engine to 0.53.5.
+
+## 0.18.4 - 2026-12-07
+
+This release updates the bundled libhegel engine to 0.53.4.
+
+## 0.18.3 - 2026-12-01
+
+This release updates the bundled libhegel engine to 0.53.3.
+
+## 0.18.2 - 2026-11-24
+
+This release updates the bundled libhegel engine to 0.53.2.
+
+## 0.18.1 - 2026-11-20
+
+This patch sets a lower bound for the probability of checking a sampled invariant.
+
 ## 0.18.0 - 2026-11-19
 
 This release replaces the string-valued date generators with typed ones backed by the engine, in a new `hegel::generators::temporal` namespace (header `hegel/generators/temporal.h`, included by `hegel/hegel.h`). `gs::dates()`, `gs::times()` and `gs::datetimes()` in `hegel::generators` are deprecated, and still draw the same ISO 8601 strings as before. Use `gs::temporal::dates()`, `gs::temporal::times()` and `gs::temporal::datetimes()`, which draw `gs::temporal::Date`, `Time` and `DateTime` values instead of `std::string`:

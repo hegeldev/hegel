@@ -376,7 +376,7 @@ func TestReplayedFailureHidesBlob(t *testing.T) {
 			tc.Fail()
 		}
 	}, opts)
-	if !errors.Is(err, errPropTestFailed) || !strings.Contains(out.String(), "test case aborted with Fail") || strings.Contains(out.String(), "reproduction blob") {
+	if !errors.Is(err, errPropTestFailed) || !strings.Contains(out.String(), "test case aborted with Fail") || strings.Contains(out.String(), "WithReplay") {
 		t.Fatalf("run = %v, report:\n%s", err, out.String())
 	}
 }
@@ -446,5 +446,33 @@ func TestPanics(t *testing.T) {
 		if strings.Count(result.Output, "hegel.dev/go/hegel.(*testCase).invoke(...)") > 1 {
 			t.Errorf("%s printed a stack trace per test case below debug verbosity:\n%s", name, result.Output)
 		}
+	}
+}
+
+// A run that ends without a verdict on the property reports why through
+// testing.T, since nothing else prints its message.
+func TestRunErrorIsReported(t *testing.T) {
+	out := newTempGoProject(t).
+		writeFile("hegel_test.go", `package temptest
+
+import (
+	"testing"
+
+	"hegel.dev/go/hegel"
+)
+
+func TestFilterTooMuch(t *testing.T) {
+	hegel.Test(t, func(ht *hegel.T) {
+		hegel.Draw(ht, hegel.Booleans())
+		ht.Assume(false)
+	}, hegel.WithDatabase(""), hegel.WithDerandomize(true))
+}
+`).
+		expectFailure(`"Action":"fail"`).
+		goTest()
+	result := out.Tests["TestFilterTooMuch"]
+	want := `(?m)^\s+hegel_test\.go:10: property test run failed: FailedHealthCheck: FilterTooMuch`
+	if matched, _ := regexp.MatchString(want, result.Output); !matched {
+		t.Errorf("output did not match %q:\n%s", want, result.Output)
 	}
 }

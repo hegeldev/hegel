@@ -4,8 +4,8 @@
 # frontend-typescript.yml, frontend-cpp.yml, frontend-java.yml,
 # frontend-csharp.yml, frontend-ocaml.yml, website.yml) only when that component
 # is affected, and — on a push to main — releases whatever has a release file
-# pending. The OCaml frontend is the exception: ocaml-release.yml releases it
-# weekly.
+# pending. The OCaml and Java frontends are the exception: weekly-release.yml
+# releases them weekly.
 #
 # Adding a frontend: add a `frontends/<lang>/**` filter below, a
 # `.github/workflows/frontend-<lang>.yml` reusable workflow, a job here that
@@ -44,60 +44,37 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      libhegel: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.libhegel == 'true' }}
-      rust: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.rust == 'true' }}
-      python: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.python == 'true' }}
-      typescript: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.typescript == 'true' }}
-      cpp: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.cpp == 'true' }}
-      java: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.java == 'true' }}
-      csharp: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.csharp == 'true' }}
-      ocaml: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.ocaml == 'true' }}
-      go: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.go == 'true' }}
-      ocaml_sources: ${{ (github.event_name == 'push' && steps.code.outputs.code == 'true') || steps.filter.outputs.ocaml_sources == 'true' }}
+      libhegel: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.libhegel == 'true' }}
+      rust: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.rust == 'true' }}
+      python: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.python == 'true' }}
+      typescript: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.typescript == 'true' }}
+      cpp: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.cpp == 'true' }}
+      java: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.java == 'true' }}
+      csharp: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.csharp == 'true' }}
+      ocaml: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.ocaml == 'true' }}
+      go: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.go == 'true' }}
+      ocaml_sources: ${{ (github.event_name == 'push' && steps.filter.outputs.all_count != steps.filter.outputs.site_count) || steps.filter.outputs.ocaml_sources == 'true' }}
       website: ${{ github.event_name == 'push' || steps.filter.outputs.website == 'true' }}
-      code: ${{ steps.code.outputs.code == 'true' }}
+      code: ${{ steps.filter.outputs.all_count != steps.filter.outputs.site_count }}
     steps:
       # Outside a pull request the filter diffs with git, so it needs a
       # repository to run in.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name != 'pull_request'
         with:
           persist-credentials: false
           # A push diffs against the commit main was at before it.
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
-      - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
-        id: scope
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
         with:
-          base: ${{ github.event.merge_group.base_sha || github.event.before }}
-          ref: ${{ github.event.merge_group.head_sha || github.sha }}
+          base: ${{ github.event.merge_group.base_sha || (github.event_name == 'push' && github.event.before) || '' }}
+          ref: ${{ github.event.merge_group.head_sha || '' }}
           filters: |
             all:
               - '**'
             site:
               - 'website/**'
-      # Something outside website/ changed exactly when fewer files changed
-      # under website/ than in all.
-      - name: Check for changes outside website/
-        id: code
-        env:
-          ALL: ${{ steps.scope.outputs.all_count }}
-          SITE: ${{ steps.scope.outputs.site_count }}
-        run: |
-          if [ "$ALL" != "$SITE" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
-        if: github.event_name != 'push'
-        id: filter
-        with:
-          base: ${{ github.event.merge_group.base_sha }}
-          ref: ${{ github.event.merge_group.head_sha }}
-          # `shared` is everything the Cargo workspace members have in common:
-          # a change there re-runs every component. libhegel is a dependency
-          # of every frontend, so a libhegel change re-runs the frontends too.
-          filters: |
             shared: &shared
               - 'Cargo.toml'
               - 'Cargo.lock'
@@ -105,40 +82,66 @@ jobs:
               - 'justfile'
               - 'scripts/**'
               - 'nix/**'
-              - '.github/**'
-            libhegel:
+              - '.github/workflows/ci.yml'
+              - '.github/actions/install-tools/**'
+            native: &native
               - *shared
+              - '.github/actions/setup-rust/**'
+            frontend: &frontend
+              - *native
+              - '.github/actions/download-libhegel/**'
+              - '.github/workflows/frontend-macos.yml'
+              - '.github/scripts/release.py'
+            libhegel:
+              - *native
+              - '.github/workflows/libhegel.yml'
               - 'libhegel/**'
             rust:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-rust.yml'
+              - '.config/nextest.toml'
               - 'libhegel/**'
               - 'frontends/rust/**'
             python:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-python.yml'
+              - '.github/actions/build-python-wheels/**'
               - 'libhegel/**'
               - 'frontends/python/**'
             typescript:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-typescript.yml'
               - 'libhegel/**'
               - 'frontends/typescript/**'
             cpp:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-cpp.yml'
+              - '.github/actions/test-cpp/**'
+              - '.github/workflows/cpp-binaries.yml'
               - 'libhegel/**'
               - 'frontends/cpp/**'
             java:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-java.yml'
+              - '.github/workflows/weekly-release.yml'
               - 'libhegel/**'
               - 'frontends/java/**'
             csharp:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-csharp.yml'
               - 'libhegel/**'
               - 'frontends/csharp/**'
             ocaml:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-ocaml.yml'
+              - '.github/actions/setup-opam/**'
+              - '.github/ocaml/**'
+              - '.github/workflows/weekly-release.yml'
               - 'libhegel/**'
               - 'frontends/ocaml/**'
             go:
-              - *shared
+              - *frontend
+              - '.github/workflows/frontend-go.yml'
               - 'libhegel/**'
               - 'frontends/go/**'
             # Only the OCaml frontend's own files: lint builds or restores
@@ -147,63 +150,99 @@ jobs:
               - 'frontends/ocaml/**'
             website:
               - *shared
+              - '.github/workflows/website.yml'
               - 'website/**'
+              - 'frontends/cpp/examples/sqlite_bank/**'
+              - 'frontends/go/examples/bank/**'
+              - 'frontends/java/examples/sqlite_bank/**'
+              - 'frontends/ocaml/examples/sqlite_bank/**'
+              - 'frontends/python/examples/sqlite_bank/**'
+              - 'frontends/rust/examples/sqlite/**'
+
+  build-libhegel:
+    needs: changes
+    if: >-
+      needs.changes.outputs.cpp == 'true' || needs.changes.outputs.typescript == 'true' ||
+      needs.changes.outputs.java == 'true' || needs.changes.outputs.csharp == 'true' ||
+      needs.changes.outputs.go == 'true' || needs.changes.outputs.ocaml == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-rust
+      - run: cargo build --locked --release -p hegeltest-c
+        env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libhegel-linux-amd64
+          path: target/release/libhegel_c.so
+          if-no-files-found: error
+          overwrite: true
+
+  macos:
+    needs: changes
+    if: >-
+      needs.changes.outputs.csharp == 'true' ||
+      (github.event_name != 'pull_request' &&
+       (needs.changes.outputs.cpp == 'true' || needs.changes.outputs.java == 'true' ||
+        needs.changes.outputs.ocaml == 'true' || needs.changes.outputs.go == 'true'))
+    permissions:
+      contents: read
+    uses: $/.github/workflows/frontend-macos.yml
+    with:
+      cpp: ${{ github.event_name != 'pull_request' && needs.changes.outputs.cpp == 'true' }}
+      java: ${{ github.event_name != 'pull_request' && needs.changes.outputs.java == 'true' }}
+      csharp: ${{ needs.changes.outputs.csharp == 'true' }}
+      ocaml: ${{ github.event_name != 'pull_request' && needs.changes.outputs.ocaml == 'true' }}
+      go: ${{ github.event_name != 'pull_request' && needs.changes.outputs.go == 'true' }}
 
   # Workspace-wide lints (formatting, clippy, the scripts/check-*.py lints),
-  # the lints of each component the change touches (`just <component>::check-lint`,
-  # with that component's toolchain set up only then), the workflow lint and
+  # component lints except C++ and C# (in their own workflows), workflow lint and
   # a packaging dry run. Runs on every change outside website/.
   lint:
     name: lint
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-8-core
     # A miss of the OxCaml ocamlformat cache builds the OxCaml compiler.
     timeout-minutes: 90
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           components: rustfmt clippy
           # The Python frontend's lints (ruff, mypy) run in its virtualenv.
           tools: just uv
-      - name: Set up the Python frontend
-        if: needs.changes.outputs.python == 'true'
-        run: just python::setup
       # The TypeScript frontend's lints (prettier, eslint, tsc) run from its
       # node_modules.
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.changes.outputs.typescript == 'true'
         with:
           node-version: "22"
-      - name: Set up the TypeScript frontend
-        if: needs.changes.outputs.typescript == 'true'
-        run: just typescript::setup
-      # The C++ frontend's lints are clang-format (through uvx) and
-      # clang-tidy over a configured build.
-      - name: Install clang-tidy
-        if: needs.changes.outputs.cpp == 'true'
-        run: sudo apt-get update && sudo apt-get install -y clang-tidy-18
       # The Java frontend's lint (spotless) runs under Maven.
-      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: needs.changes.outputs.java == 'true'
         with:
           distribution: temurin
           java-version: "25"
-          cache: maven
-      # The C# frontend's lints (dotnet format, the analyzers with warnings
-      # as errors) need the .NET SDK.
-      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-        if: needs.changes.outputs.csharp == 'true'
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.changes.outputs.java == 'true'
         with:
-          dotnet-version: "10.0.x"
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('frontends/java/**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-${{ github.job }}-
       # The OCaml frontend's lints (dune build @fmt, the generated opam files,
       # opam lint) run from an opam switch.
-      - uses: ./.github/actions/setup-opam
+      - uses: $/.github/actions/setup-opam
         if: needs.changes.outputs.ocaml == 'true'
         with:
           cache-key: opam-${{ runner.os }}-5.2.1-lint-${{ hashFiles('frontends/ocaml/*.opam', 'frontends/ocaml/.ocamlformat') }}
@@ -215,11 +254,12 @@ jobs:
       # OxCaml compiler, but the binary runs on its own, so only the binary is
       # cached. A miss builds it in a throwaway opam root, kept out of the
       # opam cache above, and frees disk space for that first (not .NET's,
-      # which the C# lints use).
+      # which the C# lints use). It solves with 0install, since opam's default
+      # solver fails on this request with "Mip solver failure".
       - name: Restore OxCaml's ocamlformat
         id: oxcaml-ocamlformat
         if: needs.changes.outputs.ocaml_sources == 'true'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/oxcaml-ocamlformat
           key: oxcaml-ocamlformat-${{ runner.os }}-5.2.0+ox-0.29.0+ox
@@ -230,7 +270,7 @@ jobs:
         run: |
           sudo rm -rf /usr/local/lib/android
           opam init --bare --disable-sandboxing --yes
-          opam switch create oxcaml-format \
+          opam switch create oxcaml-format --solver=builtin-0install \
             --packages "ocaml-variants.5.2.0+ox,ocamlformat.0.29.0+ox" \
             --repos "oxcaml=git+https://github.com/oxcaml/opam-repository.git,default" \
             --no-switch --yes
@@ -239,12 +279,12 @@ jobs:
           rm -rf "$OPAMROOT"
       - name: Save OxCaml's ocamlformat
         if: needs.changes.outputs.ocaml_sources == 'true' && steps.oxcaml-ocamlformat.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/oxcaml-ocamlformat
           key: oxcaml-ocamlformat-${{ runner.os }}-5.2.0+ox-0.29.0+ox
       # The Go frontend's lints (gofmt, go fix, go vet, staticcheck).
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: needs.changes.outputs.go == 'true'
         with:
           go-version: stable
@@ -263,17 +303,9 @@ jobs:
       - name: Check TypeScript frontend lint
         if: needs.changes.outputs.typescript == 'true'
         run: just typescript::check-lint
-      - name: Check C++ frontend lint
-        if: needs.changes.outputs.cpp == 'true'
-        env:
-          CLANG_TIDY: clang-tidy-18
-        run: just cpp::check-lint
       - name: Check Java frontend lint
         if: needs.changes.outputs.java == 'true'
         run: just java::check-lint
-      - name: Check C# frontend lint
-        if: needs.changes.outputs.csharp == 'true'
-        run: just csharp::check-lint
       - name: Check OCaml frontend lint
         if: needs.changes.outputs.ocaml == 'true'
         env:
@@ -284,7 +316,7 @@ jobs:
         run: just go::check-lint
       - name: Check zizmor
         run: |
-          pipx install zizmor==1.23.1
+          pipx install zizmor==1.33.1
           zizmor --format plain .github/
       - name: Check `cargo package`
         # creates a .crate for distribution and verifies it can build in isolation
@@ -300,7 +332,7 @@ jobs:
     if: needs.changes.outputs.libhegel == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/libhegel.yml
+    uses: $/.github/workflows/libhegel.yml
 
   rust:
     name: rust
@@ -308,7 +340,7 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-rust.yml
+    uses: $/.github/workflows/frontend-rust.yml
 
   python:
     name: python
@@ -316,51 +348,59 @@ jobs:
     if: needs.changes.outputs.python == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-python.yml
+    uses: $/.github/workflows/frontend-python.yml
 
   typescript:
     name: typescript
-    needs: changes
+    needs: [changes, build-libhegel]
     if: needs.changes.outputs.typescript == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-typescript.yml
+    uses: $/.github/workflows/frontend-typescript.yml
 
-  cpp:
-    name: cpp
+  cpp-binaries:
+    name: cpp / binaries
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-cpp.yml
+    uses: $/.github/workflows/cpp-binaries.yml
+
+  cpp:
+    name: cpp
+    needs: [changes, build-libhegel]
+    if: needs.changes.outputs.cpp == 'true'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/frontend-cpp.yml
   java:
     name: java
-    needs: changes
+    needs: [changes, build-libhegel]
     if: needs.changes.outputs.java == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-java.yml
+    uses: $/.github/workflows/frontend-java.yml
   csharp:
     name: csharp
-    needs: changes
+    needs: [changes, build-libhegel]
     if: needs.changes.outputs.csharp == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-csharp.yml
+    uses: $/.github/workflows/frontend-csharp.yml
   ocaml:
     name: ocaml
-    needs: changes
+    needs: [changes, build-libhegel]
     if: needs.changes.outputs.ocaml == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-ocaml.yml
+    uses: $/.github/workflows/frontend-ocaml.yml
   go:
     name: go
     needs: changes
     if: needs.changes.outputs.go == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/frontend-go.yml
+    uses: $/.github/workflows/frontend-go.yml
 
   website:
     name: website
@@ -368,12 +408,9 @@ jobs:
     if: needs.changes.outputs.website == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/website.yml
+    uses: $/.github/workflows/website.yml
 
   # Test with the minimal versions of every dependency in the workspace.
-  # `ubuntu-8-core` is an org larger runner (Settings → Actions → Runners):
-  # this and `coverage` are the longest jobs in a run, and larger runners
-  # don't count against the plan's cap on concurrent standard-runner jobs.
   test-minimal-versions:
     name: test-minimal-versions
     needs: changes
@@ -383,24 +420,60 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           toolchain: nightly
+          tools: just cargo-nextest
+          optimize-engine-only: "true"
       - name: Run tests
         run: just check-tests-minimal-versions
 
   # Coverage is measured over the whole Cargo workspace (the engine is
   # covered by its own tests and by the Rust frontend driving it), so it
   # runs whenever either changed.
-  coverage:
-    name: coverage
+  coverage-tests:
+    name: coverage (${{ matrix.phase }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-8-core
+    runs-on: ${{ matrix.phase == 'workspace' && 'ubuntu-8-core' || 'ubuntu-latest' }}
     timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [workspace, libhegel-tests, libhegel-lib]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: &coverage-ref ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: $/.github/actions/setup-rust
+        with:
+          components: llvm-tools-preview
+          tools: uv cargo-nextest cargo-llvm-cov
+      - name: Run coverage
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+          PYTHONUNBUFFERED: "1"
+          PHASE: ${{ matrix.phase }}
+        run: scripts/check-coverage.py --phase "$PHASE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-coverage-${{ matrix.phase }}
+          path: lcov-${{ matrix.phase }}.info
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  coverage:
+    name: coverage
+    needs: coverage-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write  # needed for ratchet auto-update
       pull-requests: write  # needed for creating PRs on main
@@ -408,7 +481,7 @@ jobs:
       # For fork PRs, head_ref points to a branch that doesn't exist on the base repo,
       # so we fall back to the default ref (the merge commit). A merge queue run
       # only measures coverage, so it checks out the same way.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
         with:
           persist-credentials: false
@@ -416,34 +489,36 @@ jobs:
       # use an app token so that the commit re-triggers CI. GITHUB_TOKEN pushes don't trigger CI
       - name: Generate app token
         if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
-        uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         with:
-          app-id: ${{ vars.HEGEL_RELEASE_APP_ID }}
+          client-id: ${{ vars.HEGEL_RELEASE_APP_ID }}
           private-key: ${{ secrets.HEGEL_RELEASE_APP_PRIVATE_KEY }}
           repositories: hegel
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2 # zizmor: ignore[artipacked]
+          permission-contents: write
+          permission-pull-requests: ${{ github.event_name == 'push' && 'write' || '' }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
         if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
         with:
-          ref: ${{ github.head_ref || github.ref }}
+          ref: *coverage-ref
           token: ${{ steps.app-token.outputs.token }}
 
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/install-tools
         with:
-          components: llvm-tools-preview
-          # `uv` is needed for the `check-coverage.py` script's
-          # `#!/usr/bin/env -S uv run --script` shebang.
-          tools: just uv cargo-nextest
-      - name: Install cargo-llvm-cov
-        run: cargo install --locked cargo-llvm-cov
-
-      - name: Run coverage
-        run: just check-coverage
+          tools: uv
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rust-coverage-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/rust-coverage
+      - name: Check combined coverage
+        run: scripts/check-coverage.py --merge-only "$RUNNER_TEMP/rust-coverage"
 
       - name: Auto-update coverage annotations and ratchet
         if: success() && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           if git diff --quiet; then
             echo "No coverage annotation changes needed"
@@ -460,7 +535,7 @@ jobs:
 
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git commit -m "Auto-update coverage annotations and ratchet"
-            git push
+            git push origin "HEAD:refs/heads/$HEAD_REF"
           else
             BRANCH="auto/coverage-ratchet-update"
             git checkout -b "$BRANCH"
@@ -473,6 +548,149 @@ jobs:
               --head "$BRANCH" || true
           fi
 
+  # The full suite on the oldest and newest supported Go. Go 1.27 changed
+  # coverage block positions so go-test-coverage no longer associates
+  # coverage-ignore annotations with their blocks, so the coverage gate and
+  # its ratchet run on oldstable and stable runs the suite (including the
+  # go1.27-tagged tests) without it.
+  go-test:
+    needs: [changes, build-libhegel]
+    if: needs.changes.outputs.go == 'true'
+    name: go / test (go ${{ matrix.go-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: [oldstable, stable]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/install-tools
+        with:
+          tools: just
+      - uses: $/.github/actions/download-libhegel
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache-dependency-path: frontends/go/go.sum
+      - name: Run the test suite with coverage
+        if: matrix.go-version == 'oldstable'
+        run: just --no-deps go::check-test
+      - name: Run the test suite
+        if: matrix.go-version == 'stable'
+        run: just --no-deps go::check-test-no-coverage -race ./...
+
+  # The suite on the other platforms the jars bundle an engine for.
+  java-test-os:
+    needs: changes
+    if: needs.changes.outputs.java == 'true'
+    name: java / test (windows-2025)
+    runs-on: windows-8-core
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-rust
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('frontends/java/**/pom.xml') }}
+          restore-keys: maven-${{ runner.os }}-${{ github.job }}-
+      - name: Test
+        env:
+          MAVEN_ARGS: -T 2
+        run: just java::test
+
+  # Both suites on the other platforms the packages bundle an engine for.
+  csharp-test-os:
+    needs: changes
+    if: needs.changes.outputs.csharp == 'true'
+    name: csharp / test (windows-2025)
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-rust
+        with:
+          exclude-from-defender: "false"
+      - name: Select the installed .NET 10 SDK
+        id: sdk
+        shell: pwsh
+        run: |
+          '{"sdk":{"version":"10.0.100","rollForward":"latestFeature","allowPrerelease":false}}' | Set-Content global.json
+          if (dotnet --list-sdks | Select-String '^10\.0\.\d+ ') {
+            "installed=true" >> $env:GITHUB_OUTPUT
+          }
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: steps.sdk.outputs.installed != 'true'
+        with:
+          dotnet-version: "10.0.x"
+      - name: Test
+        run: just csharp::test
+
+  cpp-tsan:
+    name: cpp / sanitizers (thread)
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
+    runs-on: ubuntu-8-core
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install clang
+        run: |
+          if ! command -v clang++-18; then
+            sudo apt-get update
+            sudo apt-get install -y clang-18
+          fi
+      - uses: $/.github/actions/setup-rust
+      - name: Install nightly Rust for the ThreadSanitizer build of libhegel
+        run: rustup toolchain install "$(just cpp::tsan-toolchain)" --profile minimal -c rust-src
+      - name: Run sanitizer tests
+        env:
+          CC: clang-18
+          CXX: clang++-18
+        run: just cpp::check-sanitizer-thread
+
+  cpp-nix:
+    name: cpp / nix
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
+    runs-on: ubuntu-8-core
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+      - uses: $/.github/actions/install-tools
+        with:
+          tools: just
+      - name: Build and run the Nix consumer project
+        run: just cpp::check-nix
+
   nix:
     name: nix
     needs: changes
@@ -482,11 +700,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@1ca7d21a94afc7c957383a2d217460d980de4934 # v31.10.1
-      - uses: ./.github/actions/install-tools
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
       - name: lint
@@ -499,7 +717,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, lint, libhegel, rust, python, typescript, cpp, java, csharp, ocaml, go, website, test-minimal-versions, coverage, nix]
+    needs: [changes, build-libhegel, macos, lint, libhegel, rust, python, typescript, cpp, cpp-binaries, java, java-test-os, csharp, csharp-test-os, ocaml, go, go-test, website, test-minimal-versions, coverage-tests, coverage, nix, cpp-nix, cpp-tsan]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -520,7 +738,7 @@ jobs:
     # job evaluate its condition at all when a dependency was skipped. A push
     # confined to website/ tested nothing it could release.
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event_name == 'push' && github.repository == 'hegeldev/hegel' && needs.changes.outputs.code == 'true' }}
-    needs: [changes, lint, libhegel, rust, python, typescript, cpp, java, csharp, ocaml, go, website, test-minimal-versions, coverage, nix]
+    needs: [changes, build-libhegel, macos, lint, libhegel, rust, python, typescript, cpp, cpp-binaries, java, java-test-os, csharp, csharp-test-os, ocaml, go, go-test, website, test-minimal-versions, coverage-tests, coverage, nix, cpp-nix, cpp-tsan]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -535,8 +753,7 @@ jobs:
     # tag release.py cut for it, which they check out and upload against.
     # `python_released` / `python_tag` do the same for the Python wheel
     # builds, `typescript_released` / `typescript_tag` for the npm
-    # publish, `cpp_released` / `cpp_tag` for the C++ docs push,
-    # `java_released` / `java_tag` for the Maven Central publish and
+    # publish, `cpp_released` / `cpp_tag` for the C++ docs push and
     # `csharp_released` / `csharp_tag` for the NuGet publish and the
     # .NET docs push. Each
     # is read off the tags release.py left on the release
@@ -555,8 +772,6 @@ jobs:
       typescript_tag: ${{ steps.released.outputs.typescript_tag }}
       cpp_released: ${{ steps.released.outputs.cpp_tag != '' }}
       cpp_tag: ${{ steps.released.outputs.cpp_tag }}
-      java_released: ${{ steps.released.outputs.java_tag != '' }}
-      java_tag: ${{ steps.released.outputs.java_tag }}
       csharp_released: ${{ steps.released.outputs.csharp_tag != '' }}
       csharp_tag: ${{ steps.released.outputs.csharp_tag }}
       go_released: ${{ steps.released.outputs.go_tag != '' }}
@@ -564,7 +779,7 @@ jobs:
       commit: ${{ steps.release.outputs.commit }}
       source_tags: ${{ steps.released.outputs.source_tags }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -575,18 +790,19 @@ jobs:
 
       - name: Generate app token
         if: steps.check.outputs.skip != 'true'
-        uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         with:
-          app-id: ${{ vars.HEGEL_RELEASE_APP_ID }}
+          client-id: ${{ vars.HEGEL_RELEASE_APP_ID }}
           private-key: ${{ secrets.HEGEL_RELEASE_APP_PRIVATE_KEY }}
           repositories: hegel
+          permission-contents: write
 
       # Every tag, because the Go frontend's current version is its highest
       # frontends/go/vX.Y.Z tag (it has no manifest).
       - name: Re-checkout with app token # zizmor: ignore[artipacked]
         if: steps.check.outputs.skip != 'true'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ steps.app-token.outputs.token }}
           fetch-tags: true
@@ -628,9 +844,8 @@ jobs:
           python_tag=$(git tag --points-at HEAD --list 'frontends/python/*')
           typescript_tag=$(git tag --points-at HEAD --list 'frontends/typescript/*')
           cpp_tag=$(git tag --points-at HEAD --list 'frontends/cpp/*')
-          java_tag=$(git tag --points-at HEAD --list 'frontends/java/*')
           csharp_tag=$(git tag --points-at HEAD --list 'frontends/csharp/*')
-          if [ -z "$libhegel_tag$rust_tag$python_tag$typescript_tag$cpp_tag$java_tag$csharp_tag$GO_TAG" ]; then
+          if [ -z "$libhegel_tag$rust_tag$python_tag$typescript_tag$cpp_tag$csharp_tag$GO_TAG" ]; then
             echo "release.py left no release tag on the release commit" >&2
             exit 1
           fi
@@ -642,15 +857,14 @@ jobs:
             echo "python_tag=$python_tag"
             echo "typescript_tag=$typescript_tag"
             echo "cpp_tag=$cpp_tag"
-            echo "java_tag=$java_tag"
             echo "csharp_tag=$csharp_tag"
             echo "go_tag=$GO_TAG"
-            echo "source_tags=$(xargs <<< "$rust_tag $python_tag $typescript_tag $cpp_tag $java_tag $csharp_tag")"
+            echo "source_tags=$(xargs <<< "$rust_tag $python_tag $typescript_tag $csharp_tag")"
           } >> "$GITHUB_OUTPUT"
 
       - name: Authenticate with crates.io
         if: steps.check.outputs.skip != 'true' && (steps.released.outputs.rust_tag != '' || steps.released.outputs.libhegel_tag != '')
-        uses: rust-lang/crates-io-auth-action@b7e9a28eded4986ec6b1fa40eeee8f8f165559ec # v1.0.3
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates-io-auth
 
       - name: Publish hegeltest-macros
@@ -707,6 +921,39 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
 
+  release-cpp-binaries:
+    if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'hegeldev/hegel' && needs.release.result == 'success' && needs.release.outputs.cpp_released == 'true' }}
+    needs: release
+    permissions:
+      contents: read
+    uses: $/.github/workflows/cpp-binaries.yml
+    with:
+      tag: ${{ needs.release.outputs.cpp_tag }}
+
+  release-cpp-archives:
+    needs: [release, release-cpp-binaries]
+    if: ${{ !cancelled() && needs.release-cpp-binaries.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.release.outputs.cpp_tag }}
+      - uses: $/.github/actions/setup-rust
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cpp-linux-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/archives
+      - name: Publish the C++ source and binary archives together
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.cpp_tag }}
+        run: python .github/scripts/release.py publish-source-archive "$TAG" "$RUNNER_TEMP/archives"
+
   # A GitHub release on the tag of each frontend released, holding its source
   # archive: `hegel-<frontend>-<version>.tar.gz`, the monorepo at the tag cut
   # down to the frontend, libhegel and the Cargo workspace the engine builds
@@ -716,9 +963,9 @@ jobs:
   # website's Git LFS objects, which it generates on demand and often fails
   # to finish serving; a release asset is a stored file with a stable
   # checksum, which is what a package registry wants to point at. The archive
-  # is source only, so it waits for no publish job. The Go and OCaml
+  # is source only, so it waits for no publish job. The Go, OCaml and Java
   # frontends, whose tags are not on the release commit of a push, attach
-  # theirs in release-go and ocaml-release.yml.
+  # theirs in release-go and weekly-release.yml.
   release-source-archives:
     name: release-source-archives
     if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'hegeldev/hegel' && needs.release.result == 'success' && needs.release.outputs.source_tags != '' }}
@@ -729,7 +976,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout release commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ needs.release.outputs.commit }}
@@ -796,7 +1043,7 @@ jobs:
       TAG: ${{ needs.release.outputs.libhegel_tag }}
     steps:
       - name: Checkout release commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # The release job tags before pushing the bump commit; fetch
@@ -906,7 +1153,7 @@ jobs:
       TAG: ${{ needs.release.outputs.libhegel_tag }}
     steps:
       - name: Checkout release commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -1005,8 +1252,8 @@ jobs:
           echo "Published release $tag."
 
   # The Python frontend's wheels, one job per platform (the libhegel binary
-  # platforms less windows-arm64), each building for every supported CPython via
-  # the composite action the PR `package` job also uses. They check out the
+  # platforms), each building for every supported CPython via the composite
+  # action the PR `package` job also uses. They check out the
   # `frontends/python/<version>` tag the `release` job pushed; the sdist and
   # the PyPI upload follow in the next two jobs.
   release-python-wheels:
@@ -1023,19 +1270,20 @@ jobs:
           - { platform: linux-arm64,   runner: ubuntu-24.04-arm }
           - { platform: darwin-arm64,  runner: macos-latest }
           - { platform: windows-amd64, runner: windows-latest }
+          - { platform: windows-arm64, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - name: Checkout release commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: refs/tags/${{ needs.release.outputs.python_tag }}
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           tools: just uv
-      - uses: ./.github/actions/build-python-wheels
+      - uses: $/.github/actions/build-python-wheels
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-wheels-${{ matrix.platform }}
@@ -1052,12 +1300,12 @@ jobs:
       contents: read
     steps:
       - name: Checkout release commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: refs/tags/${{ needs.release.outputs.python_tag }}
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: uv
       - name: Build the sdist
@@ -1090,7 +1338,7 @@ jobs:
           path: dist
       - name: List the distributions
         run: ls -l dist
-      - uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist
           skip-existing: true
@@ -1114,21 +1362,19 @@ jobs:
       id-token: write
     steps:
       - name: Checkout release commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: refs/tags/${{ needs.release.outputs.typescript_tag }}
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           targets: wasm32-unknown-unknown
       # npm >= 11.5 (Node 24) for trusted publishing.
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
-      - name: Set up the frontend
-        run: just typescript::setup
       - name: Build the package
         run: just typescript::build
       - name: Publish to npm
@@ -1147,32 +1393,31 @@ jobs:
       contents: read
     steps:
       - name: Generate app token
-        uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         with:
-          app-id: ${{ vars.HEGEL_RELEASE_APP_ID }}
+          client-id: ${{ vars.HEGEL_RELEASE_APP_ID }}
           private-key: ${{ secrets.HEGEL_RELEASE_APP_PRIVATE_KEY }}
           repositories: hegel
+          permission-contents: write
       - name: Checkout release commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: refs/tags/${{ needs.release.outputs.typescript_tag }}
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-      - name: Set up the frontend
-        run: just typescript::setup
       - name: Build the documentation
         run: just typescript::check-docs
       # Checked out only now so that no build above sees a second copy of
       # the repository.
       - name: Checkout main to publish into # zizmor: ignore[artipacked]
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           token: ${{ steps.app-token.outputs.token }}
@@ -1199,19 +1444,20 @@ jobs:
       contents: read
     steps:
       - name: Generate app token
-        uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         with:
-          app-id: ${{ vars.HEGEL_RELEASE_APP_ID }}
+          client-id: ${{ vars.HEGEL_RELEASE_APP_ID }}
           private-key: ${{ secrets.HEGEL_RELEASE_APP_PRIVATE_KEY }}
           repositories: hegel
+          permission-contents: write
       - name: Checkout release commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: refs/tags/${{ needs.release.outputs.cpp_tag }}
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           tools: just doxygen
       - name: Build the documentation
@@ -1219,7 +1465,7 @@ jobs:
       # Checked out only now so that no build above sees a second copy of
       # the repository.
       - name: Checkout main to publish into # zizmor: ignore[artipacked]
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           token: ${{ steps.app-token.outputs.token }}
@@ -1229,72 +1475,6 @@ jobs:
           HEGEL_RELEASE_APP_ID: ${{ vars.HEGEL_RELEASE_APP_ID }}
           HEGEL_RELEASE_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: python3 .github/scripts/push_cpp_docs.py
-
-  # The Java frontend: the `dev.hegel:hegel-lowlevel`, `dev.hegel:hegel` and
-  # `dev.hegel:hegel-jna` artifacts, the two frontend jars each bundling every
-  # platform's libhegel shared library downloaded from the GitHub release of
-  # the engine version in libhegel/Cargo.toml. When libhegel released in the
-  # same run those binaries are only on the release once
-  # `release-binaries-verify` has published it, so this job waits for that; a
-  # frontend-only release bundles the already-published engine release and
-  # needs no wait. The artifacts are signed with the Hegel release key and
-  # uploaded to the Central Portal (`.github/scripts/publish_java.py`).
-  release-java:
-    name: release-java
-    if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'hegeldev/hegel' && needs.release.result == 'success' && needs.release.outputs.java_released == 'true' && (needs.release.outputs.c_released != 'true' || needs.release-binaries-verify.result == 'success') }}
-    needs: [release, release-binaries-verify]
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout release commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          ref: refs/tags/${{ needs.release.outputs.java_tag }}
-      - name: Set up Java and signing
-        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
-        with:
-          distribution: temurin
-          java-version: "22"
-          cache: maven
-          # Templates ~/.m2/settings.xml with a <server id="central"> entry whose
-          # username/password read from the env vars of the same name at deploy time.
-          server-id: central
-          server-username: CENTRAL_TOKEN_USER
-          server-password: CENTRAL_TOKEN_PASS
-          # Imports the release key into the runner's keyring for the gpg plugin.
-          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
-      # Maven 3.10 (on ubuntu-latest since 2026-10-05) writes maven-metadata-local.xml and
-      # _remote.repositories into central-publishing-maven-plugin's staging directory; the plugin
-      # bundles them and Central rejects the bundle ("Bundle has content that does NOT have a
-      # .pom file"). Pin 3.9.16 for the publish until the plugin copes with 3.10:
-      # https://github.com/mavenplugins/central-publishing-maven-plugin/issues/78
-      - name: Use Maven 3.9.16
-        run: |
-          version=3.9.16
-          curl -sSfL -o "$RUNNER_TEMP/maven.tar.gz" \
-            "https://repo1.maven.org/maven2/org/apache/maven/apache-maven/$version/apache-maven-$version-bin.tar.gz"
-          echo "831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6  $RUNNER_TEMP/maven.tar.gz" | sha512sum -c -
-          tar -xzf "$RUNNER_TEMP/maven.tar.gz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/apache-maven-$version/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/apache-maven-$version/bin/mvn" -v
-      - name: Publish to Maven Central
-        env:
-          CENTRAL_TOKEN_USER: ${{ secrets.CENTRAL_TOKEN_USER }}
-          CENTRAL_TOKEN_PASS: ${{ secrets.CENTRAL_TOKEN_PASS }}
-          # Fingerprint of the Hegel release signing key (public). Pins which key signs the
-          # release so a wrong/missing key fails the build instead of signing with gpg's default.
-          # If the key is ever rotated, update this alongside the GPG_PRIVATE_KEY secret.
-          GPG_KEYNAME: C186BF0E8891449F3B1C17A9A73C7B80C255320A
-        run: python3 .github/scripts/publish_java.py
-      - name: Checkout release commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          fetch-depth: 0
 
   # The C# frontend: the `Hegel` NuGet package, bundling every platform's
   # libhegel shared library downloaded from the GitHub release of the engine
@@ -1317,11 +1497,11 @@ jobs:
       id-token: write
     steps:
       - name: Checkout release commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: refs/tags/${{ needs.release.outputs.csharp_tag }}
-      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
       - name: Log in to NuGet
@@ -1352,22 +1532,23 @@ jobs:
       contents: read
     steps:
       - name: Generate app token
-        uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         with:
-          app-id: ${{ vars.HEGEL_RELEASE_APP_ID }}
+          client-id: ${{ vars.HEGEL_RELEASE_APP_ID }}
           private-key: ${{ secrets.HEGEL_RELEASE_APP_PRIVATE_KEY }}
           repositories: hegel
+          permission-contents: write
       - name: Checkout release commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: refs/tags/${{ needs.release.outputs.csharp_tag }}
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
       - name: Build the documentation
@@ -1375,7 +1556,7 @@ jobs:
       # Checked out only now so that no build above sees a second copy of
       # the repository.
       - name: Checkout main to publish into # zizmor: ignore[artipacked]
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           token: ${{ steps.app-token.outputs.token }}
@@ -1410,14 +1591,14 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - name: Checkout release commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ needs.release.outputs.commit }}
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
           cache-dependency-path: frontends/go/go.sum
@@ -1446,13 +1627,13 @@ jobs:
     steps:
       # Credentials persist for the tag push below.
       - name: Checkout release commit # zizmor: ignore[artipacked]
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release.outputs.commit }}
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
           cache-dependency-path: frontends/go/go.sum

@@ -328,6 +328,15 @@ where
     }
 
     pub fn run(self) -> T {
+        let max_attempts = self.max_attempts;
+        self.try_run().unwrap_or_else(|| {
+            panic!(
+                "Could not find any examples satisfying the condition after {max_attempts} attempts"
+            )
+        })
+    }
+
+    pub fn try_run(self) -> Option<T> {
         let found: Arc<Mutex<Option<T>>> = Arc::new(Mutex::new(None));
         let found_clone = Arc::clone(&found);
         let max_attempts = self.max_attempts;
@@ -359,13 +368,7 @@ where
             }
         }
 
-        let result = found.lock().unwrap().take();
-        result.unwrap_or_else(|| {
-            panic!(
-                "Could not find any examples satisfying the condition after {} attempts",
-                max_attempts
-            )
-        })
+        found.lock().unwrap().take()
     }
 }
 

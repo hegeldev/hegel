@@ -10,6 +10,8 @@ Vercel from `website/` on `main`.
 just website::setup   # npm ci
 just website::serve   # dev server (alias: dev)
 just website::build   # production build into dist/
+just website::generate-workload-snippets
+just website::check-workload-snippets
 ```
 
 ## Architecture
@@ -26,3 +28,5 @@ just website::build   # production build into dist/
 ## CI
 
 `.github/workflows/website.yml` builds the site. A change confined to `website/` runs only that job: the lints, component tests and release are skipped (see the `changes` job of `ci.yml`). The site is not a released component and needs no release file.
+
+The Antithesis bank workload code blocks come from the runnable frontend examples. After editing an example, run `just website::generate-workload-snippets` and commit the updated blocks. The site job also runs when a bank example changes and checks that the blocks are updated.

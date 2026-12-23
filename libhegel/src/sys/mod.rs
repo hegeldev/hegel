@@ -29,6 +29,12 @@ use core::time::Duration;
 #[cfg(all(feature = "runtime", not(feature = "std"), not(test)))]
 mod runtime;
 pub mod sync;
+pub(crate) use imp::{thread_id, timestamp};
+
+pub(crate) fn imported_at() -> f64 {
+    static FIRST_OBSERVATION: sync::Lazy<f64> = sync::Lazy::new(timestamp);
+    *FIRST_OBSERVATION
+}
 
 #[cfg(unix)]
 #[path = "unix.rs"]
@@ -61,6 +67,7 @@ pub mod fs {
     use alloc::vec::Vec;
 
     use super::{Error, imp};
+    pub(crate) use imp::AppendFile;
 
     /// Names of the entries in the directory at `path`, excluding `.` and
     /// `..`. Entries whose names are not valid Unicode are skipped.
@@ -81,7 +88,7 @@ pub mod fs {
     /// Append `data` to the file at `path`, creating it if it does not
     /// exist.
     pub fn append(path: &str, data: &[u8]) -> Result<(), Error> {
-        imp::append(path, data)
+        AppendFile::open(path)?.append(data)
     }
 
     /// Create the directory at `path` and any missing parents.
@@ -128,6 +135,23 @@ pub mod fs {
     pub fn exists(path: &str) -> bool {
         imp::exists(path)
     }
+
+    /// The modification time of the file at `path`, in nanoseconds since
+    /// the Unix epoch.
+    #[cfg(unix)]
+    pub fn modified(path: &str) -> Result<i128, Error> {
+        imp::modified(path)
+    }
+}
+
+/// Block while `waiting()` holds, re-checking it whenever the file at
+/// `path` is written or has its metadata (such as its modification time
+/// or its link count, as when it is deleted) changed. The watch starts
+/// before the first check, so no change is missed. Linux only: elsewhere
+/// it fails.
+#[cfg(unix)]
+pub fn wait_for_change(path: &str, waiting: impl FnMut() -> bool) -> Result<(), Error> {
+    imp::wait_for_change(path, waiting)
 }
 
 /// A point on the OS monotonic clock, used for deadlines and elapsed-time
@@ -272,6 +296,54 @@ pub fn fuzz_source(path: &str, symbol: &str) -> Option<FuzzSource> {
     }
 }
 
+/// A C `void f(const char *data, size_t len)`, as libvoidstar's
+/// `fuzz_json_data`.
+pub type JsonDataFn = unsafe extern "C" fn(*const core::ffi::c_char, usize);
+
+/// A C `void f(void)`, as libvoidstar's `fuzz_flush`.
+pub type FlushFn = unsafe extern "C" fn();
+
+/// A channel for JSON events resolved from a shared library: each event
+/// goes to its data function, followed by a flush, as the Antithesis SDKs
+/// send them to libvoidstar.
+pub struct JsonSink {
+    json_data: JsonDataFn,
+    flush: FlushFn,
+}
+
+impl JsonSink {
+    /// Send the JSON event `json`.
+    pub fn send(&self, json: &str) {
+        // SAFETY: the contract of [`json_sink`]: the functions take a
+        // buffer and its length, and have no other preconditions.
+        unsafe {
+            (self.json_data)(json.as_ptr().cast(), json.len());
+            (self.flush)();
+        }
+    }
+}
+
+/// The sink whose data and flush functions `data_symbol` and
+/// `flush_symbol` name in the shared library at `path`, loading the
+/// library if needed. `None` when it cannot be loaded or lacks either
+/// symbol, and always on Windows and browser WebAssembly. The library
+/// stays loaded.
+///
+/// The symbols must name functions of [`JsonDataFn`]'s and [`FlushFn`]'s
+/// C signatures; there is no way to check, so a mismatch is undefined
+/// behaviour at the first send.
+pub fn json_sink(path: &str, data_symbol: &str, flush_symbol: &str) -> Option<JsonSink> {
+    let json_data = imp::dynamic_symbol(path, data_symbol)?;
+    let flush = imp::dynamic_symbol(path, flush_symbol)?;
+    // SAFETY: the caller's contract, as for [`fuzz_source`].
+    unsafe {
+        Some(JsonSink {
+            json_data: core::mem::transmute::<*mut core::ffi::c_void, JsonDataFn>(json_data),
+            flush: core::mem::transmute::<*mut core::ffi::c_void, FlushFn>(flush),
+        })
+    }
+}
+
 /// The value of the environment variable `name`, decoded lossily. `None`
 /// if unset.
 pub fn env_var(name: &str) -> Option<String> {
@@ -321,4 +393,4 @@ pub mod process {
 
 #[cfg(all(test, not(target_family = "wasm")))]
 #[path = "../../tests/embedded/sys_tests.rs"]
-mod tests;
+pub(crate) mod tests;

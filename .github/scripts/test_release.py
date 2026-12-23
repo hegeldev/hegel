@@ -172,7 +172,7 @@ Requires .NET 8.0.1.0 or 10.1.0.
 # The OCaml frontend's version is the dune-project `(version ...)`, which
 # dune copies into each generated .opam file.
 OCAML_DUNE_PROJECT = """\
-(lang dune 3.16)
+(lang dune 3.18)
 
 (name hegel)
 
@@ -195,7 +195,7 @@ opam-version: "2.0"
 version: "0.26.3"
 synopsis: "{name}"
 depends: [
-  "dune" {{>= "3.16"}}
+  "dune" {{>= "3.18"}}
   "ctypes" {{>= "0.20"}}
 ]
 """
@@ -259,6 +259,7 @@ class ApplyVersionBumpTest(unittest.TestCase):
             ("frontends/cpp/include/hegel/hegel.h", CPP_HEGEL_H),
             ("frontends/java/pom.xml", JAVA_PARENT_POM),
             ("frontends/java/hegel-lowlevel/pom.xml", JAVA_MODULE_POM),
+            ("frontends/java/hegel-natives/pom.xml", JAVA_MODULE_POM),
             ("frontends/java/hegel/pom.xml", JAVA_MODULE_POM),
             ("frontends/java/hegel-jna/pom.xml", JAVA_MODULE_POM),
             ("frontends/java/README.md", JAVA_README),
@@ -511,7 +512,6 @@ class PlanReleaseTest(unittest.TestCase):
                     "0.13.2",
                     "This release updates the bundled libhegel engine to 0.5.1.",
                 ),
-                JAVA: ("0.10.3", "This release updates the bundled libhegel engine to 0.5.1."),
                 CSHARP: ("0.1.1", "This release updates the bundled libhegel engine to 0.5.1."),
                 GO: ("0.9.29", "This release updates the bundled libhegel engine to 0.5.1."),
             },
@@ -526,7 +526,7 @@ class PlanReleaseTest(unittest.TestCase):
         self.assertEqual(plan[PYTHON][0], "0.1.1")
         self.assertEqual(plan[TYPESCRIPT][0], "0.4.11")
         self.assertEqual(plan[CPP][0], "0.13.2")
-        self.assertEqual(plan[JAVA][0], "0.10.3")
+        self.assertNotIn(JAVA, plan)
         self.assertNotIn(OCAML, plan)
 
     def test_a_frontend_release_file_overrides_the_engine_entry(self) -> None:
@@ -784,6 +784,7 @@ class ReleaseFilesTest(unittest.TestCase):
 
     def test_pending_splits_the_weekly_components_from_the_rest(self) -> None:
         write(self.root, "libhegel/RELEASE/abi.md", C_ENTRY)
+        write(self.root, "frontends/java/RELEASE/pools.md", RUST_ENTRY)
         write(self.root, "frontends/ocaml/RELEASE/printer.md", RUST_ENTRY)
         self.assertEqual(
             release.pending_release_files(self.root),
@@ -791,21 +792,29 @@ class ReleaseFilesTest(unittest.TestCase):
         )
         self.assertEqual(
             release.pending_release_files(self.root, weekly=True),
-            {OCAML: ["frontends/ocaml/RELEASE/printer.md"]},
+            {
+                JAVA: ["frontends/java/RELEASE/pools.md"],
+                OCAML: ["frontends/ocaml/RELEASE/printer.md"],
+            },
         )
 
     def test_a_libhegel_release_leaves_weekly_frontends_an_engine_release_file(self) -> None:
         write(self.root, "frontends/ocaml/RELEASE/printer.md", C_ENTRY)
-        self.assertEqual(
-            release.defer_engine_bumps(self.root, "0.5.1"), ["frontends/ocaml/RELEASE/libhegel.md"]
-        )
-        self.assertEqual(
-            release.defer_engine_bumps(self.root, "0.5.2"), ["frontends/ocaml/RELEASE/libhegel.md"]
-        )
+        engine_files = ["frontends/java/RELEASE/libhegel.md", "frontends/ocaml/RELEASE/libhegel.md"]
+        self.assertEqual(release.defer_engine_bumps(self.root, "0.5.1"), engine_files)
+        self.assertEqual(release.defer_engine_bumps(self.root, "0.5.2"), engine_files)
         files = release.pending_release_files(self.root, weekly=True)
         self.assertEqual(
             files,
-            {OCAML: ["frontends/ocaml/RELEASE/libhegel.md", "frontends/ocaml/RELEASE/printer.md"]},
+            {
+                JAVA: ["frontends/java/RELEASE/libhegel.md"],
+                OCAML: ["frontends/ocaml/RELEASE/libhegel.md", "frontends/ocaml/RELEASE/printer.md"],
+            },
+        )
+        java_entries = [release.parse_release_file(self.root / f) for f in files[JAVA]]
+        self.assertEqual(
+            release.plan_release(CURRENT, {JAVA: release.combine_entries(java_entries)}),
+            {JAVA: ("0.10.3", "This release updates the bundled libhegel engine to 0.5.2.")},
         )
         entries = [release.parse_release_file(self.root / f) for f in files[OCAML]]
         self.assertEqual(
@@ -954,6 +963,27 @@ class SourceArchiveTest(unittest.TestCase):
 
     def locked_packages(self, lockfile: str) -> list[str]:
         return re.findall(r'^name = "([^"]+)"$', lockfile, re.MULTILINE)
+
+    def test_cpp_binaries_are_required_only_since_the_first_binary_release(self) -> None:
+        self.assertEqual(release.binary_assets(self.root, "frontends/cpp/0.17.2", self.out), [])
+        tag = "frontends/cpp/0.17.3"
+        self.write("frontends/cpp/scripts/binary-archive.sh", "build\n")
+        self.commit("Release " + tag)
+        self.git("tag", tag)
+        self.out.mkdir(exist_ok=True)
+        assets = []
+        for arch in ("amd64", "arm64"):
+            with self.assertRaisesRegex(FileNotFoundError, arch):
+                release.binary_assets(self.root, tag, self.out)
+            archive = self.out / f"hegel-cpp-0.17.3-linux-{arch}.tar.gz"
+            archive.write_bytes(arch.encode())
+            checksum = self.out / f"{archive.name}.sha256"
+            checksum.write_text(f"{hashlib.sha256(arch.encode()).hexdigest()}  {archive.name}\n")
+            assets.extend([archive, checksum])
+        self.assertEqual(release.binary_assets(self.root, tag, self.out), assets)
+        assets[0].write_bytes(b"corrupted")
+        with self.assertRaisesRegex(ValueError, "amd64"):
+            release.binary_assets(self.root, tag, self.out)
 
     def test_the_archive_holds_the_frontend_and_the_engine_it_builds(self) -> None:
         result = self.build("frontends/cpp/0.17.2")

@@ -1,5 +1,6 @@
 package dev.hegel;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -66,6 +67,44 @@ class EnvironmentTest {
         assertTrue(output.contains("valid=9"), output);
     }
 
+    private static boolean observed(Path directory) throws IOException {
+        if (!Files.exists(directory)) {
+            return false;
+        }
+        try (java.util.stream.Stream<Path> files = Files.list(directory)) {
+            return files.anyMatch(f -> f.getFileName().toString().endsWith("_testcases.jsonl"));
+        }
+    }
+
+    @Test
+    void hegelObservabilityReachesTheRunUnlessTheTestSetsItsOwn() throws Exception {
+        String unset = fixture("observe", Map.of());
+        assertTrue(unset.contains("observability=null phases=" + (Phase.GENERATE.bit | Phase.TARGET.bit)), unset);
+
+        Path fromVariable = tmp.resolve("from-variable");
+        String variable = fixture(
+                "observe",
+                Map.of("HEGEL_OBSERVABILITY", fromVariable.toString(), "HEGEL_OBSERVABILITY_PHASES", "generate"));
+        assertTrue(variable.contains("observability=" + fromVariable + " phases=" + Phase.GENERATE.bit), variable);
+        assertTrue(observed(fromVariable), variable);
+
+        Path explicit = tmp.resolve("explicit");
+        String off = fixture("observe-explicit", Map.of("HEGEL_OBSERVABILITY", explicit.toString()));
+        assertTrue(off.contains("observability=null"), off);
+        assertFalse(observed(explicit), off);
+    }
+
+    @Test
+    void hegelTomlProfileTurnsObservabilityOn() throws Exception {
+        Path directory = tmp.resolve("from-profile");
+        Path config = tmp.resolve("hegel.toml");
+        Files.writeString(
+                config, "[profiles.fixture]\nobservability = '" + directory + "'\nobservability_phases = ['shrink']\n");
+        String output =
+                fixture("observe", Map.of("HEGEL_CONFIG", config.toString(), "HEGEL_DEFAULT_PROFILE", "fixture"));
+        assertTrue(output.contains("observability=" + directory + " phases=" + Phase.SHRINK.bit), output);
+    }
+
     @Test
     void hegelNondeterminismStrictnessIsResolvedByTheEngine() throws Exception {
         String unset = fixture("strictness", Map.of());
@@ -80,8 +119,17 @@ class EnvironmentTest {
     void hegelPrintBlobDecidesWhetherReproducersArePrinted() throws Exception {
         // The shipped profiles print a reproducer for each failure; the variable turns that off.
         String printed = fixture("fail", Map.of());
-        assertTrue(printed.contains("done") && printed.contains("reproduceFailure = \""), printed);
+        assertTrue(printed.contains("done") && printed.contains(".reproduceFailure(\""), printed);
         String quiet = fixture("fail", Map.of("HEGEL_PRINT_BLOB", "false"));
-        assertTrue(quiet.contains("done") && !quiet.contains("reproduceFailure = \""), quiet);
+        assertTrue(quiet.contains("done") && !quiet.contains(".reproduceFailure(\""), quiet);
+    }
+
+    @Test
+    void aMissingEngineFailsTheRunRatherThanLabelsOrGenerators() throws Exception {
+        String output = fixture(
+                "no-engine",
+                Map.of("HEGEL_LIBHEGEL_PATH", tmp.resolve("missing").toString()));
+        assertTrue(output.contains("labels=" + Long.toHexString(Label.LIST) + " generator=true"), output);
+        assertTrue(output.contains("run=dev.hegel.lowlevel.LibhegelException: HEGEL_LIBHEGEL_PATH is set to"), output);
     }
 }

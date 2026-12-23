@@ -1,7 +1,7 @@
 # Java frontend
 
-Hegel for Java: the `dev.hegel:hegel`, `dev.hegel:hegel-jna` and
-`dev.hegel:hegel-lowlevel` artifacts on Maven Central. The bindings drive
+Hegel for Java: the `dev.hegel:hegel`, `dev.hegel:hegel-jna`,
+`dev.hegel:hegel-lowlevel` and `dev.hegel:hegel-natives` artifacts on Maven Central. The bindings drive
 libhegel, the engine in `../../libhegel`, in-process through its C ABI
 (`../../libhegel/include/hegel.h`). Two published frontend artifacts share one
 API and one source tree: `dev.hegel:hegel` binds over the Java Foreign Function
@@ -47,16 +47,22 @@ just java::check            # lint + docs + test — what CI runs, less the JNA 
 
 ## Engine distribution
 
-Each frontend jar bundles the libhegel shared library for every supported
-platform as the classpath resources `native/<os>-<arch>/libhegel.<ext>`;
+The `dev.hegel:hegel-natives` jar bundles the libhegel shared library for every
+supported platform as the classpath resources
+`native/<os>-<arch>/libhegel.<ext>`, and holds nothing else. Both frontend
+artifacts depend on it, so the libraries are published once per release
+instead of once per binding (they are nearly all of a release's bytes, and
+Maven Central limits how many an organization publishes in a month).
 `LibraryLoader` unpacks the host's to a per-user cache at runtime (falling back
 to a temp dir), after `$HEGEL_LIBHEGEL_PATH` and the OS's shared-library search
 path. The bundled native is the only way end users get the engine; nothing is
-downloaded at runtime.
+downloaded at runtime. Maven Central wants a sources and a javadoc jar of
+every jar artifact, so the `release` profile gives `hegel-natives` two that
+hold only `hegel-natives/src/placeholder/README.txt`.
 
-Maven stages those resources in each frontend module's `generate-resources`
-phase by running `scripts/engine.py stage` (exec-maven-plugin, parent
-`pom.xml`):
+Maven stages those resources in the `hegel-natives` module's
+`generate-resources` phase by running `scripts/engine.py stage`
+(exec-maven-plugin, parent `pom.xml`):
 
 - `-Dhegel.natives.source=local` (the default) stages the in-tree build for the
   host alone, so development, the tests and a local `mvn package` use the
@@ -68,7 +74,7 @@ phase by running `scripts/engine.py stage` (exec-maven-plugin, parent
   build rather than producing a jar without an engine.
 - `-Dhegel.natives.skip=true` skips the staging (javadoc needs no engine).
 
-`hegel-lowlevel` bundles nothing; its build instead generates
+`hegel-lowlevel` bundles nothing either; its build instead generates
 `dev.hegel.lowlevel.BuildInfo` (`scripts/engine.py build-info`, into
 `target/generated-sources/engine`) from `libhegel/Cargo.toml`, so
 `BuildInfo.ENGINE_VERSION`, which `Engine` compares the loaded library's
@@ -82,8 +88,8 @@ Multi-module Maven build (`dev.hegel:hegel-parent`, not itself useful to
 consumers):
 
 - `hegel-lowlevel/` — a normal Maven module, package `dev.hegel.lowlevel`: the
-  public `Libhegel` interface (one method per `hegel_*` function; raw `long`
-  handles and return codes), `Abi` constants, `LibhegelException`, the
+  public `Libhegel` interface (one method per bound `hegel_*` function; raw
+  `long` handles and return codes), `Abi` constants, `LibhegelException`, the
   `LibhegelBackend` SPI and `LibraryLoader`. Tests are fake-only
   (`LibraryLoaderTest`, `LibhegelLoadTest` with a `StubBackend` service
   provider on the test classpath); surefire sets `HEGEL_LIBHEGEL_PATH` to a
@@ -93,8 +99,8 @@ consumers):
   build-helper-maven-plugin `add-source`/`add-test-source`. Everything except
   the concrete binding lives here, including `FakeLibhegel` and the whole
   behaviour suite, which therefore runs against both backends.
-- `hegel/` — the FFM artifact: `RealLibhegel` + `FfmBackend` (main),
-  `RealLibhegelTest` + `FfmCoverageTest` (test), and the JPMS
+- `hegel/` — the FFM artifact: `FfmLibhegel` + `FfmBackend` (main),
+  `FfmLibhegelTest` + `FfmCoverageTest` (test), and the JPMS
   `module-consumer` invoker IT under `src/it`.
 - `hegel-jna/` — the JNA artifact: `JnaLibhegel` + `JnaBackend` (main),
   `JnaLibhegelTest`.
@@ -117,9 +123,10 @@ through opaque `hegel_string_generator_t` handles, structured
 date/time/datetime/timestamp/offset/duration/uuid/ip draws, time zone names,
 zoned datetimes and calendar spans through opaque `hegel_date_options_t`,
 `hegel_timezone_spec_t`, `hegel_zoned_spec_t` and `hegel_span_spec_t`
-handles, …). Every fallible call takes a per-thread `hegel_context_t*` first
-argument and returns a `hegel_result_t`; results come back through
-out-parameters, and every handle is caller-owned and explicitly freed.
+handles, `hegel_generate_integer_big` for `BigInteger`s past `long`, …).
+Every fallible call takes a per-thread `hegel_context_t*` first argument and
+returns a `hegel_result_t`; results come back through out-parameters, and
+every handle is caller-owned and explicitly freed.
 
 Layers live in `dev.hegel`; the concrete generator implementations are in the
 `dev.hegel.generators` subpackage (one class per generator: `IntegerGenerator`,
@@ -142,7 +149,7 @@ aliases. The public
 - **FFI binding** — `dev.hegel.lowlevel.Libhegel` (a public, fakeable,
   backend-neutral interface: opaque handles cross as raw `long` addresses, 0 =
   NULL, so it never mentions any FFI library's types) with one implementation
-  per frontend artifact: `RealLibhegel` (FFM, in `hegel/`) and `JnaLibhegel`
+  per frontend artifact: `FfmLibhegel` (FFM, in `hegel/`) and `JnaLibhegel`
   (JNA, in `hegel-jna/`), each registered as a `LibhegelBackend` service
   provider. `LibraryLoader` (lowlevel) resolves the library (override / OS
   library path / jar-bundled native unpacked to a cache — the natives live in
@@ -150,12 +157,16 @@ aliases. The public
   process-wide lazy holder of the loaded shared object (with a test hook) — it
   caches only the immutable, thread-safe library, never per-test state. Both
   bindings keep one libhegel error context per thread (read back by
-  `lastErrorMessage()`), pass date/time/datetime/timestamp/duration structs by
-  value (a `Duration`'s floored seconds and `[0, 1e9)` nanoseconds are
-  converted to and from the engine's same-sign pair) and read the
-  `hegel_zoned_datetime_t`, `hegel_timezone_info_t`, `hegel_timezone_offset_t`
-  and `hegel_timezone_resolution_t` structs into the `Libhegel` records of
-  those names, write `Libhegel.ZoneData` into `hegel_zone_data_t`, pass every
+  `lastErrorMessage()`, created on the thread's first call and freed by
+  `releaseThreadContext()`, which each concurrent stateful worker calls before
+  it exits, or otherwise by a `Cleaner` once the thread has been collected, so
+  a user thread drawing through `TestCase.clone` never leaks one), pass
+  date/time/datetime/timestamp/duration structs by value (a `Duration`'s
+  floored seconds and `[0, 1e9)` nanoseconds are converted to and from the
+  engine's same-sign pair) and read the `hegel_zoned_datetime_t`,
+  `hegel_timezone_info_t`, `hegel_timezone_offset_t` and
+  `hegel_timezone_resolution_t` structs into the `Libhegel` records of those
+  names, write `Libhegel.ZoneData` into `hegel_zone_data_t`, pass every
   string as the engine's `hegel_string_t` (`{const char *data; size_t len}`:
   by value for a required string, by nullable pointer where absent is
   meaningful, as a contiguous struct array for name lists; a Java `null`
@@ -179,28 +190,157 @@ aliases. The public
   `bool` crosses as `byte` (JNA's default boolean mapping is a 32-bit int) and
   `size_t` as `long` (the bundled natives are all 64-bit). `Abi` (lowlevel)
   holds the C constants; `Label` (shared) holds the frontend's span labels —
-  opaque `u64`s derived from `dev.hegel.<kind>` names with the same FNV-1a hash
-  as the engine's `hegel_label_from_name` (`Label.of`) and
-  `hegel_label_combine` (`Label.combine`); the engine has no predefined label
-  enum. The engine's `hegel_set_unicode_version`, `stop_on_first_failure`
-  setting and `hegel_run_result_error_kind` have no Java surface yet, and
-  neither binding declares `hegel_timezone_spec_set_unknown`,
+  opaque `u64`s the engine computes (`Label.of` is `hegel_label_from_name`,
+  `Label.combine` is `hegel_label_combine`, both through `Engine.real()` so a
+  test's fake binding never changes them; the `Label.*` constants are literal
+  values, checked against `Label.of` by `LabelTest`, so that nothing touches
+  the engine during class initialisation and a missing engine fails the run,
+  not the first generator). Every generator has a `label()`:
+  leaves use the other frontends' `hegel.<kind>` names (`hegel.integers`,
+  `hegel.text`, ...), and a composite combines its kind (`hegel.lists`,
+  `hegel.optional`, ...) with its components' labels, computed once per
+  instance (`CachedLabel`) and used for the span it draws in. Filter attempts
+  open `hegel.filter.attempt` spans and pool draws
+  `hegel.pool.values_reusable`/`values_consumed` spans, as in Rust and
+  Python. `hegel_settings_set_from_string` (`Libhegel.settingsFromString`)
+  backs `Settings.set(key, value)`, Java's way to every setting by its
+  `hegel.toml` key, and the options of `Hegel.main`. The engine's
+  `hegel_set_unicode_version` has no Java surface (Java reports no Unicode
+  version), and neither binding declares `hegel_timezone_spec_set_unknown`,
   `hegel_timezone_spec_set_opaque` (the generators produce `ZoneId`s, which
   must resolve on this JVM) or the `hegel_format_*` functions (they produce
-  `java.time` values, which print themselves).
+  `java.time` values, which print themselves). The grammar functions are bound
+  except `hegel_grammar_placeholder` and `hegel_generate_grammar`: the frontend
+  draws every grammar string through a `hegel_grammar_draw_t`, which splices in
+  explicit terminals' values engine-side.
+- **Observability** — the engine builds and writes the observation records;
+  the frontend only chooses where they go. `Settings.observability`
+  (`null` = no files, `""` = the engine's default directory, else a directory;
+  the vocabulary of `hegel_settings_get_observability`) and
+  `observabilityPhasesMask` are resolved and sent back like every other setting,
+  so `hegel.toml`, `HEGEL_OBSERVABILITY` and `Settings.set("observability", …)`
+  all reach the run. `Observability.observe` / `observeAllThreads` register
+  through `Libhegel.addObservabilityCallback` (`hegel_add_observability_callback`:
+  the thread-scoped form is tied to the registering thread, and must be removed
+  there); each record arrives as its JSON line, which `Observability.decode`
+  reads with the package-private `Json` (the frontend has no JSON dependency)
+  into a `TestCaseObservation` or `InfoObservation` record. A listener's
+  exception goes to its thread's uncaught-exception handler, never back into
+  the engine. Both bindings keep listeners in a map keyed by the `user_data`
+  they pass, released by the engine's release hook (`liveObservers()` lets the
+  tests see it). `Libhegel.runSetObservabilityCallback`
+  (`hegel_run_set_observability_callback`, per run, before the first test case)
+  is bound for other frontends and not used by this one. For a case the engine
+  observes (`hegel_test_case_wants_observation`, read once at case start) the
+  runner gives the `TestCase` a `CaseObservation`, shared by every handle of the
+  case, and submits it right before `hegel_mark_complete`: the arguments through
+  `hegel_test_case_set_observation_data` and the rest through
+  `hegel_test_case_set_observation_metadata`. Its contents follow the Python
+  frontend. Every top-level draw is an argument under its printed name
+  (`x_1`, `draw_1`; a top-level `drawSilent` is `draw_silent`, `draw_silent_2`,
+  ...), written by `Json.write` (records, maps, collections, arrays and
+  optionals structurally, anything else as its string), and timed as
+  `generate:<name>`. `assume`/`reject` count into `predicates` under
+  `assume() in <method> (line N)` (the caller, by `StackWalker`), and the call
+  that rejects the case travels on the `AssumeRejected` as
+  `status_reason_location`. `Stateful` adds `generate:rule:<name>` (selecting the
+  rule plus its draws), `execute:rule:<name>` and `execute:invariant:<name>`.
+  Timings use `GcTime.clock`, which leaves collection time out, and
+  `overall:gc` is the collection time of the case; `ManagementGc` is the only
+  class naming `java.management`, so an image without that module reports zero.
+  `sys.argv` is `sun.java.command` split on spaces and `imported_at` the time
+  `CaseObservation` was loaded. The engine fills in `execute:test`, the failure's
+  `status_reason` and the traceback itself. Nothing is collected for a case the
+  engine does not observe.
 - **Per-case primitives** — `DataSource` is the abstraction generators draw
   against; `LiveDataSource` wraps the engine, translating return codes
   (`StopTest` → OVERRUN, `AssumeRejected` → INVALID, `INVALID_ARG` →
-  `IllegalArgumentException` with the engine's diagnostic, other negatives →
-  `HegelException`) and short-circuiting once a case is aborted.
+  `InvalidArgument`, an `IllegalArgumentException` with the engine's
+  diagnostic, or a plain `IllegalArgumentException` on the engine-less
+  `EngineAccess.setup()` case a generator validates its settings through as
+  it is built; other negatives → `HegelException`) and short-circuiting once a
+  case is aborted. `InvalidArgument` is the usage error of a running test: the
+  runner rethrows it, failing the run at once as Rust's `InvalidArgument` does,
+  while any other `IllegalArgumentException` the body throws is a failure of
+  the property. `TestCase` also carries `event`/`eventValue`, `reject`,
+  `drawSilent` (a draw that is neither printed nor recorded), `clone()` (a
+  `hegel_test_case_clone` handle sharing the draw-naming scope of the handle
+  it clones, freed when the case ends), `setWorker(worker)`
+  (`hegel_test_case_set_worker`) and
+  `repeat(body)` (a `hegel.collection` of silent draws; each repetition is a
+  block noted `// Repetition #N`, with a fresh naming scope, freed when the
+  repetition ends; an `assume` failure skips the repetition, and any other
+  failure draws a silent boolean before propagating, so the shrinker can tell
+  repetitions apart).
+- **Output** — all of a case's output goes through the engine's per-case
+  document: `TestCase.note` is `hegel_note`, and a top-level `draw` prints
+  `var name = ` through the handle's `hegel_test_case_printer`, then has the
+  generator print the value as it draws it, then `;`, all inside a
+  speculative region (committed once the value is drawn, aborted if the draw
+  throws; the engine holds back notes made mid-draw until the region closes).
+  Printing is the generator's job, modelled on the Rust frontend (`pretty.rs`):
+  `PrintableGenerator.doDrawAndPrint(tc, printer)` draws and prints in one step,
+  and `TestCase.draw` requires one (`requirePrintable`, an `InvalidArgument`
+  checked before anything is drawn, explicit examples included), while
+  `drawSilent` takes any `Generator` and calls its silent `doDraw`. A
+  non-emitting or nested `draw` still runs the printing path, into
+  `PrettyPrinter.noop()`, so an unprintable generator fails on the first case.
+  Structural generators (`dev.hegel.generators`) have one body taking a
+  nullable printer: `null` on the silent path, where each part is drawn with
+  `drawSilent`, and the printer on the printing path, where each part is drawn
+  with `TestCase.drawAndPrint` (which raises `drawDepth`, so a `draw` inside a
+  generator prints nothing) and so prints itself in place (`Components`).
+  Collections, filter attempts and recursion attempts print each attempt in a
+  `PrettyPrinter.speculate()` region and commit only the accepted one. Leaf and
+  value-producing generators (`ValueGenerator`: the leaves, `map`, `just`,
+  `sampledFrom`, the one-argument `composite`; `PoolGenerator` for pool draws)
+  draw silently and print the value with `PrettyPrinter.repr`, which renders Java
+  syntax — quoted, escaped strings and chars, typed number literals (`42L`,
+  `1.5f`, `Double.NaN`, `(short) 1`, `new BigInteger("…")`), enum constants,
+  arrays as `new int[] {1, 2}`, collections as `List.of(a, b)` / `Set.of(a)`,
+  maps as `Map.of(k, v)`, records as `new Name(x)`, optionals as
+  `Optional.of(x)` — as groups with breakables, and hands anything else's
+  `toString()` to `hegel_printer_reflow`. `printWith`/`printAsRepr` (`PrintedGenerator`) and
+  `MappedGenerator.printAsCall` are the value-printing escape hatches.
+  `PrettyPrinter` is public and binds the whole printer ABI (`if_break`, `comment`,
+  `shift_indent`, `deferred`, `is_live`, speculation); a write to a dead
+  region (`E_INVALID_HANDLE`) or through the no-op or a freed printer is
+  ignored. Deferred regions are registered in a `PrettyPrinter.Regions` owned by the
+  case (`TestCase.Shared`) or `Document` and freed after the document is read.
+  `Document` is a standalone `hegel_printer_new` document with
+  `hegel_printer_options_*` for its width. Draw names (`x_1`, `x_2`, `draw_N`)
+  are allocated before the draw and numbered Java-side, per naming scope as Rust's `child()` scopes them
+  (the engine has no naming); `Failure.draws()` keys stay unique across scopes
+  by suffixing a taken name. A draw label containing a newline is an
+  `InvalidArgument` before anything is drawn, and an error abandoning a draw's
+  speculative region is attached to the body's exception as suppressed rather
+  than replacing it. Indented sections
+  use `hegel_test_case_block` (`TestCase.block`, a fresh naming scope, freed by
+  `endBlock()` when the rule ends unless `pin()`ned by a `Pool` made through
+  it, which keeps it until the case ends; a released source rejects further
+  use with an `InvalidArgument`), worker attribution is
+  `hegel_test_case_set_worker`. The engine owns the document: a case prints
+  into it only when `hegel_test_case_wants_output` says the engine will use
+  it, the engine prints it through the run's output callback
+  (`Reporter.engineOutput`) as a verbose case completes, and keeps the
+  reported execution's for `hegel_failure_output`, whose lines the runner
+  hands to the `Reporter` (`caseOutput`) and `Failure.output()`. A case's
+  document cannot be read back (`PrettyPrinter.read` is for standalone
+  documents: `Document` and an explicit example's). Nothing is buffered
+  Java-side.
 - **Standalone programs** — `Hegel.main` calls `Main.run` and then exits the
   process through `Main.exit`, which tests replace (JaCoCo cannot cover a
   call to `System.exit`). `Main` parses the command
   line and passes each setting option to the engine by name
   (`hegel_settings_set_from_string`). It does this in the `configure` callback
   of `Runner.run`, which runs after `applySettings`, so options override
-  `Settings`. Tests that exit the process or set the default profile run in a
-  child JVM (`MainProcessTest`, `MainFixture`).
+  `Settings`; the runner then reads the settings back from the handle
+  (`Settings.readFrom`) for the run and its reporter. A `Settings` holds
+  resolved values, so `--profile` (selected before anything is resolved) only
+  reaches a run started without one (`Hegel.main(args, body)`, whose settings
+  `Main` resolves after selecting the profile). Tests that exit the process or
+  set the default profile run in a child JVM (`MainProcessTest`,
+  `MainFixture`).
 - **Run loop** — `Runner` builds the settings handle and drives
   `hegel_run_start` → `hegel_next_test_case` → `hegel_mark_complete`. The
   engine owns the *whole* run — generation, shrinking, the replays that confirm
@@ -208,29 +348,29 @@ aliases. The public
   the runner never replays anything itself. It reads
   `hegel_test_case_wants_output` and `hegel_test_case_wants_detail` once per
   case. A case whose output is wanted (every case of a verbose run, and the
-  engine's stamped executions, quiet runs included) has its `TestCase` record
-  its top-level draws and notes (`wantsOutput()`), reported live
-  when verbose, and if it fails it completes with a one-line `summary`
-  (`Runner.summary`: `File.java:line: ` of the frame `originOf` picks, then the
-  exception's `toString()` cut at its first line plus ` …`). A case whose
-  detail is wanted (every case of a debug run, and the stamped executions of a
-  normal or verbose one) also passes its stack trace (`Runner.diagnostic`) as
-  the `detail`; the trace is rendered only then. A rejected
-  `hegel_mark_complete` is a `HegelException`. Java's draws and notes never go
-  into the engine's document — they are Java values the `Reporter` and
-  `Failure` expose — so the engine's output for a failing case is only the
-  summary (verbose) or detail (debug), streamed after the case's lines (with
-  its own `Test case stopped: …` lines), and `hegel_failure_diagnostic`
-  returns the detail for the failure (`hegel_failure_output`, the printed
-  lines, is always empty). Every
-  interesting case is kept per origin in a capture map, replacing the stored
-  one when its output was wanted or none is stored yet (mirroring the engine's
-  latest stamped execution; the discovery of a failure that never fails again
-  is all there is for an *unconfirmed* nondeterministic failure). After the
-  loop drains,
+  engine's stamped executions, quiet runs included) has its `TestCase` print
+  its top-level draws and notes into the engine's per-case document (see
+  **Output**; `wantsOutput()`) and record its draws as Java values, and if it
+  fails it completes with a one-line `summary` (`Runner.summary`:
+  `File.java:line: ` of the frame `originOf` picks, then the exception's
+  `toString()` cut at its first line plus ` …`). A case whose detail is wanted
+  (every case of a debug run, and the stamped executions of a normal or
+  verbose one) also passes its stack trace (`Runner.diagnostic`) as the
+  `detail`; the trace is rendered only then. A rejected `hegel_mark_complete`
+  is a `HegelException`. The engine prints a verbose case's document, then its
+  summary (or its detail, at debug verbosity) or a `Test case stopped: …`
+  line, through the run's output callback, and keeps the reported execution's
+  document and detail for `hegel_failure_output` and
+  `hegel_failure_diagnostic`. Every interesting case's exception is kept per
+  origin in a capture map (a case whose output was wanted outranks one whose
+  output was not, newest wins at equal rank, mirroring the engine's latest
+  stamped execution; the discovery of a failure that never fails again is all
+  there is for an *unconfirmed* nondeterministic failure). After the loop
+  drains,
   `hegel_run_result` yields PASSED, FAILED, or ERROR. On FAILED each distinct
-  failure is built from its origin's capture: the recorded draws/notes are
-  replayed to the reporter (`caseStarted(true)` … `caseFinished(true)`), and
+  failure is built from its origin's capture: the rendered lines go to the
+  reporter (`caseStarted(true)`, `caseOutput(line, true)` …
+  `caseFinished(true)`) and become `Failure.output()`, and
   the `Failure` carries the body's own exception, the reproduce blob
   (`hegel_failure_reproduction_blob`, null for an unconfirmed failure and for a
   blob replay) and the **caveat** (`hegel_failure_caveat`, non-null for a
@@ -238,16 +378,18 @@ aliases. The public
   printing reporter prints it as `note: …`), plus the diagnostic the engine
   kept (package-private `Failure.diagnostic()`, which `Hegel.main`'s reporter prints in
   place of the stack trace when present). A failure whose origin has no
-  capture is an internal error. `Settings.reproduceFailure` drives the same
-  loop over `hegel_run_start_blob` (the engine replays until a replay fails,
-  under its budget): PASSED → `Runner.STALE_BLOB` `HegelException`, ERROR →
-  "blob replay ended in an error" `HegelException`; a blob the engine cannot
+  capture is an internal error. `Settings.reproduceFailure(String...)` drives
+  the same loop over `hegel_run_start_blob` once per blob (the engine replays
+  each until a replay fails, under its budget) and reports every distinct
+  failure: none → `DidNotReproduceException` (`Runner.STALE_BLOB`), ERROR →
+  the same typed error report as any run, after which the remaining blobs are
+  not replayed; a blob the engine cannot
   decode fails `hegel_run_start_blob` itself and surfaces as the binding's
   `HegelException` with the engine's "could not be decoded" message. There is
   no Java-side flaky detection: the engine handles nondeterminism per
   `nondeterminismStrictness` (`NondeterminismStrictness.QUIET`/`WARN`
-  confirm-by-replay and report with a caveat; `ERROR` aborts the run,
-  surfacing as the engine's own `Flaky test detected` message). The runner
+  confirm-by-replay and report with a caveat; `ERROR` aborts the run with a
+  `FlakyTestException`). The runner
   returns a `RunReport` (status, client-side `RunStatistics` counted per
   `mark_complete` — the C ABI has no counter accessor — engine error,
   failures) and never prints: everything goes through the run's `Reporter`
@@ -255,39 +397,56 @@ aliases. The public
   output; `Reporter.silent()` for library use). `Hegel.run` returns the
   report; `Hegel.test` = `run` + `RunReport.throwIfFailed()`, which rethrows a
   single failure as-is (checked exceptions included), aggregates several into
-  an `AssertionError`, and maps ERROR to `HealthCheckFailure`/`HegelException`.
+  an `AssertionError`, and maps ERROR by `hegel_run_result_error_kind`
+  (`RunReport.errorKind()`) to a `HegelRunException`: `HealthCheckFailure`
+  (carrying the failed `HealthCheck`), `FlakyTestException`,
+  `UnsatisfiableException`, or the base type for usage and internal errors.
   `HegelException` (binding/engine errors) is always thrown, never reported.
   `Settings` is the immutable config; its closed-state setting types live
-  alongside it — `Backend` (auto = leave it to the engine's profile, which
-  picks urandom inside Antithesis / default / urandom), `Database`,
-  `OptBoolean`, `NondeterminismStrictness` (`DEFAULT` = leave it to the
-  engine) — plus `printBlob` (print a copy-pasteable reproducer per failure)
-  and `reproduceFailure` (replay a stored blob instead of running the
-  property). `testCases`, `printBlob`, `derandomize`, `seed`,
-  `nondeterminismStrictness` and `database` are nullable ("unset"):
-  `Runner.applySettings` sends only what the user set, so the engine's
-  resolution — its profile (`hegel.toml`, the shipped
-  `development`/`ci`/`workload` profiles) with the
-  `HEGEL_TEST_CASES`/`HEGEL_DATABASE`/`HEGEL_SEED`/`HEGEL_DERANDOMIZE`/
-  `HEGEL_PRINT_BLOB`/`HEGEL_NONDETERMINISM_STRICTNESS` variables applied over
-  it in `hegel_settings_new` — stands for the rest, and explicit Java settings
-  win over both. There is no Java-side CI detection (the engine's `ci` profile
+  alongside it — `Backend` (`AUTO` is the `@HegelTest` default only: leave
+  the resolved choice, urandom inside Antithesis / default), `Database`,
+  `OptBoolean`, `NondeterminismStrictness` and `Verbosity` (`DEFAULT` =
+  the `@HegelTest` default only), `TestLocation` — plus `printBlob` (print a
+  copy-pasteable reproducer per failure) and `reproduceFailure` (replay a
+  stored blob instead of running the property). A `Settings` holds a value
+  for every engine setting: creating one resolves a profile through the
+  engine (`hegel_settings_new`, or `hegel_settings_new_for_profile` for
+  `Settings.fromProfile`) — `hegel.toml`, a registered profile, the shipped
+  `development`/`ci`/`workload` profiles, with the `HEGEL_*` settings
+  variables applied over it — and copies every value back through the
+  `hegel_settings_get_*` getters (`Settings.resolve`); the fluent methods
+  replace values, and `Runner.applySettings` sends every field to a fresh
+  handle at run time, so a profile registered or made the default after a
+  `Settings` was created does not affect it. String settings (`Settings.set`)
+  are the exception: the engine parses them when the run starts, so
+  `Runner.run` reads back what the reporters need (`Settings.effective`).
+  The frontend never sets a field to a default of its own and never detects
+  CI. `Settings.registerProfile` snapshots a resolved handle with
+  `hegel_settings_register_profile`; `Settings.setDefaultProfile` calls
+  `hegel_set_default_profile`. `@HegelTest` names a test (its database key)
+  `<fully.qualified.Class>.<method>`, the class being the test class running
+  it (a subclass, for an inherited test), and locates it at the method's file
+  and the first line of its body;
+  `Hegel.test`/`Hegel.run` locate a test at their caller's frame
+  (`Runner.callerLocation`) and send it with `hegel_settings_set_test_location`. There is no Java-side CI detection (the engine's `ci` profile
   covers it). `Libhegel.settingsNew` returns a raw result code because a
   malformed variable or `hegel.toml` fails it with `E_INVALID_ARG` (→
   `IllegalArgumentException`); after applying, the runner reads
-  `settingsGetTestCases`/`settingsGetPrintBlob`/`settingsGetNondeterminismStrictness`
-  back and hands the *effective* `Settings` to the reporter and the run.
-  Verbosity and `reportMultipleFailures` keep Java-side defaults and are always
-  sent. `EnvironmentTest` covers the variables and `hegel.toml` through a child
+  `settingsGetTestCases`/`settingsGetPrintBlob`/`settingsGetNondeterminismStrictness`/
+  `settingsGetVerbosity` back and hands the *effective* `Settings` to the
+  reporter and the run. `EnvironmentTest` covers the variables and `hegel.toml` through a child
   JVM (`EnvironmentFixture`), since the engine reads its own process
   environment. There is no single-test-case mode; `testCases(1)` is the
   one-case configuration.
-- **Generators** — `Generator<T>` (public) with `map`/`filter`/`flatMap`. Leaf
+- **Generators** — `Generator<T>` (public; `doDraw` is the silent draw) with
+  `map`/`filter`/`flatMap`/`printWith`/`printAsRepr`, and
+  `PrintableGenerator<T>` (see **Output**). Leaf
   generators call the typed draw bridges on `TestCase` (`generateInteger`,
   `generateFloat`, `generateString`, …); composite generators (collections via
-  the engine's `new_collection`/`collection_more` protocol, `oneOf`, tuples,
-  `map`/`filter`/`flatMap`) compose other generators' `doDraw` inside labeled
-  spans, mirroring the Rust frontend. String-shaped generators
+  the engine's `new_collection`/`collection_more` protocol, each collection
+  freed with `collectionFree` when its draw ends, `oneOf`, tuples,
+  `map`/`filter`/`flatMap`) draw their parts through the test case inside
+  labeled spans, mirroring the Rust frontend. String-shaped generators
   (`text`/`characters`/regex/email/url/domain) build a validated
   `hegel_string_generator_t` handle once per configuration and cache it
   (`HandleCache`, rebuilt if a test swaps the `Engine` binding);
@@ -328,8 +487,8 @@ aliases. The public
   called (`sourceGiven`), and against the default source at the first draw.
   Its check that the source has a zone the link and legacy flags admit always
   waits for the first draw, since a later `names(...)` makes the flags moot.
-  A draw-time argument error is an `IllegalArgumentException` thrown in the
-  test body, which the runner reports as the test's failure;
+  A draw-time argument error is an `InvalidArgument`, which fails the run at
+  once;
   `ZonedDateTimeGenerator` builds its zoned spec before it draws a zone, so
   the error does not depend on the zone drawn. Never make a constructor
   check an explicit setting against a default: that makes the order of the
@@ -363,7 +522,27 @@ aliases. The public
   source the value means what the JVM says and a wall-clock time the JVM
   skips, or resolves outside instant bounds, is `assume`d away. Mixing
   wall-clock and instant bounds is an `IllegalArgumentException` when the
-  second kind is set. `Generators` is the factory facade.
+  second kind is set.
+  `Generators.fromLark` (`LarkGenerator`) compiles its grammar once per
+  configuration (`TestCase.grammar`: `hegel_grammar_builder_*`, reading each
+  `%import`ed file from its `importPath`, then `hegel_grammar_new`; a
+  `GrammarHandle` frees it via a `Cleaner`) and draws each string through a
+  `hegel_grammar_draw_t` (`LiveDataSource.generateGrammar`): the engine asks for
+  each explicit terminal's value in turn, the generator draws it silently from
+  the user's generator, and the engine splices the values in, keeps the string
+  under the size cap and retries or rejects; nothing about the splicing lives in
+  Java. Text and binary generators with no `maxSize` send
+  `Abi.MAX_SIZE_DEFAULT` for the engine to apply its default, and `filter` tries
+  `Abi.FILTER_ATTEMPTS` (`HEGEL_FILTER_ATTEMPTS`) values. `Generators.recursive` (`RecursiveGenerator`) drives
+  `hegel_new_recursion`: the engine decides each node's `recursionBranch`,
+  and a leaf over budget (`recursionLeaf` → `E_RETRY`) unwinds the attempt
+  with `OverBudget` and retries it. The engine closes a retried attempt's
+  open spans itself, so `LiveDataSource` suppresses `stopSpan` while
+  unwinding; `recursionFinish` → `E_RETRY` redraws a mispriced value, and
+  `recursionRetry` → `E_ASSUME` rejects the case. A filtered consuming pool
+  draw (`PoolDraws.drawFiltered`) consumes one value per attempt and gives
+  every rejected one back with `hegel_pool_restore`. `Generators` is the
+  factory facade.
 - **Zone sources** — `ZoneSource` (in `generators.temporal`) wraps a
   `hegel_zone_source_t`: `bundled()` (the engine's pinned IANA release),
   `javaTime()` (the default: every `ZoneRulesProvider` name declared, each
@@ -402,15 +581,39 @@ aliases. The public
   (`ZoneCallbacks.guard`), keeping the throwable for the thread so the
   `IllegalArgumentException` that reports the failing call carries it as its
   cause (`EngineAccess.argumentError`).
+- **Explicit examples** — `Settings.examples(Example...)` (or
+  `@HegelTest(examples = {"method"})`, naming methods that return an
+  `Example` or an `Iterable` of them) runs the body once per example before
+  the engine's run, when the resolved phases (`settingsGetPhases`) include
+  `EXPLICIT` and no blob is being replayed. The engine is not involved: the
+  `TestCase` draws from `ExplicitDraws` (a draw takes the value named for it,
+  else the next positional one; a silent draw is a usage error)
+  over an `ExplicitDraws.noEngine()` data source that ignores `target`/events
+  and rejects the engine primitives (spans, pools, state machines) as a usage
+  error, and prints into a standalone `hegel_printer_new` document. `clone`
+  shares the example's values, `setWorker` does nothing and `repeat` runs its
+  body once, as Rust's `ExplicitTestCase` does. Misfitting examples (a missing value, an unused
+  one, a failed assumption, inside `repeat` or not) are
+  `IllegalArgumentException`s. Without `reportMultipleFailures`
+  (`settingsGetReportMultipleFailures`) the first failing example ends the
+  run; with it, every example runs, failures are deduplicated by origin, the
+  engine runs too, and its failures with an explicit failure's origin are
+  dropped. An explicit failure makes an otherwise PASSED or ERROR run FAILED
+  (an ERROR's message and kind stay on the report).
 - **Public API** — `Hegel.test`/`Hegel.run`, `TestCase`
-  (`draw`/`assume`/`note`/`target`/`span`), `Label` (span labels;
-  `Label.of(name)` mints FNV-1a labels), `Reporter`, `RunReport`,
+  (`draw`/`drawSilent`/`drawAndPrint`/`assume`/`reject`/`note`/`target`/`event`/`eventValue`/`clone`/`setWorker`/`repeat`/`span`),
+  `Example`, `Observability` with its `Observation` records,
+  `Generator`/`PrintableGenerator`, `PrettyPrinter`/`Document` (the
+  printer surface), `Label` (span labels;
+  `Label.of(name)` mints labels through the engine), `Reporter`, `RunReport`,
   `Settings.infrastructurePackages` (extra class-name prefixes skipped by
   `Runner.originOf`), the `@HegelTest` annotation + `HegelTestExtension` (a
   JUnit 5 `TestTemplateInvocationContextProvider` that drives the engine loop
   and invokes the user method per case).
 - **Stateful testing** — `Stateful.run(machine, tc[, options])` reflects
-  `@Rule`/`@Invariant` methods (sorted by name for determinism) and declares
+  `@Rule`/`@Invariant` methods on the machine's class and its superclasses (a
+  `TestCase`-taking method hides a same-named one further up, so an override
+  must repeat the annotation; sorted by name for determinism) and declares
   them to the engine's builder: `hegel_new_state_machine` takes the
   concurrency bounds and `step_count`, then one `hegel_state_machine_add_rule`
   per rule in name order (so the engine's rule indices are positions in the
@@ -445,7 +648,8 @@ aliases. The public
   for each, elsewhere both do nothing:
   - `maxConcurrency == 1` → the **sequential** driver: everything on the
     calling thread and the root handle as worker 0, one `STATEFUL_RULE` span
-    per round (discarded on rejection), `Step N: rule` notes.
+    per round (discarded on rejection), each rule's body under a `Step N: rule {`
+    note in a `hegel_test_case_block` (indent 2) and closed by a `}` note.
   - `maxConcurrency > 1` → the **concurrent** driver, modelled on the Rust
     frontend's `run_concurrent_machine` (even when the drawn level is 1, so a
     run's output format is uniform). `maxConcurrency` persistent daemon worker
@@ -457,15 +661,14 @@ aliases. The public
     makes a **fresh clone per worker** (`hegel_test_case_clone` +
     `hegel_test_case_set_worker`; cloning is a draw and can return
     `E_STOP_TEST` on a replay, hence the raw-rc convention for
-    `Libhegel.testCaseClone`), hands each worker its clone through a queue,
-    waits for one event per worker (the join point), absorbs the workers'
-    buffered draws/notes into the root in worker order (each line stamped
-    `[worker N +X.XXXms]` client-side — Java notes never go through
-    `hegel_note`, so the engine's own attribution is invisible here; draw
-    names stay unique family-wide through the root's synchronized name counter
-    and are recorded plain), frees the clones, and resolves the round in the
+    `Libhegel.testCaseClone`), hands each worker its clone through a queue
+    (a worker notes `Rule: name {` on it, runs the rule in a block and notes
+    `}`), waits for one event per worker (the join point), frees the clones (their
+    output stays in the document, anchored where each clone was made and
+    stamped `[worker N +X.XXXms]` by the engine; each rule's block names its
+    draws in a fresh scope), and resolves the round in the
     Rust frontend's precedence: a control error
-    (`LibhegelException`/`IllegalArgumentException`, or a worker that exited
+    (`LibhegelException`/`InvalidArgument`, or a worker that exited
     without reporting) is rethrown first; then an overrun or an engine-level
     `E_ASSUME` concludes the case, dropping any failures found alongside with
     a `Dropped concurrent failure from worker N` note; otherwise the lowest
@@ -475,9 +678,12 @@ aliases. The public
     theirs (an overrun aborts the family engine-side anyway). No spans are
     opened in the concurrent path (none of the bindings do; the engine owns
     rule structure). The `Reporter` is only ever called from the driving
-    thread: verbose output of worker lines is delivered at the join. Workers
+    thread: a case's output, worker lines included, is read once its body has
+    finished. Workers
     are stopped and joined in a `finally` before any leftover clone is freed.
-  The machine handle is freed in a `finally`. `Pool<T>` (sequential; bound to
+  The machine handle is freed in a `finally`. Pools are family-wide: every pool
+  created on a test case or its clones is freed by the runner when the case
+  ends (`DataSource.releasePools`). `Pool<T>` (sequential; bound to
   its creating handle, unsynchronised) and `ConcurrentPool<T>` (one monitor
   across the engine call and the map update; `add(tc, value)` draws through
   the calling rule's handle) track previously generated values over the
@@ -497,7 +703,7 @@ aliases. The public
 
 - **Coverage is 100%** instruction and branch coverage, enforced per module by
   JaCoCo in `mvn verify`. Each backend jar carries its own binding-edge tests
-  (`RealLibhegelTest` + `FfmCoverageTest` for FFM, `JnaLibhegelTest` for JNA)
+  (`FfmLibhegelTest` + `FfmCoverageTest` for FFM, `JnaLibhegelTest` for JNA)
   on top of the shared suites. A few genuinely-unreachable defensive blocks
   are excluded via `@Generated` (JaCoCo ignores `*Generated*`-named
   annotations): the `NoSuchAlgorithmException` for SHA-256, the lookup of the
@@ -518,15 +724,23 @@ aliases. The public
   `shared/src/main/`, a module's `src/main/` or a `pom.xml`. See
   the root `CONTRIBUTING.md` for the format and the semver rules (on 0.x,
   breaking changes are `minor`, everything else `patch`). CI checks this
-  (`.github/scripts/release.py check`); on merge to main the release job bumps
-  the version in the parent `pom.xml` and each module pom's `<parent>`, moves
-  the text into `CHANGELOG.md`, tags `frontends/java/<version>`, and the
-  `release-java` job publishes the three artifacts to Maven Central
+  (`.github/scripts/release.py check`). Unlike most components this frontend
+  does not release on merge: Maven Central limits how many releases and bytes
+  an organization publishes in a month, so the release files stay in
+  `RELEASE/` on main and `.github/workflows/weekly-release.yml` folds them
+  into one release each Monday (or when run by hand: Actions -> "weekly
+  release" -> Run workflow). Its `release` job bumps the version in the
+  parent `pom.xml` and each module pom's `<parent>` and the README's install
+  snippet (which must name the current version, or the release fails), moves
+  every pending entry into `CHANGELOG.md` and tags `frontends/java/<version>`;
+  its `java` job publishes the three artifacts to Maven Central
   (`.github/scripts/publish_java.py`: `mvn -P release deploy`, signed with
-  the Hegel release key, bundling the libhegel GitHub release's binaries). A
-  libhegel release re-releases this frontend too, with an auto-generated
-  engine-bump entry unless the PR writes a release file here. Never edit
-  `CHANGELOG.md` by hand.
+  the Hegel release key, bundling the libhegel GitHub release's binaries) and
+  `java-source-archive` attaches the source archive to a GitHub release on
+  the tag. Never edit `CHANGELOG.md` by hand.
+- A libhegel release does not re-release this frontend. It writes
+  `RELEASE/libhegel.md` (an engine-bump entry, overwritten by each libhegel
+  release), so the next weekly release ships and names the new engine.
 
 ## Conventions
 

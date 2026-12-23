@@ -11,6 +11,7 @@ module Stateful = Stateful
 module Concurrency = Concurrency
 
 module Settings = Settings
+include Observability
 
 (** Auxiliary submodule for [@@deriving hegel_generator]. Included
     below so [open Hegel] alone makes derived code resolve. *)
@@ -21,6 +22,8 @@ include Derive
 (** Test runner and run-loop internals; re-exported (doc-hidden) for white-box
     tests, not for direct use. *)
 module Internal = Internal
+
+module Concurrency_internal = Concurrency_internal
 
 (** Command-line parsing for {!main}; re-exported (doc-hidden) for white-box
     tests. *)

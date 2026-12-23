@@ -1,8 +1,6 @@
 # CI for the OCaml frontend (the `hegel` opam packages in frontends/ocaml/,
 # driving libhegel in-process through ctypes). Called from ci.yml when the
-# frontend, libhegel (which it bundles) or the shared workspace changed. Every
-# job builds the in-tree engine first: the tests never fetch a released
-# binary.
+# frontend, libhegel (which it bundles) or the shared workspace changed.
 name: ocaml
 
 on:
@@ -20,11 +18,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - uses: ./.github/actions/setup-opam
+      - uses: $/.github/actions/install-tools
+        with:
+          tools: just
+      - uses: $/.github/actions/download-libhegel
+      - uses: $/.github/actions/setup-opam
         with:
           cache-key: opam-${{ runner.os }}-5.2.1-with-test-${{ hashFiles('frontends/ocaml/*.opam') }}
           cache-restore-keys: |
@@ -33,8 +34,6 @@ jobs:
           # bisect_ppx for the coverage gate; core and async are the opam
           # depopts the hegel.jane and hegel.jane.async suites need.
           packages: bisect_ppx.2.8.3 core async
-      - name: Build libhegel
-        run: just ocaml::build-libhegel
       - name: Run the test suite with coverage
         run: just ocaml::check-test
       - name: Mirror opam-repo-ci (isolated release build + tests)
@@ -45,8 +44,6 @@ jobs:
           OPAMVERBOSE: "2"
         run: |
           set -o pipefail
-          HEGEL_LIBHEGEL_PATH="$(scripts/libhegel-path.sh)"
-          export HEGEL_LIBHEGEL_PATH
           opam install ./*.opam --with-test --confirm-level=unsafe-yes 2>&1 \
             | tee "$RUNNER_TEMP/opam-install.log"
           # Release-profile builds (dune -p) print warnings but never fail on
@@ -72,11 +69,14 @@ jobs:
       matrix:
         ocaml: ["5.1.1", "5.5.0"]
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - uses: ./.github/actions/setup-opam
+      - uses: $/.github/actions/install-tools
+        with:
+          tools: just
+      - uses: $/.github/actions/download-libhegel
+      - uses: $/.github/actions/setup-opam
         with:
           ocaml-version: ${{ matrix.ocaml }}
           # The OCaml version is part of the cache key so the matrix legs don't
@@ -85,8 +85,6 @@ jobs:
           cache-restore-keys: |
             opam-${{ runner.os }}-${{ matrix.ocaml }}-with-test-
           deps-flags: --with-test
-      - name: Build libhegel
-        run: just ocaml::build-libhegel
       - name: Run tests (no coverage)
         env:
           HEGEL_SKIP_JANE_TESTS: "1"
@@ -97,8 +95,6 @@ jobs:
           OPAMVERBOSE: "2"
         run: |
           set -o pipefail
-          HEGEL_LIBHEGEL_PATH="$(scripts/libhegel-path.sh)"
-          export HEGEL_LIBHEGEL_PATH
           opam install ./*.opam --with-test --confirm-level=unsafe-yes 2>&1 \
             | tee "$RUNNER_TEMP/opam-install.log"
           if grep -E 'Warning [0-9]+ \[' "$RUNNER_TEMP/opam-install.log"; then
@@ -114,13 +110,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/install-tools
+      - uses: $/.github/actions/install-tools
         with:
           tools: just
-      - uses: ./.github/actions/setup-opam
+      - uses: $/.github/actions/setup-opam
         with:
           cache-key: opam-${{ runner.os }}-5.2.1-with-doc-${{ hashFiles('frontends/ocaml/*.opam') }}
           cache-restore-keys: |
@@ -133,35 +129,6 @@ jobs:
       - name: Build the documentation
         run: just ocaml::check-docs
 
-  # Cross-platform check: build the engine and run the suite on macOS. Runs
-  # only in the merge queue and on main, since macOS runners are scarce.
-  smoke:
-    name: smoke (macos)
-    if: github.event_name != 'pull_request'
-    runs-on: macos-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - uses: ./.github/actions/setup-opam
-        with:
-          cache-key: opam-${{ runner.os }}-5.2.1-smoke-${{ hashFiles('frontends/ocaml/*.opam') }}
-          cache-restore-keys: |
-            opam-${{ runner.os }}-5.2.1-smoke-
-          deps-flags: --with-test
-      - name: Build libhegel
-        run: just ocaml::build-libhegel
-      - name: Run tests
-        working-directory: frontends/ocaml
-        run: |
-          HEGEL_LIBHEGEL_PATH="$(scripts/libhegel-path.sh)"
-          export HEGEL_LIBHEGEL_PATH
-          opam exec -- dune runtest
-
   # The OxCaml compiler (Jane Street's branch with modes), where the library
   # is mode-checked and the concurrent hegel.jane.concurrent / Async suites
   # run. The switch is built from the OxCaml opam repository and cached.
@@ -172,23 +139,34 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - name: Free disk space
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+      - uses: $/.github/actions/install-tools
+        with:
+          tools: just
+      - uses: $/.github/actions/download-libhegel
+      - name: Check space for the OxCaml cache
+        run: |
+          df -h "$HOME"
+          if (( $(df -B1 --output=avail "$HOME" | tail -1) < 16 * 1024**3 )); then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          fi
       - name: Install opam
         run: |
-          OPAM_VERSION="2.2.1"
+          OPAM_VERSION="2.6.1"
           curl -fsSL \
             "https://github.com/ocaml/opam/releases/download/${OPAM_VERSION}/opam-${OPAM_VERSION}-x86_64-linux" \
             -o /usr/local/bin/opam
           chmod +x /usr/local/bin/opam
           opam --version
-      - name: Cache opam
+      # Only main saves this 2.7 GB switch. A merge-queue ref can
+      # restore only main's caches, and when every PR and queue ref saved
+      # its own copy they pushed main's out of the repository's cache quota,
+      # so every queue run rebuilt the switch from scratch.
+      - name: Restore opam
         id: cache-opam
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.opam
@@ -206,22 +184,35 @@ jobs:
       - name: Set up OxCaml
         if: steps.cache-opam.outputs.cache-hit != 'true'
         run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
           # Cache may be partially restored via restore-keys (a different key
           # prefix matched); guard each step so it's idempotent.
           if [ ! -d "$HOME/.opam" ]; then
             opam init --bare --disable-sandboxing --yes
           fi
-          if ! opam switch list --short 2>/dev/null | grep -q '^oxcaml$'; then
-            opam switch create oxcaml \
+          # Retried: the compiler fetches menhir from gitlab.inria.fr, which
+          # now and then serves a page that fails opam's checksum check.
+          for attempt in 1 2 3; do
+            if opam switch list --short 2>/dev/null | grep -q '^oxcaml$'; then
+              break
+            fi
+            if opam switch create oxcaml \
               --packages "ocaml-variants.5.2.0+ox" \
               --repos "oxcaml=git+https://github.com/oxcaml/opam-repository.git,default" \
-              --yes
-          fi
+              --yes; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then
+              exit 1
+            fi
+            sleep 60
+          done
       - name: Set opam environment
         run: | # zizmor: ignore[github-env] static PATH/switch values, no untrusted input
           echo "$HOME/.opam/oxcaml/bin" >> $GITHUB_PATH
           echo "OPAMSWITCH=oxcaml" >> $GITHUB_ENV
       - name: Install OCaml dependencies
+        if: steps.cache-opam.outputs.cache-hit != 'true'
         working-directory: frontends/ocaml
         env:
           OPAMSOLVERTIMEOUT: "600"
@@ -237,8 +228,17 @@ jobs:
           # picked uutf 1.0.3+ox for textutils, and the test build failed.
           opam install ./*.opam ../../.github/ocaml/oxcaml-ci.opam \
             --deps-only --with-test --yes --solver=builtin-0install
-      - name: Build libhegel
-        run: just ocaml::build-libhegel
+      - name: Save opam
+        if: github.ref == 'refs/heads/main' && steps.cache-opam.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.opam
+            !~/.opam/**/.opam-switch/build
+            !~/.opam/**/.opam-switch/sources
+            !~/.opam/download-cache
+            !~/.opam/log
+          key: ${{ steps.cache-opam.outputs.cache-primary-key }}
       - name: Run tests
         env:
           HEGEL_SKIP_EXPECT_TESTS: "1"
@@ -257,11 +257,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-      - uses: ./.github/actions/setup-opam
+      - uses: $/.github/actions/setup-rust
+      - uses: $/.github/actions/setup-opam
         with:
           cache-key: opam-${{ runner.os }}-5.2.1-with-test-${{ hashFiles('frontends/ocaml/*.opam') }}
           cache-restore-keys: |

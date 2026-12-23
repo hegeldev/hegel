@@ -6,7 +6,7 @@ import ipaddress
 import re
 import uuid as _uuid
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 from hegel import _native
 from hegel._labels import label_from_name
@@ -219,7 +219,7 @@ class Text(_PrintsValue[str]):
 
 
 def text(
-    alphabet: Any = None,
+    alphabet: Iterable[str] | Generator[str] | None = None,
     *,
     min_size: int = 0,
     max_size: int | None = None,
@@ -420,7 +420,25 @@ class Regex(_PrintsValue[str]):
         return f"from_regex({self.pattern!r}, fullmatch={self.fullmatch})"
 
 
-def from_regex(regex: Any, *, fullmatch: bool = True, alphabet: Any = None) -> Generator[str]:
+@overload
+def from_regex(
+    regex: str | re.Pattern[str],
+    *,
+    fullmatch: bool = True,
+    alphabet: Iterable[str] | Generator[str] | None = None,
+) -> Generator[str]: ...
+
+
+@overload
+def from_regex(
+    regex: bytes | re.Pattern[bytes],
+    *,
+    fullmatch: bool = True,
+    alphabet: None = None,
+) -> Generator[bytes]: ...
+
+
+def from_regex(regex: Any, *, fullmatch: bool = True, alphabet: Any = None) -> Generator[Any]:
     """Generate strings matching ``regex``, a pattern string or a compiled
     :class:`re.Pattern` (whose flags are honoured).
 
@@ -560,7 +578,43 @@ class IpAddresses(_PrintsValue[Any]):
         return "ip_addresses()" if self.v is None else f"ip_addresses(v={self.v})"
 
 
-def ip_addresses(*, v: int | None = None, network: Any = None) -> Generator[Any]:
+@overload
+def ip_addresses(
+    *, v: Literal[4], network: str | ipaddress.IPv4Network | None = None
+) -> Generator[ipaddress.IPv4Address]: ...
+
+
+@overload
+def ip_addresses(
+    *, v: Literal[6], network: str | ipaddress.IPv6Network | None = None
+) -> Generator[ipaddress.IPv6Address]: ...
+
+
+@overload
+def ip_addresses(
+    *, v: None = None, network: ipaddress.IPv4Network
+) -> Generator[ipaddress.IPv4Address]: ...
+
+
+@overload
+def ip_addresses(
+    *, v: None = None, network: ipaddress.IPv6Network
+) -> Generator[ipaddress.IPv6Address]: ...
+
+
+@overload
+def ip_addresses(
+    *,
+    v: int | None = None,
+    network: str | ipaddress.IPv4Network | ipaddress.IPv6Network | None = None,
+) -> Generator[ipaddress.IPv4Address | ipaddress.IPv6Address]: ...
+
+
+def ip_addresses(
+    *,
+    v: int | None = None,
+    network: str | ipaddress.IPv4Network | ipaddress.IPv6Network | None = None,
+) -> Generator[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     """Generate IP addresses, as :class:`ipaddress.IPv4Address` or
     :class:`ipaddress.IPv6Address` objects.
 

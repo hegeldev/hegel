@@ -328,7 +328,7 @@ class ZoneSourceTest {
                 lastHour.toInstant(ZoneOffset.ofHours(1)));
         assertThrows(
                 AssumeRejected.class,
-                () -> new TestCase(new LiveDataSource(fake, FakeLibhegel.TC), false, Reporter.silent()).draw(around));
+                () -> new TestCase(new LiveDataSource(fake, FakeLibhegel.TC), false).draw(around));
     }
 
     @Test
@@ -372,7 +372,7 @@ class ZoneSourceTest {
         try {
             assertAllExamples(zones.names(host.getId()), z -> z.equals(host));
             FakeLibhegel fake = new FakeLibhegel();
-            TestCase tc = new TestCase(new LiveDataSource(fake, FakeLibhegel.TC), false, Reporter.silent());
+            TestCase tc = new TestCase(new LiveDataSource(fake, FakeLibhegel.TC), false);
             tc.draw(Temporals.zonedDatetimes());
             assertEquals(List.of("America/New_York", "Asia/Calcutta", "Europe/London", "UTC"), fake.timezoneNames);
             fake.timezoneNames = null;
@@ -631,7 +631,7 @@ class ZoneSourceTest {
                         .max(FOLD),
                 z -> z.getZone().getId().equals(host));
         FakeLibhegel fake = new FakeLibhegel();
-        new TestCase(new LiveDataSource(fake, FakeLibhegel.TC), false, Reporter.silent()).draw(Temporals.zones());
+        new TestCase(new LiveDataSource(fake, FakeLibhegel.TC), false).draw(Temporals.zones());
         assertEquals(FakeLibhegel.ZONE_SOURCE, fake.timezoneSource);
     }
 }

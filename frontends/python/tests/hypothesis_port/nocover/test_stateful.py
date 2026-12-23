@@ -111,17 +111,12 @@ class RoseTreeStateMachine(hegel.StateMachine):
 
     @hegel.rule()
     def bunch(self, tc):
-        source = tc.draw(gs.lists(self.nodes.values_reusable()))
-        self.nodes.add(source)
+        depths = tc.draw(gs.lists(self.nodes.values_reusable()))
+        self.nodes.add(1 + max(depths, default=-1))
 
     @hegel.rule()
     def shallow(self, tc):
-        source = tc.draw(self.nodes.values_reusable())
-
-        def depth(ls):
-            return 0 if not ls else 1 + max(map(depth, ls))
-
-        assert depth(source) <= 5
+        assert tc.draw(self.nodes.values_reusable()) <= 5
 
 
 class NotTheLastMachine(hegel.StateMachine):

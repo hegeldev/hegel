@@ -1,8 +1,8 @@
 package dev.hegel.generators.temporal;
 
 import dev.hegel.EngineAccess;
-import dev.hegel.Generator;
 import dev.hegel.TestCase;
+import dev.hegel.generators.ValueGenerator;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
 
@@ -15,7 +15,7 @@ import java.time.temporal.ChronoUnit;
  * twenty on average targets an interesting time: a bound, midnight, noon, the last second of the
  * day or a fractional second of a common precision.
  */
-public final class TimeGenerator implements Generator<LocalTime> {
+public final class TimeGenerator extends ValueGenerator<LocalTime> {
     private final LocalTime min;
     private final LocalTime max;
     private final ChronoUnit precision;

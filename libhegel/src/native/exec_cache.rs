@@ -1,18 +1,12 @@
-//! The flat replacements for the data tree: a two-tier
-//! execution cache and a choice-kind ledger.
+//! Verdict tracking, exact replay outside shrinking, and the choice-kind ledger.
 //!
-//! The cache keys every executed conclusion on its realized choice values —
-//! [`crate::native::database::serialize_choices`] gives the exact key
-//! semantics the tree's `ChoiceValueKey` had (floats by bit pattern, clones
-//! by child values). The verdict tier holds a 128-bit digest of that key for
-//! every conclusion; verdict-flip detection reads it, and so does span
-//! mutation, to skip a proposal that has already been executed. The full
-//! tier holds complete serving entries (status, origin, nodes, spans) so
-//! shrink-phase repeats are served without re-running the body,
-//! byte-bounded with oldest-first eviction. Overruns enter neither tier: a
-//! proposal that ran out of data concluded nothing.
+//! The verdict tier holds a 128-bit digest of each executed conclusion's
+//! serialized choices. Verdict-flip detection reads it, and span mutation
+//! uses it to skip proposals that have already executed. Overruns conclude
+//! nothing. Deterministic shrinking uses the choice tree for all replay
+//! predictions and still records verdicts here for mismatch detection.
 //!
-//! The kind ledger is the tree's generation-nondeterminism detector: for
+//! The kind ledger detects generation nondeterminism. For
 //! each value prefix it remembers the choice kind (constraints included)
 //! drawn at the next position, and a within-run contradiction produces the
 //! tree's diagnostic verbatim. Between-run drift is deliberately invisible
@@ -30,8 +24,7 @@ use crate::native::core::{ChoiceKind, ChoiceNode, Span, Status};
 
 /// Byte budget for the full serving tier. Entries are charged their key
 /// bytes plus the shallow size of their nodes and spans; the oldest entries
-/// are evicted first. Sized so a shrink phase's working set (thousands of
-/// probes of a ~50-node case) fits with a wide margin.
+/// are evicted first.
 const FULL_TIER_MAX_BYTES: usize = 8 << 20;
 
 /// Entry cap for the kind ledger. Once full it stops learning new positions
@@ -74,12 +67,7 @@ struct Verdict {
     origin: Option<String>,
 }
 
-/// One full serving entry — everything [`cached_test_function`]'s consumers
-/// read off a run: the shrinker takes status, origin, nodes, and spans;
-/// span mutation reads status only. Target observations are not stored (no
-/// consumer reads them off a served run) and events are execution-only.
-///
-/// [`cached_test_function`]: crate::native::test_runner::Engine::cached_test_function
+/// An exact replay outside shrinking. Events belong to actual executions.
 pub(crate) struct CachedRun {
     pub(crate) status: Status,
     pub(crate) origin: Option<String>,
@@ -125,9 +113,7 @@ impl ExecCache {
     }
 
     /// Record one executed conclusion under its serialized-values `key`,
-    /// keeping a full serving entry only when `keep_full` (the generation
-    /// phase keeps digests only: it never serves a repeat, so serving
-    /// entries would go unread).
+    /// keeping a full serving entry only when `keep_full`.
     pub(crate) fn record(
         &mut self,
         key: Vec<u8>,

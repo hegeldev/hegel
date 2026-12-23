@@ -123,16 +123,33 @@ pub(super) fn write(path: &str, data: &[u8]) -> Result<(), Error> {
     write_all(data, |chunk| rustix::io::write(&fd, chunk))
 }
 
-/// Append `data` to the file at `path`, creating it if it does not exist.
-pub(super) fn append(path: &str, data: &[u8]) -> Result<(), Error> {
-    let fd = retry_intr(|| {
-        rustix::fs::open(
-            path,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::APPEND | OFlags::CLOEXEC,
-            Mode::from_bits_truncate(0o666),
-        )
-    })?;
-    write_all(data, |chunk| rustix::io::write(&fd, chunk))
+pub(crate) struct AppendFile(rustix::fd::OwnedFd);
+
+impl AppendFile {
+    pub(crate) fn open(path: &str) -> Result<Self, Error> {
+        Ok(Self(retry_intr(|| {
+            rustix::fs::open(
+                path,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::APPEND | OFlags::CLOEXEC,
+                Mode::from_bits_truncate(0o666),
+            )
+        })?))
+    }
+
+    pub(crate) fn append(&mut self, data: &[u8]) -> Result<(), Error> {
+        self.with_lock(|fd| write_all(data, |chunk| rustix::io::write(fd, chunk)))
+    }
+
+    pub(super) fn with_lock(
+        &mut self,
+        write: impl FnOnce(&rustix::fd::OwnedFd) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        use rustix::fs::{FlockOperation, flock};
+        retry_intr(|| flock(&self.0, FlockOperation::LockExclusive))?;
+        let result = write(&self.0);
+        retry_intr(|| flock(&self.0, FlockOperation::Unlock))?;
+        result
+    }
 }
 
 /// Create a single directory level at `path`.
@@ -163,6 +180,29 @@ pub(super) fn remove_dir(path: &str) -> Result<(), Error> {
 /// Whether anything exists at `path`.
 pub(super) fn exists(path: &str) -> bool {
     rustix::fs::stat(path).is_ok()
+}
+
+pub(super) fn modified(path: &str) -> Result<i128, Error> {
+    let stat = rustix::fs::stat(path)?;
+    Ok(i128::from(stat.st_mtime) * 1_000_000_000 + i128::from(stat.st_mtime_nsec))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn wait_for_change(path: &str, mut waiting: impl FnMut() -> bool) -> Result<(), Error> {
+    use rustix::fs::inotify::{CreateFlags, Reader, WatchFlags, add_watch, init};
+    let fd = init(CreateFlags::CLOEXEC)?;
+    add_watch(&fd, path, WatchFlags::MODIFY | WatchFlags::ATTRIB)?;
+    let mut buf = [core::mem::MaybeUninit::uninit(); 4096];
+    let mut reader = Reader::new(&fd, &mut buf);
+    while waiting() {
+        retry_intr(|| reader.next().map(drop))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn wait_for_change(_path: &str, _waiting: impl FnMut() -> bool) -> Result<(), Error> {
+    Err(Error)
 }
 
 /// Nanoseconds on the monotonic clock (`CLOCK_MONOTONIC`).
@@ -470,4 +510,19 @@ pub(super) unsafe fn dealloc(ptr: *mut u8, _layout: core::alloc::Layout) {
 pub(super) fn abort_process() -> ! {
     // SAFETY: `abort` has no preconditions.
     unsafe { abort() }
+}
+
+pub(crate) fn timestamp() -> f64 {
+    let ts = rustix::time::clock_gettime(rustix::time::ClockId::Realtime);
+    ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+}
+
+unsafe extern "C" {
+    fn pthread_self() -> usize;
+}
+
+pub(crate) fn thread_id() -> u64 {
+    // SAFETY: `pthread_self` has no preconditions. `pthread_t` is an
+    // integer or pointer the size of `usize` on every supported Unix.
+    unsafe { pthread_self() as u64 }
 }

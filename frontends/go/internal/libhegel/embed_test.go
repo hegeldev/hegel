@@ -21,6 +21,14 @@ func testHomeOverride(t *testing.T) string {
 	return dir
 }
 
+func TestLibhegelExt(t *testing.T) {
+	for goos, want := range map[string]string{"darwin": "dylib", "windows": "dll", "linux": "so"} {
+		if got := libhegelExt(goos); got != want {
+			t.Errorf("libhegelExt(%q) = %q, want %q", goos, got, want)
+		}
+	}
+}
+
 // stubVar replaces a package-level function for the duration of a test.
 func stubVar[T any](t *testing.T, target *T, replacement T) {
 	t.Helper()

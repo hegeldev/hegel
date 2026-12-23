@@ -1,0 +1,9 @@
+type 'ctx t = 'ctx Concurrency_internal.t
+type outcome = Concurrency_internal.outcome
+
+let create = Concurrency_internal.create
+let threads = Concurrency_internal.threads
+
+#ifndef OXCAML
+let domains = Concurrency_internal.domains
+#endif

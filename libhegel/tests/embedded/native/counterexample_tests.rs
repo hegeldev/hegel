@@ -15,7 +15,6 @@ fn witness(origin: &str) -> RunResult {
         spans: Vec::new(),
         origin: Some(String::from(origin)),
         target_observations: HashMap::default(),
-        events: Vec::new(),
         divergence: None,
         settled: Vec::new(),
         ended: false,

@@ -5,8 +5,15 @@ always obvious what those are. Hegel has several ways to look.
 
 ## Statistics
 
-Turn on the `show_statistics` setting, and Hegel prints a summary of the
-*events* the test recorded at the end of each run: {meth}`tc.event(label)
+Set `show_statistics=True` to see how long each phase took, how many cases
+passed, failed or were invalid, and why the run stopped. Hegel also reports
+distinct failures, shrink attempts and improvements, nondeterminism replays
+and the highest target scores when applicable. With observability enabled,
+a phase also shows the time spent drawing data when every case has a draw
+timing. Include `Phase.shrink` in `observability_phases` to time draws during
+shrinking.
+
+To see which inputs the test generated, record events. {meth}`tc.event(label)
 <hegel.TestCase.event>` counts the test cases in which `label` occurred, and
 {meth}`tc.event_value(label, value) <hegel.TestCase.event_value>` summarises a
 number across test cases:
@@ -25,7 +32,16 @@ Statistics (over 200 test cases):
   * empty: 5.0% of test cases
   * non-empty: 95.0% of test cases
   * length: count 200, min 0, median 5, mean 5.25, p90 8, max 19
+  - during generate phase (0.0312 seconds):
+    - Typical runtimes: < 1ms
+    - 200 passing, 0 failing, and 0 invalid test cases
+
+  - Stopped because settings.test_cases=200
 ```
+
+Event percentages use passing and failing generation cases, including
+targeted cases. Each label counts once per case. Numeric summaries include
+every value recorded for that label, even within the same case.
 
 Hegel writes the statistics to standard error. Under pytest, run with `-s`
 to see them for passing tests.

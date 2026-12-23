@@ -551,6 +551,24 @@ fn float_draws_respect_spec_and_validate_arguments() {
                 HEGEL_E_INVALID_ARG
             );
             assert!(last_error(ctx).contains("min_value"));
+            // 0.0 and -0.0 compare equal, but no float lies in [0.0, -0.0].
+            assert_eq!(
+                hegel_generate_float(
+                    ctx,
+                    tc,
+                    64,
+                    0.0,
+                    -0.0,
+                    false,
+                    false,
+                    false,
+                    false,
+                    f64::from_bits(1),
+                    &mut out,
+                ),
+                HEGEL_E_INVALID_ARG
+            );
+            assert!(last_error(ctx).contains("min_value"));
             assert_eq!(
                 hegel_generate_float(
                     ctx,

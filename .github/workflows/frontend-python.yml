@@ -11,7 +11,9 @@ permissions: {}
 jobs:
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
-    runs-on: ${{ matrix.os }}
+    runs-on: >-
+      ${{ matrix.os == 'windows-latest' && contains(fromJSON('["3.11","3.12","3.13"]'), matrix.python)
+          && 'windows-8-core' || matrix.os }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -22,25 +24,24 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.11", "3.12", "3.13", "3.14"]
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         # The plan caps macOS at five concurrent jobs across the org, so
         # macOS runs one Python, and only in the merge queue and on main.
         include: ${{ fromJSON(github.event_name == 'pull_request' && '[]' || '[{"os":"macos-latest","python":"3.11"}]') }}
     env:
       UV_PYTHON: ${{ matrix.python }}
+      UV_MANAGED_PYTHON: "true"
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           tools: just uv
-      - name: Set up the environment
-        run: just python::setup
-      - name: Run the test suite with coverage
-        run: just python::check-coverage
-      - name: Run the ported Hypothesis test suite
-        run: just python::check-hypothesis-port
+      - name: Run Python tests with coverage
+        env:
+          PYTEST_ADDOPTS: --durations=10 -o faulthandler_timeout=120
+        run: just python::check-coverage logical
 
   # Build the documentation as Read the Docs does, with warnings as errors.
   docs:
@@ -50,28 +51,26 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           tools: just uv
-      - name: Set up the environment
-        run: just python::setup
       - name: Build the documentation
         run: just python::docs
 
   # Build the wheels exactly as a release would (same composite action), then
-  # install one into a fresh virtualenv and import it from outside the
-  # checkout; on linux-amd64 also build the sdist, check that its metadata
-  # names only files it contains (PyPI rejects the upload otherwise, and
-  # `twine check` does not look), and install from it, which proves the
-  # bundled libhegel sources compile standalone. The sdist goes to its own
+  # install each into a fresh virtualenv of its Python and import it from
+  # outside the checkout; on linux-amd64 also build the sdist, check that
+  # its metadata names only files it contains (PyPI rejects the upload
+  # otherwise, and `twine check` does not look), and install from it, which
+  # proves the bundled libhegel sources compile standalone. The sdist goes to its own
   # directory: the manylinux container builds the wheels as root, so `dist`
   # is not writable afterwards.
   package:
     name: package (${{ matrix.platform }})
-    runs-on: ${{ fromJSON('{"linux-amd64":"ubuntu-latest","linux-arm64":"ubuntu-24.04-arm","darwin-arm64":"macos-latest","windows-amd64":"windows-latest"}')[matrix.platform] }}
+    runs-on: ${{ fromJSON('{"linux-amd64":"ubuntu-latest","linux-arm64":"ubuntu-24.04-arm","darwin-arm64":"macos-latest","windows-amd64":"windows-latest","windows-arm64":"windows-11-arm"}')[matrix.platform] }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -83,15 +82,16 @@ jobs:
       matrix:
         # darwin-arm64 only in the merge queue and on main: macOS runners
         # are scarce.
-        platform: ${{ fromJSON(github.event_name == 'pull_request' && '["linux-amd64", "linux-arm64", "windows-amd64"]' || '["linux-amd64", "linux-arm64", "darwin-arm64", "windows-amd64"]') }}
+        platform: ${{ fromJSON(github.event_name == 'pull_request' && '["linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64"]' || '["linux-amd64", "linux-arm64", "darwin-arm64", "windows-amd64", "windows-arm64"]') }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           tools: just uv
-      - uses: ./.github/actions/build-python-wheels
+      - uses: $/.github/actions/build-python-wheels
+        id: wheels
       - name: Build the sdist
         if: matrix.platform == 'linux-amd64'
         working-directory: frontends/python
@@ -108,15 +108,18 @@ jobs:
           else
             echo "VENV_PYTHON=bin/python" >> "$GITHUB_ENV"
           fi
-      - name: Install a wheel into a fresh virtualenv
-        run: |
-          uv venv --python 3.13 "$RUNNER_TEMP/wheel-venv"
-          uv pip install --python "$RUNNER_TEMP/wheel-venv/$VENV_PYTHON" \
-            --no-index --find-links frontends/python/dist hegeltest
-      - name: Import the installed wheel
+      - name: Install and import each wheel in a fresh virtualenv
         working-directory: ${{ runner.temp }}
+        env:
+          INTERPRETERS: ${{ steps.wheels.outputs.interpreters }}
         run: |
-          "$RUNNER_TEMP/wheel-venv/$VENV_PYTHON" "$GITHUB_WORKSPACE/frontends/python/scripts/check_installed.py"
+          set -euo pipefail
+          for r in $INTERPRETERS; do
+            uv venv --python "$r" "wheel-venv-$r"
+            uv pip install --python "wheel-venv-$r/$VENV_PYTHON" \
+              --no-index --find-links "$GITHUB_WORKSPACE/frontends/python/dist" hegeltest
+            "wheel-venv-$r/$VENV_PYTHON" "$GITHUB_WORKSPACE/frontends/python/scripts/check_installed.py"
+          done
       - name: Build and install the sdist into a fresh virtualenv
         if: matrix.platform == 'linux-amd64'
         run: |
@@ -137,10 +140,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
+      - uses: $/.github/actions/setup-rust
         with:
           tools: just uv
       - name: Build from the source archive
