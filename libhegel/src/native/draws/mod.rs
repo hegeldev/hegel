@@ -123,6 +123,11 @@ pub fn generate_float(ntc: &mut NativeTestCase, spec: &FloatSpec) -> Result<f64,
     let mut min_value = spec.min_value;
     let mut max_value = spec.max_value;
     if spec.exclude_min {
+        if min_value == f64::INFINITY {
+            return Err(EngineError::InvalidArgument(
+                "exclude_min=true with min_value=inf leaves no valid float".to_string(),
+            ));
+        }
         min_value = if spec.width == 32 {
             f64::from((min_value as f32).next_up())
         } else {
@@ -130,6 +135,11 @@ pub fn generate_float(ntc: &mut NativeTestCase, spec: &FloatSpec) -> Result<f64,
         };
     }
     if spec.exclude_max {
+        if max_value == f64::NEG_INFINITY {
+            return Err(EngineError::InvalidArgument(
+                "exclude_max=true with max_value=-inf leaves no valid float".to_string(),
+            ));
+        }
         max_value = if spec.width == 32 {
             f64::from((max_value as f32).next_down())
         } else {
@@ -149,6 +159,11 @@ pub fn generate_float(ntc: &mut NativeTestCase, spec: &FloatSpec) -> Result<f64,
         return Err(EngineError::InvalidArgument(format!(
             "min_value ({min_value}) must be <= max_value ({max_value}) \
              after exclusive-bound adjustment"
+        )));
+    }
+    if (min_value > 0.0 || max_value < 0.0) && max_value < snm && min_value > -snm {
+        return Err(EngineError::InvalidArgument(format!(
+            "smallest_nonzero_magnitude ({snm:?}) leaves no value in [{min_value:?}, {max_value:?}]"
         )));
     }
     let width = if spec.width == 32 {
