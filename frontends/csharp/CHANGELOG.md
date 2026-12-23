@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.11 - 2026-12-23
+
+This patch fixes `Floats()` and `Doubles()` to report an invalid-argument error instead of an internal engine error when exclusive bounds with `AllowSubnormal(false)` leave no valid float.
+
 ## 0.4.10 - 2026-12-23
 
 This patch adds the `Hegel.NUnit` package: a `[HegelTest]` attribute for NUnit 4, as `Hegel.Xunit` has for xUnit. A method that takes one `TestCase` and returns `void` becomes a property-based test in NUnit's test tree:

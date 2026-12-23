@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.53.10 - 2026-12-23
+
+This patch fixes `hegel_generate_float` to return `HEGEL_E_INVALID_ARG` when `smallest_nonzero_magnitude` or exclusive infinite bounds (`exclude_min` on `+inf`, `exclude_max` on `-inf`) leave no valid float.
+
 ## 0.53.9 - 2026-12-23
 
 This patch makes a seed generate the same test cases on every target. The engine's random generator was xoshiro256++ on 64-bit targets but a different generator on 32-bit ones (armhf, i386, Wasm), so a seed reproduced a run only on targets of the same word size. It is now xoshiro256++ everywhere. Seeded runs on 64-bit targets are unchanged; on 32-bit targets a seed now generates different test cases than it did before.

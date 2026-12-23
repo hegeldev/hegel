@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.11 - 2026-12-23
+
+This patch fixes `gs.floats()` to report an invalid-argument error instead of an internal engine error when exclusive bounds with `allowSubnormal: false` leave no valid float, and instead of returning `Infinity` or `-Infinity` for `minValueExclusive: Infinity` or `maxValueExclusive: -Infinity`.
+
 ## 0.6.10 - 2026-12-23
 
 This release updates the bundled libhegel engine to 0.53.9.

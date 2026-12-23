@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.5 - 2026-12-23
+
+This patch fixes `hegel.Draw` with `hegel.Floats[float64]()` (or `float32`) to fail with an invalid-argument diagnostic instead of returning `+Inf` or `-Inf` when `ExcludeMin()` on `+Inf` or `ExcludeMax()` on `-Inf` leaves no valid float.
+
 ## 0.11.4 - 2026-12-23
 
 This release updates the bundled libhegel engine to 0.53.9.

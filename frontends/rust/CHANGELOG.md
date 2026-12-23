@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.54.10 - 2026-12-23
+
+This patch fixes `generators::floats()` to report an invalid-argument error instead of an internal engine error when exclusive bounds and `allow_subnormal(false)` leave no valid float.
+
 ## 0.54.9 - 2026-12-23
 
 This release updates the `hegeltest-c` dependency to 0.53.9.
