@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.54.9 - 2026-12-23
+
+This release updates the `hegeltest-c` dependency to 0.53.9.
+
 ## 0.54.8 - 2026-12-19
 
 This patch adds `hegel::antithesis::setup_complete`, which tells [Antithesis](https://antithesis.com/) that setup is over and, on tenants running Antithesis 69 or later, waits until the first Antithesis rollout starts, which marks the start of the fuzzing campaign. Call it from a driver once the system under test is up: everything before it runs once and is shared by every timeline, and everything after it runs afresh in each timeline. Outside Antithesis it does nothing, and a failure to report setup complete is logged to stderr rather than raised.

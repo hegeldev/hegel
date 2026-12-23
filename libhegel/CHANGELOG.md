@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.53.9 - 2026-12-23
+
+This patch makes a seed generate the same test cases on every target. The engine's random generator was xoshiro256++ on 64-bit targets but a different generator on 32-bit ones (armhf, i386, Wasm), so a seed reproduced a run only on targets of the same word size. It is now xoshiro256++ everywhere. Seeded runs on 64-bit targets are unchanged; on 32-bit targets a seed now generates different test cases than it did before.
+
+The shrinker's integer and float searches now also step through 64-bit ranges on 32-bit targets, where they were limited to 32 bits, so shrinking reaches the same results there as on 64-bit targets.
+
 ## 0.53.8 - 2026-12-19
 
 This patch adds `hegel_antithesis_setup_complete`, which tells [Antithesis](https://antithesis.com/) that setup is over and, on tenants running Antithesis 69 or later, waits until the first Antithesis rollout starts, which marks the start of the fuzzing campaign. Everything a driver does before the call runs once and is shared by every timeline, and everything after it runs afresh in each timeline. Outside Antithesis the call does nothing, and on older tenants or under `snouty validate` it reports setup complete and returns at once.
