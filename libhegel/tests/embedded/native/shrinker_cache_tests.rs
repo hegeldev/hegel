@@ -16,7 +16,6 @@ use crate::exchange::drive_no_yield;
 use crate::native::core::choices::BooleanChoice;
 use crate::native::core::choices::IntegerChoice;
 use crate::native::core::{ChoiceNode, ChoiceValue, Spans};
-#[cfg(not(target_family = "wasm"))]
 use crate::native::shrinker::search::FindInteger;
 use crate::native::shrinker::{ShrinkRun, Shrinker};
 
@@ -66,7 +65,6 @@ fn replace_rejects_value_that_fails_kind_validate() {
     assert!(!drive_no_yield(shrinker.replace(&values)).unwrap());
 }
 
-#[cfg(not(target_family = "wasm"))]
 #[test]
 fn find_integer_bails_when_exponential_probe_overflows() {
     use crate::native::shrinker::search::SearchStep;
@@ -77,8 +75,22 @@ fn find_integer_bails_when_exponential_probe_overflows() {
     let SearchStep::Done(result) = search.step() else {
         panic!("search should have converged");
     };
+    let floor = 1usize << (usize::BITS - 4);
     assert!(
-        result >= 1 << 60,
-        "result {result} should be very large; expected >= 2^60"
+        result >= floor,
+        "result {result} should be very large; expected >= {floor}"
     );
+}
+
+#[test]
+fn a_wide_find_integer_bails_when_exponential_probe_overflows() {
+    use crate::native::shrinker::search::SearchStep;
+    let mut search = FindInteger::wide();
+    while search.probe().is_some() {
+        search.record(true);
+    }
+    let SearchStep::Done(result) = search.step() else {
+        panic!("search should have converged");
+    };
+    assert!(result >= 1 << 60, "{result}");
 }

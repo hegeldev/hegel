@@ -32,6 +32,32 @@ pub(crate) enum SearchStep<T> {
     Done(T),
 }
 
+/// The integers a [`FindInteger`] can search over: `usize` for a count of
+/// things in memory, `u64` for a step in a value, which has to reach as far
+/// on a 32-bit target as on a 64-bit one.
+pub(crate) trait SearchInt:
+    Copy
+    + PartialOrd
+    + From<u8>
+    + core::ops::Add<Output = Self>
+    + core::ops::Sub<Output = Self>
+    + core::ops::Div<Output = Self>
+{
+    fn checked_double(self) -> Option<Self>;
+}
+
+impl SearchInt for usize {
+    fn checked_double(self) -> Option<Self> {
+        self.checked_mul(2)
+    }
+}
+
+impl SearchInt for u64 {
+    fn checked_double(self) -> Option<Self> {
+        self.checked_mul(2)
+    }
+}
+
 /// Finds a (hopefully large) integer `n >= 0` such that `f(n)` is true and
 /// `f(n+1)` is false, where `f` is the predicate the caller evaluates for
 /// each probed value. `f(0)` is assumed to be true and is never probed.
@@ -41,41 +67,55 @@ pub(crate) enum SearchStep<T> {
 /// is still interesting.
 ///
 /// Probes 1..=4 linearly, then grows exponentially, then binary-searches
-/// the final gap. Uses `checked_mul` on the exponential probe and
+/// the final gap. Uses a checked doubling on the exponential probe and
 /// `lo + (hi - lo) / 2` on the binary-search midpoint: a predicate that
 /// accepts an unbounded range (e.g. a `lower_integers_together` pass over
 /// full-range `i128` nodes) would otherwise walk the probe off the end of
-/// `usize`.
-pub(crate) struct FindInteger {
-    state: FindIntegerState,
+/// the integer type.
+pub(crate) struct FindInteger<T = usize> {
+    state: FindIntegerState<T>,
 }
 
-enum FindIntegerState {
+enum FindIntegerState<T> {
     /// Probing `1..=4` one at a time.
-    Linear(usize),
+    Linear(T),
     /// `f(lo)` held; probing `hi`, doubling on success.
-    Grow { lo: usize, hi: usize },
+    Grow { lo: T, hi: T },
     /// `f(lo)` held and `f(hi)` failed; probing midpoints.
-    Narrow { lo: usize, hi: usize },
+    Narrow { lo: T, hi: T },
     /// Converged on the answer.
-    Done(usize),
+    Done(T),
 }
 
-impl FindInteger {
+impl FindInteger<usize> {
+    /// A search over counts.
     pub(crate) fn new() -> Self {
+        Self::start()
+    }
+}
+
+impl FindInteger<u64> {
+    /// A search over steps in a value, 64 bits wide on every target.
+    pub(crate) fn wide() -> Self {
+        Self::start()
+    }
+}
+
+impl<T: SearchInt> FindInteger<T> {
+    fn start() -> Self {
         FindInteger {
-            state: FindIntegerState::Linear(1),
+            state: FindIntegerState::Linear(T::from(1)),
         }
     }
 
     /// The next value to evaluate the predicate at, or the converged
     /// answer — the largest probed value for which the predicate held
     /// (`0` if the very first probe failed).
-    pub(crate) fn step(&self) -> SearchStep<usize> {
+    pub(crate) fn step(&self) -> SearchStep<T> {
         match self.state {
             FindIntegerState::Linear(i) => SearchStep::Probe(i),
             FindIntegerState::Grow { hi, .. } => SearchStep::Probe(hi),
-            FindIntegerState::Narrow { lo, hi } => SearchStep::Probe(lo + (hi - lo) / 2),
+            FindIntegerState::Narrow { lo, hi } => SearchStep::Probe(Self::midpoint(lo, hi)),
             FindIntegerState::Done(v) => SearchStep::Done(v),
         }
     }
@@ -83,7 +123,7 @@ impl FindInteger {
     /// The next value to evaluate the predicate at, or `None` once the
     /// search has converged. For callers that only need the search's side
     /// effects; use [`Self::step`] to also obtain the converged answer.
-    pub(crate) fn probe(&self) -> Option<usize> {
+    pub(crate) fn probe(&self) -> Option<T> {
         match self.step() {
             SearchStep::Probe(v) => Some(v),
             SearchStep::Done(_) => None,
@@ -94,16 +134,21 @@ impl FindInteger {
     /// [`Self::probe`].
     pub(crate) fn record(&mut self, ok: bool) {
         self.state = match self.state {
-            FindIntegerState::Linear(i) if !ok => FindIntegerState::Done(i - 1),
-            FindIntegerState::Linear(i) if i < 4 => FindIntegerState::Linear(i + 1),
-            FindIntegerState::Linear(_) => FindIntegerState::Grow { lo: 4, hi: 5 },
-            FindIntegerState::Grow { hi, .. } if ok => match hi.checked_mul(2) {
+            FindIntegerState::Linear(i) if !ok => FindIntegerState::Done(i - T::from(1)),
+            FindIntegerState::Linear(i) if i < T::from(4) => {
+                FindIntegerState::Linear(i + T::from(1))
+            }
+            FindIntegerState::Linear(_) => FindIntegerState::Grow {
+                lo: T::from(4),
+                hi: T::from(5),
+            },
+            FindIntegerState::Grow { hi, .. } if ok => match hi.checked_double() {
                 Some(next) => FindIntegerState::Grow { lo: hi, hi: next },
                 None => FindIntegerState::Done(hi),
             },
             FindIntegerState::Grow { lo, hi } => Self::narrow_or_done(lo, hi),
             FindIntegerState::Narrow { lo, hi } => {
-                let mid = lo + (hi - lo) / 2;
+                let mid = Self::midpoint(lo, hi);
                 if ok {
                     Self::narrow_or_done(mid, hi)
                 } else {
@@ -114,8 +159,12 @@ impl FindInteger {
         };
     }
 
-    fn narrow_or_done(lo: usize, hi: usize) -> FindIntegerState {
-        if lo + 1 < hi {
+    fn midpoint(lo: T, hi: T) -> T {
+        lo + (hi - lo) / T::from(2)
+    }
+
+    fn narrow_or_done(lo: T, hi: T) -> FindIntegerState<T> {
+        if lo + T::from(1) < hi {
             FindIntegerState::Narrow { lo, hi }
         } else {
             FindIntegerState::Done(lo)

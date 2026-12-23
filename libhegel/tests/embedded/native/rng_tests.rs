@@ -23,12 +23,12 @@ fn seeded_different_seeds_differ() {
 }
 
 #[test]
-fn prng_methods_match_inner_small_rng() {
+fn prng_methods_match_inner_generator() {
     use rand::SeedableRng;
-    use rand::rngs::SmallRng;
+    use rand::rngs::Xoshiro256PlusPlus;
 
     let mut engine = EngineRng::seeded(99);
-    let mut inner = SmallRng::seed_from_u64(99);
+    let mut inner = Xoshiro256PlusPlus::seed_from_u64(99);
 
     assert_eq!(engine.next_u32(), inner.next_u32());
     assert_eq!(engine.next_u64(), inner.next_u64());
@@ -200,11 +200,11 @@ fn urandom_spawn_is_another_urandom_reader() {
     let _ = child.next_u64();
 }
 
-/// Pins literal values of the seeded stream so a silent stream change on a
-/// `rand` upgrade (SmallRng's algorithm is not stable across releases) is
-/// caught here rather than quietly breaking every stored seed. If this test
-/// fails after a deliberate `rand` bump, update the values and call out the
-/// broken seed reproducibility in the changelog.
+/// Pins literal values of the seeded stream, which are the same on every
+/// target, so a silent stream change on a `rand` upgrade is caught here
+/// rather than quietly breaking every stored seed. If this test fails after
+/// a deliberate `rand` bump, update the values and call out the broken seed
+/// reproducibility in the changelog.
 #[test]
 fn seeded_stream_is_pinned() {
     let mut rng = EngineRng::seeded(42);

@@ -275,20 +275,13 @@ fn display_matches_value() {
 
 #[test]
 fn values_of_at_most_two_words_are_inline() {
-    for v in [
-        0,
-        1,
-        -1,
-        i64::MAX as i128,
-        i64::MIN as i128,
-        i128::MAX,
-        i128::MIN,
-    ] {
+    for v in [0, 1, -1, i64::MAX as i128, i64::MIN as i128] {
         assert!(i(v).is_inline(), "{v}");
     }
-    assert!(BigInt::from(u128::MAX).is_inline());
-    assert!((-BigInt::from(u128::MAX)).is_inline());
-    let beyond = BigInt::from(u128::MAX) + i(1);
+    let two_words = BigInt::from(u128::MAX >> (128 - 2 * dashu_int::Word::BITS));
+    assert!(two_words.is_inline());
+    assert!((-&two_words).is_inline());
+    let beyond = two_words + i(1);
     assert!(!beyond.is_inline());
     assert!(!(-&beyond).is_inline());
     assert!(!(&beyond * i(1)).is_inline());
