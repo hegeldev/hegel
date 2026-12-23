@@ -5525,6 +5525,11 @@ pub unsafe extern "C" fn hegel_state_machine_should_check_invariant(
 /// nothing that exists, nothing happens and the call succeeds, so a test
 /// declaring `pause_faults` runs the same outside Antithesis.
 ///
+/// Pauses nest across the process: only the first of several outstanding
+/// pauses runs the program, and faults resume only at the last matching
+/// `hegel_unpause_faults`, so one thread's unpause does not resume faults
+/// under another thread's paused check. A failed pause does not count.
+///
 /// Returns `HEGEL_OK`, `HEGEL_E_INVALID_HANDLE` for a NULL `tc`, or
 /// `HEGEL_E_INVALID_ARG` when the program exists but could not be run or
 /// exited with a non-zero status; `hegel_context_last_error` then names the
@@ -5549,9 +5554,9 @@ pub unsafe extern "C" fn hegel_pause_faults(
 }
 
 /// Resume fault injection paused by `hegel_pause_faults` on this test case,
-/// by running the `ANTITHESIS_FAULT_CONTROL` program with `--unpause`. Like
-/// pausing, does nothing when the variable is unset or names nothing that
-/// exists.
+/// by running the `ANTITHESIS_FAULT_CONTROL` program with `--unpause` once
+/// no other pause in the process is outstanding. Like pausing, does nothing
+/// when the variable is unset or names nothing that exists.
 ///
 /// Returns `HEGEL_OK`, `HEGEL_E_INVALID_HANDLE` for a NULL `tc`, or
 /// `HEGEL_E_INVALID_ARG` when the program exists but could not be run or
