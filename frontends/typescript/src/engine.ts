@@ -409,6 +409,11 @@ export type OutputSink = (line: string) => void;
 
 export interface Engine {
   version(): string;
+  /**
+   * Tell Antithesis that setup is over and wait for the first rollout
+   * (`hegel_antithesis_setup_complete`); outside Antithesis nothing happens.
+   */
+  antithesisSetupComplete(): void;
   /** The IANA release of the time zone database the engine bundles, e.g. `"2026e"`. */
   tzdbVersion(): string;
   /** The engine's canonical text of a date: `2024-03-10`, `+010000-01-01`. */
@@ -530,8 +535,8 @@ export interface Engine {
   /**
    * Pause fault injection on `tc` until the matching {@link unpauseFaults}:
    * inside Antithesis, the fuzzer stops injecting faults for the duration
-   * of a stateful invariant declared with `pauseFaults`; elsewhere nothing
-   * happens.
+   * of a stateful invariant declared with `pauseFaults` or of the callback
+   * of `antithesis.withFaultsPaused`; elsewhere nothing happens.
    */
   pauseFaults(ctx: ContextHandle, tc: TestCaseHandle): void;
   /** Resume fault injection paused by {@link pauseFaults} on `tc`. */

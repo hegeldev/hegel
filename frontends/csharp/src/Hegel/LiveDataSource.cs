@@ -380,14 +380,7 @@ internal sealed class LiveDataSource : IDataSource
         Translate(_lib.PauseFaults(_tc), "pause_faults");
     }
 
-    public void UnpauseFaults()
-    {
-        if (_aborted.Value || _unwinding.Value)
-        {
-            return;
-        }
-        Translate(_lib.UnpauseFaults(_tc), "unpause_faults");
-    }
+    public void UnpauseFaults() => Translate(_lib.UnpauseFaults(_tc), "unpause_faults");
 
     public nint NewCollection(ulong minSize, ulong maxSize)
     {

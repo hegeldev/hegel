@@ -297,26 +297,29 @@ let run_machine
                 ~state_machine
                 ~invariant_index:i
         then (
-          if invariant.pause_faults then Internal.pause_faults tc;
-          match
-            if Internal.should_print tc
-            then
-              Internal.with_block tc ~indent:2 (fun tc ->
-                Internal.state_machine_observe_step
-                  tc
-                  ~name:invariant.name
-                  ~selection:None
-                  (fun tc -> check_invariant i tc)
-                NONTAIL)
-            else check_invariant i tc
-          with
-          | () -> if invariant.pause_faults then Internal.unpause_faults tc
-          | exception e ->
-            if invariant.pause_faults then Internal.unpause_faults tc;
-            Internal.note
-              tc
-              (Printf.sprintf "Invariant %s violated %s." invariant.name (where ()));
-            raise e))
+          let check tc =
+            match
+              if Internal.should_print tc
+              then
+                Internal.with_block tc ~indent:2 (fun tc ->
+                  Internal.state_machine_observe_step
+                    tc
+                    ~name:invariant.name
+                    ~selection:None
+                    (fun tc -> check_invariant i tc)
+                  NONTAIL)
+              else check_invariant i tc
+            with
+            | () -> ()
+            | exception e ->
+              Internal.note
+                tc
+                (Printf.sprintf "Invariant %s violated %s." invariant.name (where ()));
+              raise e
+          in
+          if invariant.pause_faults
+          then Internal.with_faults_paused tc check NONTAIL
+          else check tc NONTAIL))
       0
       invariants NONTAIL
   in

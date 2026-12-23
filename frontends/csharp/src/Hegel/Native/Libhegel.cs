@@ -71,6 +71,8 @@ internal sealed unsafe class Libhegel : ILibhegel
         return Borrowed(v);
     }
 
+    public void AntithesisSetupComplete() => Require(NativeMethods.hegel_antithesis_setup_complete(Ctx), "hegel_antithesis_setup_complete");
+
     private static string Borrowed(HegelString s) =>
         s.Data == null || s.Len == 0 ? "" : Encoding.UTF8.GetString(s.Data, checked((int)s.Len));
 

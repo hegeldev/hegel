@@ -886,9 +886,6 @@ final class LiveDataSource implements DataSource {
 
     @Override
     public void unpauseFaults() {
-        if (aborted[0]) {
-            return;
-        }
         translate(lib.unpauseFaults(tc), "unpause_faults");
     }
 

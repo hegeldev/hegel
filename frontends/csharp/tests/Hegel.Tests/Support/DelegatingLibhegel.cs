@@ -14,6 +14,7 @@ internal class DelegatingLibhegel : ILibhegel
     public virtual string LastErrorMessage() => Inner.LastErrorMessage();
     public virtual void ReleaseThreadContext() => Inner.ReleaseThreadContext();
     public virtual string Version() => Inner.Version();
+    public virtual void AntithesisSetupComplete() => Inner.AntithesisSetupComplete();
     public virtual int SettingsNew(out nint settings) => Inner.SettingsNew(out settings);
     public virtual int SettingsNewForProfile(string name, out nint settings) => Inner.SettingsNewForProfile(name, out settings);
     public virtual int SettingsRegisterProfile(string name, nint settings) => Inner.SettingsRegisterProfile(name, settings);

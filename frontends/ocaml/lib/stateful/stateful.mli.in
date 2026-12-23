@@ -433,11 +433,9 @@ module Invariant : sig PORTABLE
       - [always_check] defaults to [false]. When [true], the invariant is
         checked after every step. Otherwise, it is sampled.
       - [pause_faults] defaults to [false]. When [true], every run of the
-        invariant is bracketed with [Internal.pause_faults] and
-        [Internal.unpause_faults] on the test case (the unpause runs even
-        when the invariant raises), so that inside
-        {{:https://antithesis.com/}Antithesis} fault injection is paused for
-        the duration of the check; elsewhere the flag has no effect.
+        invariant runs with fault injection paused (see
+        {!Hegel.Antithesis.with_faults_paused}); outside
+        {{:https://antithesis.com/}Antithesis} the flag has no effect.
 
       Every invariant is checked on the initial and final states.
 

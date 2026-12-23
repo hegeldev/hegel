@@ -641,11 +641,10 @@ aliases. The public
   handle) decides which invariants run — always for
   `@Invariant(alwaysRun = true)`, sampled otherwise; the initial and final
   checks run every invariant unconditionally. An invariant with
-  `@Invariant(pauseFaults = true)` is bracketed by `hegel_pause_faults` /
-  `hegel_unpause_faults` on the driving handle every time it runs (the
-  unpause in a `finally`, and a no-op once the case is aborted, like
-  `stopSpan`); inside Antithesis the engine runs the fault-control program
-  for each, elsewhere both do nothing:
+  `@Invariant(pauseFaults = true)` runs inside `Antithesis.withFaultsPaused`
+  on the driving handle every time it runs; inside Antithesis the engine runs
+  the fault-control program for the pause and the unpause, elsewhere both do
+  nothing:
   - `maxConcurrency == 1` → the **sequential** driver: everything on the
     calling thread and the root handle as worker 0, one `STATEFUL_RULE` span
     per round (discarded on rejection), each rule's body under a `Step N: rule {`
@@ -695,6 +694,15 @@ aliases. The public
   deterministically (`ConcurrentStatefulDriverTest`); `ConcurrentStatefulTest`
   covers the real engine (parallelism, group exclusion, a found lost-update
   race, pools, blobs).
+- **Antithesis** — `Antithesis.setupComplete()` is
+  `hegel_antithesis_setup_complete` (`Libhegel.antithesisSetupComplete`, void
+  since the engine always reports success). `Antithesis.withFaultsPaused(tc, f)`
+  brackets `f.apply(tc)` with `hegel_pause_faults` / `hegel_unpause_faults`: a
+  failed pause skips `f`, the unpause runs however `f` ends (even once the case
+  is aborted), and `f`'s exception wins with a failed unpause attached as
+  suppressed. A failing fault-control program is `E_INVALID_ARG`, so
+  `InvalidArgument`. `EnvironmentTest` drives the real fault-control path in a
+  child JVM with `ANTITHESIS_FAULT_CONTROL` set to a script that logs its flag.
 - **Derivation** — `dev.hegel.generators.Derive` + `RecordGenerator` build
   generators from records, enums, scalars, and generic
   `List`/`Set`/`Optional`/`Map` by reflection.

@@ -1178,6 +1178,12 @@ public interface Libhegel {
     /** {@code hegel_unpause_faults}: resume fault injection paused by {@link #pauseFaults}. */
     int unpauseFaults(long tc);
 
+    /**
+     * {@code hegel_antithesis_setup_complete}: tell Antithesis that setup is over, then wait for the
+     * first rollout. Does nothing outside Antithesis. The engine always reports success.
+     */
+    void antithesisSetupComplete();
+
     int target(long tc, double value, String label);
 
     /** {@code hegel_event}: record {@code label} for the end-of-run statistics report. */

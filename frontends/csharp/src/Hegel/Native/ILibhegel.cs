@@ -17,6 +17,7 @@ internal interface ILibhegel
     string LastErrorMessage();
     void ReleaseThreadContext();
     string Version();
+    void AntithesisSetupComplete();
 
     int SettingsNew(out nint settings);
     int SettingsNewForProfile(string name, out nint settings);

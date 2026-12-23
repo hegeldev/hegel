@@ -457,31 +457,34 @@ public static class Stateful
                 continue;
             }
             var invariant = invariants[i];
-            var pauseFaults = invariant.GetCustomAttribute<InvariantAttribute>()!.PauseFaults;
-            if (pauseFaults)
+            if (invariant.GetCustomAttribute<InvariantAttribute>()!.PauseFaults)
             {
-                tc.PauseFaults();
+                Antithesis.WithFaultsPaused(tc, tc => CheckInvariant(machine, invariant, tc));
             }
-            var invariantTc = tc.Block(2);
-            Exception? failure = null;
-            try
+            else
             {
-                Invoke(machine, invariant, invariantTc);
+                CheckInvariant(machine, invariant, tc);
             }
-            catch (Exception e)
-            {
-                failure = e;
-                throw;
-            }
-            finally
-            {
-                invariantTc.EndBlock();
-                if (pauseFaults)
-                {
-                    tc.UnpauseFaults();
-                }
-                NoteFailure(tc, $"Invariant {invariant.Name} failed:", failure);
-            }
+        }
+    }
+
+    private static void CheckInvariant(object machine, MethodInfo invariant, TestCase tc)
+    {
+        var invariantTc = tc.Block(2);
+        Exception? failure = null;
+        try
+        {
+            Invoke(machine, invariant, invariantTc);
+        }
+        catch (Exception e)
+        {
+            failure = e;
+            throw;
+        }
+        finally
+        {
+            invariantTc.EndBlock();
+            NoteFailure(tc, $"Invariant {invariant.Name} failed:", failure);
         }
     }
 
