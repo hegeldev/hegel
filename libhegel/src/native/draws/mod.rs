@@ -161,8 +161,7 @@ pub fn generate_float(ntc: &mut NativeTestCase, spec: &FloatSpec) -> Result<f64,
              after exclusive-bound adjustment"
         )));
     }
-    let has_valid = (min_value <= 0.0 && max_value >= 0.0) || max_value >= snm || min_value <= -snm;
-    if !has_valid {
+    if (min_value > 0.0 || max_value < 0.0) && max_value < snm && min_value > -snm {
         return Err(EngineError::InvalidArgument(format!(
             "smallest_nonzero_magnitude ({snm:?}) leaves no value in [{min_value:?}, {max_value:?}]"
         )));
