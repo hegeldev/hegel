@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.10 - 2026-12-23
+
+This release updates the bundled libhegel engine to 0.53.9.
+
+## 0.6.9 - 2026-12-23
+
+This patch lets an interface be the type argument of `gs.record`, as in `gs.record<Person>({ ... })`, which previously failed to typecheck with TS2344 because interfaces have no implicit index signature.
+
 ## 0.6.8 - 2026-12-19
 
 This release updates the bundled libhegel engine to 0.53.8.

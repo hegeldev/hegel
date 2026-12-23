@@ -62,7 +62,7 @@ include(FetchContent)
 FetchContent_Declare(
     hegel
     GIT_REPOSITORY https://github.com/hegeldev/hegel.git
-    GIT_TAG frontends/cpp/0.18.9
+    GIT_TAG frontends/cpp/0.18.10
     SOURCE_SUBDIR frontends/cpp
     GIT_CONFIG lfs.fetchexclude=website
 )
@@ -82,7 +82,7 @@ To fetch a release without git, use its source archive, which holds only the
 library and libhegel. The declaration is otherwise the same:
 
 ```cmake
-set(HEGEL_VERSION 0.18.9)
+set(HEGEL_VERSION 0.18.10)
 FetchContent_Declare(
     hegel
     URL https://github.com/hegeldev/hegel/releases/download/frontends/cpp/${HEGEL_VERSION}/hegel-cpp-${HEGEL_VERSION}.tar.gz
