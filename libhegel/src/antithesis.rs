@@ -340,7 +340,6 @@ fn check_antithesis_output_dir(output_dir: &str) -> Result<(), RunError> {
 /// time and closes) at the start of every rollout. Antithesis sets its
 /// modification time to 0 at boot, so a later one means the setup
 /// complete snapshot has been taken.
-#[cfg(unix)]
 const ROLLOUT_FILE: &str = "/opt/antithesis/rollouts/new";
 
 /// The lifecycle event telling Antithesis that setup is over, so it may
@@ -395,6 +394,49 @@ fn watch_failed(path: &str) -> String {
 #[cfg(unix)]
 fn modified(path: &str) -> Option<i128> {
     crate::sys::fs::modified(path).ok()
+}
+
+#[cfg(not(unix))]
+fn modified(_path: &str) -> Option<i128> {
+    None
+}
+
+/// One state machine's view of the Antithesis rollouts: the modification
+/// time of [`ROLLOUT_FILE`] when it last looked, which Antithesis changes
+/// at the start of every rollout.
+pub(crate) struct NewRollouts {
+    rollout_file: Option<String>,
+    modified: Option<i128>,
+}
+
+impl NewRollouts {
+    /// The rollouts of this process: those [`ROLLOUT_FILE`] reports inside
+    /// Antithesis, none outside it.
+    pub(crate) fn new() -> NewRollouts {
+        NewRollouts::watching(antithesis_env_var_set().then(|| String::from(ROLLOUT_FILE)))
+    }
+
+    /// The rollouts reported by `rollout_file`, or none.
+    pub(crate) fn watching(rollout_file: Option<String>) -> NewRollouts {
+        let modified = rollout_file.as_deref().and_then(modified);
+        NewRollouts {
+            rollout_file,
+            modified,
+        }
+    }
+
+    /// Whether the rollout file's modification time has changed since the
+    /// last call, or since construction: whether a rollout has started
+    /// since then.
+    pub(crate) fn take(&mut self) -> bool {
+        let Some(rollout_file) = &self.rollout_file else {
+            return false;
+        };
+        let modified = modified(rollout_file);
+        let changed = modified != self.modified;
+        self.modified = modified;
+        changed
+    }
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
