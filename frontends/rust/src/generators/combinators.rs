@@ -3,6 +3,7 @@ use super::{
     BoxedPrintableGenerator, Generator, PrintableGenerator, TestCase, combine_labels, integers,
     label_from_name,
 };
+use crate::observability::ObservationJson;
 use crate::pretty::PrettyPrinter;
 use crate::test_case::invalid_argument;
 use std::borrow::Cow;
@@ -95,6 +96,11 @@ pub trait Alternatives<T> {
     fn label(&self) -> u64 {
         label_from_name(std::any::type_name::<Self>())
     }
+    /// `value` as JSON from the first alternative that gives JSON for it
+    /// (see [`Generator::observation_json`]). Defaults to `None`.
+    fn observation_json(&self, _value: &T) -> Option<ObservationJson> {
+        None
+    }
 }
 
 /// An [`Alternatives`] whose components are all [`PrintableGenerator`]s,
@@ -126,6 +132,10 @@ impl<'a, T, A: Alternatives<T>> Generator<T> for OneOfGenerator<'a, T, A> {
             self.alternatives.draw_at(tc, index)
         })
     }
+
+    fn observation_json(&self, value: &T) -> Option<ObservationJson> {
+        self.alternatives.observation_json(value)
+    }
 }
 
 impl<'a, T, A: PrintableAlternatives<T>> PrintableGenerator<T> for OneOfGenerator<'a, T, A> {
@@ -142,6 +152,10 @@ impl<T, B: Generator<T>> Alternatives<T> for Vec<B> {
     }
     fn draw_at(&self, tc: &TestCase, index: usize) -> T {
         tc.draw_silent(&self[index])
+    }
+    fn observation_json(&self, value: &T) -> Option<ObservationJson> {
+        self.iter()
+            .find_map(|alternative| alternative.observation_json(value))
     }
     fn label(&self) -> u64 {
         combine_labels(&self.iter().map(Generator::label).collect::<Vec<_>>())
@@ -168,6 +182,9 @@ impl<T, G: Generator<T>> Alternatives<T> for OneOfLast<G> {
     fn draw_at(&self, tc: &TestCase, _index: usize) -> T {
         tc.draw_silent(&self.0)
     }
+    fn observation_json(&self, value: &T) -> Option<ObservationJson> {
+        self.0.observation_json(value)
+    }
     fn label(&self) -> u64 {
         combine_labels(&[self.0.label()])
     }
@@ -192,6 +209,11 @@ impl<T, G: Generator<T>, R: Alternatives<T>> Alternatives<T> for OneOfCons<G, R>
     }
     fn label(&self) -> u64 {
         combine_labels(&[self.0.label(), self.1.label()])
+    }
+    fn observation_json(&self, value: &T) -> Option<ObservationJson> {
+        self.0
+            .observation_json(value)
+            .or_else(|| self.1.observation_json(value))
     }
 }
 
@@ -316,6 +338,13 @@ where
         self.draw_optional(tc, &mut PrettyPrinter::noop(), |inner, tc, _| {
             tc.draw_silent(inner)
         })
+    }
+
+    fn observation_json(&self, value: &Option<T>) -> Option<ObservationJson> {
+        match value {
+            Some(value) => self.inner.observation_json(value),
+            None => Some(ObservationJson::Null),
+        }
     }
 }
 

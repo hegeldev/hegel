@@ -133,6 +133,38 @@ pub enum NondeterminismStrictness {
     Error,
 }
 
+/// Where a run writes its observability records, for
+/// [`Settings::observability`]: a JSON Lines record of each observed test
+/// case, in `YYYY-MM-DD_testcases.jsonl`, and the run statistics, in
+/// `YYYY-MM-DD_info.jsonl`.
+///
+/// `Option<String>` converts into it: `None` is [`Observability::Disabled`]
+/// and `Some(path)` is [`Observability::Path`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Observability {
+    /// Write records to .hegel/observed under the working directory.
+    Default,
+    /// Write no records. This is the default.
+    Disabled,
+    /// Write records to this directory, created if it does not exist.
+    ///
+    /// The path is always a directory, even when it spells one of the
+    /// `HEGEL_OBSERVABILITY` keywords: `Path("true")` writes to `./true`,
+    /// and `Path("")` writes to the working directory. Such paths read back
+    /// with a `./` prefix, so `Path("true")` becomes `Path("./true")`.
+    Path(String),
+}
+
+impl From<Option<String>> for Observability {
+    fn from(observability: Option<String>) -> Self {
+        match observability {
+            None => Observability::Disabled,
+            Some(path) => Observability::Path(path),
+        }
+    }
+}
+
 /// Configuration for a Hegel test run.
 ///
 /// Use builder methods to customize, then pass to [`Hegel::settings`] or
@@ -167,6 +199,8 @@ pub struct Settings {
     pub(crate) unbounded_choices: bool,
     pub(crate) suppress_health_check: Vec<HealthCheck>,
     pub(crate) phases: Vec<Phase>,
+    pub(crate) observability_phases: Vec<Phase>,
+    pub(crate) observability: Observability,
     pub(crate) report_multiple_failures: bool,
     pub(crate) stop_on_first_failure: bool,
     pub(crate) show_statistics: bool,
@@ -410,6 +444,61 @@ impl Settings {
     /// ```
     pub fn phases(mut self, phases: impl IntoIterator<Item = Phase>) -> Self {
         self.phases = phases.into_iter().collect();
+        self
+    }
+
+    /// Set which test lifecycle phases' test cases are recorded for
+    /// observability.
+    ///
+    /// Defaults to `[Phase::Generate, Phase::Target]`. This only chooses which
+    /// cases are recorded: a phase must also be enabled in [`Settings::phases`]
+    /// to produce any cases, and nothing is recorded unless
+    /// [`Settings::observability`] is on. [`Phase::Explicit`] has no effect here.
+    ///
+    /// A reproduced final failure is always recorded, as a separate case with
+    /// no phase, whatever this setting says. Other replays and
+    /// [`reproduce_failure`](Hegel::reproduce_failure) runs are never recorded.
+    ///
+    /// The `HEGEL_OBSERVABILITY_PHASES` environment variable sets the default
+    /// as comma-separated phase names, like `HEGEL_PHASES`. A value set here
+    /// takes precedence over it.
+    ///
+    /// Example: also record the shrinker's attempts:
+    ///
+    /// ```no_run
+    /// use hegel::{Observability, Phase, Settings};
+    ///
+    /// let s = Settings::new()
+    ///     .observability(Observability::Default)
+    ///     .observability_phases([Phase::Generate, Phase::Target, Phase::Shrink]);
+    /// ```
+    pub fn observability_phases(mut self, phases: impl IntoIterator<Item = Phase>) -> Self {
+        self.observability_phases = phases.into_iter().collect();
+        self
+    }
+
+    /// Set where observability records are written: an [`Observability`], or
+    /// an `Option<String>` that is the directory, or `None` to write none.
+    /// Defaults to [`Observability::Disabled`].
+    ///
+    /// Which test cases are recorded is set by
+    /// [`Settings::observability_phases`].
+    ///
+    /// ```no_run
+    /// use hegel::{Observability, Settings};
+    ///
+    /// let default = Settings::new().observability(Observability::Default);
+    /// let here = Settings::new().observability(Some("target/hegel-observed".to_string()));
+    /// let off = Settings::new().observability(None);
+    /// ```
+    ///
+    /// The `HEGEL_OBSERVABILITY` environment variable, when set and non-empty,
+    /// changes the value a `Settings` starts from: `default`, `true` or `1` is
+    /// [`Observability::Default`], `disabled`, `false` or `0` is
+    /// [`Observability::Disabled`], and any other value is used as the
+    /// directory. A value set here takes precedence over it.
+    pub fn observability(mut self, observability: impl Into<Observability>) -> Self {
+        self.observability = observability.into();
         self
     }
 
@@ -743,6 +832,7 @@ where
     /// `Cannot have max_value < min_value`. A bug that Hegel detects in
     /// itself panics with a message starting `Internal error in hegel`.
     pub fn run(self) {
+        crate::observability::imported_at();
         let mut settings = self.settings;
         if self.single_test_case {
             settings = settings.for_single_test_case();

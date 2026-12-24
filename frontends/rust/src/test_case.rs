@@ -5,12 +5,14 @@ use crate::control::{
 use crate::ffi::CTestCase;
 use crate::ffi::sys as hegel_c;
 use crate::generators::{Generator, PrintableGenerator};
+use crate::observability::{Observation, ObservationJson};
 use crate::pretty::{PrettyPrinter, tolerate};
 use parking_lot::Mutex;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::panic::{AssertUnwindSafe, Location, catch_unwind, resume_unwind};
 use std::sync::Arc;
+use std::time::Instant;
 
 #[diagnostic::on_unimplemented(
     message = "The first parameter in a #[composite] generator must have type TestCase.",
@@ -84,7 +86,7 @@ pub(crate) fn raise_for_rc(rc: hegel_c::hegel_result_t) -> ! {
     use hegel_c::hegel_result_t::*;
     match rc {
         HEGEL_E_STOP_TEST => raise_control(StopTest),
-        HEGEL_E_ASSUME => raise_control(AssumeFailed),
+        HEGEL_E_ASSUME => raise_control(AssumeFailed { location: None }),
         HEGEL_E_RETRY => raise_control(LeafBudgetExceeded),
         HEGEL_E_INVALID_ARG => invalid_argument!("{}", crate::ffi::last_error_string()),
         HEGEL_E_ALREADY_COMPLETE => panic!(
@@ -107,6 +109,62 @@ pub(crate) struct TestCaseGlobalData {
     /// [`TestCase::record_named_draw`] (display-name allocation + `Debug`
     /// rendering of the value) is skipped entirely.
     emit: bool,
+    /// The case's observability data when the engine records it
+    /// ([`CTestCase::wants_observation`]), shared by every handle onto the
+    /// case and sent by the lifecycle before the case completes.
+    observation: Option<Arc<Mutex<Observation>>>,
+}
+
+/// Adds the time since `started` to a draw's timing entry when dropped, so
+/// a draw that unwinds still counts the time it spent. Inside a stateful
+/// step the time also counts as the step's drawing time, and a rule's draws
+/// are timed under the rule's key instead of their own.
+struct DrawTimer<'a> {
+    observation: &'a Mutex<Observation>,
+    key: &'a str,
+    step: Option<&'a StepTiming>,
+    started: Instant,
+}
+
+impl Drop for DrawTimer<'_> {
+    fn drop(&mut self) {
+        let seconds = self.started.elapsed().as_secs_f64();
+        let key = match self.step {
+            Some(step) => {
+                *step.draw_seconds.lock() += seconds;
+                step.rule_key.as_deref().unwrap_or(self.key)
+            }
+            None => self.key,
+        };
+        self.observation.lock().add_time(key, seconds);
+    }
+}
+
+/// The observed stateful step (a rule or an invariant) a [`TestCase`] runs,
+/// shared by the step's handle and every handle made from it.
+pub(crate) struct StepTiming {
+    /// `generate:rule:<name>` for a rule, under which its draws are timed.
+    rule_key: Option<String>,
+    /// Time the step has spent drawing, which its execution time leaves out.
+    draw_seconds: Mutex<f64>,
+}
+
+/// Adds an observed step's time, less its drawing time, to its
+/// `execute:<kind>:<name>` timing entry when dropped. Returned by
+/// [`TestCase::step_child`].
+pub(crate) struct StepTimer {
+    observation: Arc<Mutex<Observation>>,
+    key: String,
+    step: Arc<StepTiming>,
+    started: Instant,
+}
+
+impl Drop for StepTimer {
+    fn drop(&mut self) {
+        let elapsed = self.started.elapsed().as_secs_f64();
+        let seconds = (elapsed - *self.step.draw_seconds.lock()).max(0.0);
+        self.observation.lock().add_time(&self.key, seconds);
+    }
 }
 
 /// The width drawn-value documents are laid out to.
@@ -267,6 +325,9 @@ pub struct TestCase {
     /// for every [`child`](TestCase::child), which opens a new scope: a
     /// stateful rule's names are scoped to that one invocation.
     draw_state: Arc<Mutex<DrawState>>,
+    /// The observed stateful step this instance runs, if any: shared with
+    /// its clones and children, which run as part of the same step.
+    step: Option<Arc<StepTiming>>,
 }
 
 impl Clone for TestCase {
@@ -277,6 +338,7 @@ impl Clone for TestCase {
             handle: RefCell::new(Arc::new(self.handle.borrow().clone_handle())),
             printer: RefCell::new(None),
             draw_state: Arc::clone(&self.draw_state),
+            step: self.step.clone(),
         }
     }
 }
@@ -380,10 +442,15 @@ impl TestCase {
     /// case prints ([`CTestCase::wants_output`]), read once by the lifecycle
     /// (`run_lifecycle::run_test_case`): drawn values and notes are printed
     /// into the case's document only when it is true, and the engine prints
-    /// the document wherever the run's output goes.
-    pub(crate) fn new(handle: Arc<CTestCase>, emit: bool) -> Self {
+    /// the document wherever the run's output goes. `observation` collects
+    /// the case's observability data when the engine records it.
+    pub(crate) fn new(
+        handle: Arc<CTestCase>,
+        emit: bool,
+        observation: Option<Arc<Mutex<Observation>>>,
+    ) -> Self {
         TestCase {
-            global: Arc::new(TestCaseGlobalData { emit }),
+            global: Arc::new(TestCaseGlobalData { emit, observation }),
             local: RefCell::new(TestCaseLocalData {
                 span_depth: 0,
                 printing_depth: 0,
@@ -391,6 +458,7 @@ impl TestCase {
             handle: RefCell::new(handle),
             printer: RefCell::new(None),
             draw_state: Arc::new(Mutex::new(DrawState::default())),
+            step: None,
         }
     }
 
@@ -479,22 +547,61 @@ impl TestCase {
             local.span_depth > 0 || local.printing_depth > 0
         };
         if mid_draw {
-            return self.draw_silent(generator);
+            return self.draw_unobserved(generator);
         }
         let Some(display_name) = self.allocate_display_name(name, repeatable) else {
-            return self.draw_silent(generator);
+            return self.draw_unobserved(generator);
         };
         let _printing = PrintingDrawScope::new(self);
         self.with_printer(|printer| {
             let mut speculation = printer.speculate();
             let printer = speculation.printer();
             printer.text(&format!("let {display_name} = "));
-            let value = self.draw_and_print(&generator, printer);
+            let value = match &self.global.observation {
+                None => self.draw_and_print(&generator, printer),
+                Some(observation) => {
+                    self.observed_draw(&generator, printer, observation, &display_name)
+                }
+            };
             printer.text(";");
             printer.hard_break();
             speculation.commit();
             value
         })
+    }
+
+    /// [`draw_and_print`](Self::draw_and_print) for an observed case: times
+    /// the draw and records the value as the draw's argument, as its
+    /// generator's JSON or, when the generator gives none, as the
+    /// representation it printed inside a region of its own.
+    fn observed_draw<T>(
+        &self,
+        generator: impl PrintableGenerator<T>,
+        printer: &mut PrettyPrinter,
+        observation: &Mutex<Observation>,
+        name: &str,
+    ) -> T {
+        let key = observation.lock().argument_key(name);
+        let timer = DrawTimer {
+            observation,
+            key: &key,
+            step: self.step.as_deref(),
+            started: Instant::now(),
+        };
+        let mut region = printer.speculate();
+        let value = self.draw_and_print(&generator, region.printer());
+        drop(timer);
+        let representation = generator.observation_json(&value).or_else(|| {
+            region
+                .printer()
+                .speculative_value()
+                .map(ObservationJson::String)
+        });
+        region.commit();
+        if let Some(representation) = representation {
+            observation.lock().record(&key, representation);
+        }
+        value
     }
 
     /// Draw a value from a generator without recording it in the output.
@@ -509,7 +616,49 @@ impl TestCase {
     /// (or [`draw_and_print`](Self::draw_and_print)) rather than calling
     /// their `do_draw` directly: that is what groups each component's
     /// choices for the shrinker.
+    ///
+    /// An observed test case records a silent draw made directly by the
+    /// test, not by a generator, as an argument named `draw_silent`, when
+    /// its generator gives the value as
+    /// [JSON](crate::generators::Generator::observation_json).
     pub fn draw_silent<T>(&self, generator: impl Generator<T>) -> T {
+        if let Some(observation) = &self.global.observation {
+            let top_level = {
+                let local = self.local.borrow();
+                local.span_depth == 0 && local.printing_depth == 0
+            };
+            if top_level {
+                return self.observed_silent_draw(generator, observation);
+            }
+        }
+        self.draw_unobserved(generator)
+    }
+
+    /// [`draw_silent`](Self::draw_silent) for a top-level draw of an
+    /// observed case: times the draw and records its JSON, if any.
+    fn observed_silent_draw<T>(
+        &self,
+        generator: impl Generator<T>,
+        observation: &Mutex<Observation>,
+    ) -> T {
+        let key = observation.lock().argument_key("draw_silent");
+        let timer = DrawTimer {
+            observation,
+            key: &key,
+            step: self.step.as_deref(),
+            started: Instant::now(),
+        };
+        let value = self.draw_unobserved(&generator);
+        drop(timer);
+        if let Some(json) = generator.observation_json(&value) {
+            observation.lock().record(&key, json);
+        }
+        value
+    }
+
+    /// Draw from `generator` inside a span labelled with its label, printing
+    /// nothing and recording nothing for observability.
+    fn draw_unobserved<T>(&self, generator: impl Generator<T>) -> T {
         self.start_span(generator.label());
         let value = generator.do_draw(self);
         self.stop_span(false);
@@ -556,9 +705,18 @@ impl TestCase {
     ///     tc.assume(age >= 18);
     /// }
     /// ```
+    #[track_caller]
     pub fn assume(&self, condition: bool) {
+        let location = Location::caller();
+        if let Some(observation) = &self.global.observation {
+            observation
+                .lock()
+                .record_predicate("assume", location, condition);
+        }
         if !condition {
-            self.reject();
+            raise_control(AssumeFailed {
+                location: Some(location),
+            });
         }
     }
 
@@ -582,8 +740,25 @@ impl TestCase {
     ///     let _ = positive;
     /// }
     /// ```
+    #[track_caller]
     pub fn reject(&self) -> ! {
-        raise_control(AssumeFailed);
+        let location = Location::caller();
+        if let Some(observation) = &self.global.observation {
+            observation
+                .lock()
+                .record_predicate("reject", location, false);
+        }
+        raise_control(AssumeFailed {
+            location: Some(location),
+        });
+    }
+
+    /// Reject the current test input on Hegel's own behalf, as when a
+    /// filter runs out of attempts: unlike [`reject`](Self::reject), this
+    /// is not an assumption of the test's, so observability counts no
+    /// predicate for it.
+    pub(crate) fn reject_internal(&self) -> ! {
+        raise_control(AssumeFailed { location: None });
     }
 
     /// Note a message which will be displayed with the reported failing test case.
@@ -833,7 +1008,42 @@ impl TestCase {
             handle: RefCell::new(Arc::new(block)),
             printer: RefCell::new(None),
             draw_state: Arc::new(Mutex::new(DrawState::default())),
+            step: self.step.clone(),
         }
+    }
+
+    /// A [`child`](Self::child) indented two columns to run one stateful
+    /// step, `kind` `"rule"` or `"invariant"`. When the case is observed it
+    /// also returns a guard timing the step until it is dropped, and a
+    /// rule's `selection_seconds`, the time spent choosing it, is added to
+    /// `generate:rule:<name>`, where its draws are timed too.
+    pub(crate) fn step_child(
+        &self,
+        kind: &str,
+        name: &str,
+        selection_seconds: Option<f64>,
+    ) -> (TestCase, Option<StepTimer>) {
+        let mut child = self.child(2);
+        let Some(observation) = &self.global.observation else {
+            return (child, None);
+        };
+        let rule_key = selection_seconds.map(|seconds| {
+            let key = format!("generate:rule:{name}");
+            observation.lock().add_time(&key, seconds);
+            key
+        });
+        let step = Arc::new(StepTiming {
+            rule_key,
+            draw_seconds: Mutex::new(0.0),
+        });
+        child.step = Some(Arc::clone(&step));
+        let timer = StepTimer {
+            observation: Arc::clone(observation),
+            key: format!("execute:{kind}:{name}"),
+            step,
+            started: Instant::now(),
+        };
+        (child, Some(timer))
     }
 
     /// Switch this instance onto a block handle nested `indent` columns in

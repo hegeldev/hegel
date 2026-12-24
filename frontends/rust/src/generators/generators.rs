@@ -1,4 +1,5 @@
 use super::{combine_labels, label_from_name};
+use crate::observability::ObservationJson;
 use crate::pretty::PrettyPrinter;
 use crate::test_case::{TestCase, invalid_argument};
 use std::fmt::Debug;
@@ -61,8 +62,20 @@ pub trait Generator<T> {
             }
             tc.stop_span(true);
         }
-        tc.assume(false);
-        unreachable!()
+        tc.reject_internal()
+    }
+
+    /// `value` as JSON, for the arguments of an observed test case, or `None`
+    /// to report it by its printed representation.
+    ///
+    /// The JSON must depend only on `value`, not on how this generator drew
+    /// it: a [`one_of`](super::one_of) asks each of its alternatives in turn
+    /// for its JSON, whichever drew the value. The default is `None`.
+    /// Collection generators give JSON only when their elements' generators
+    /// do, and [`map`](Self::map) and [`flat_map`](Self::flat_map) give
+    /// none, since the mapped value is a new value.
+    fn observation_json(&self, _value: &T) -> Option<ObservationJson> {
+        None
     }
 
     /// The label identifying this generator to the engine.
@@ -363,8 +376,7 @@ pub trait PrintableGenerator<T>: Generator<T> {
             speculation.abort();
             tc.stop_span(true);
         }
-        tc.assume(false);
-        unreachable!()
+        tc.reject_internal()
     }
 
     /// Convert this generator into a type-erased boxed printable generator,
@@ -408,6 +420,39 @@ pub(crate) fn draw_filtered_and_print_value<T: Debug>(
     value
 }
 
+/// The JSON array of `items`, when `elements` gives JSON for every one of
+/// them.
+pub(crate) fn array_json<'a, T: 'a>(
+    elements: &(impl Generator<T> + ?Sized),
+    items: impl IntoIterator<Item = &'a T>,
+) -> Option<ObservationJson> {
+    items
+        .into_iter()
+        .map(|item| elements.observation_json(item))
+        .collect::<Option<Vec<_>>>()
+        .map(ObservationJson::Array)
+}
+
+/// The JSON object of `entries`, when `keys` and `values` give JSON for
+/// every one of them. A key that is not a JSON string is keyed by its JSON
+/// text.
+pub(crate) fn object_json<'a, K: 'a, V: 'a>(
+    keys: &(impl Generator<K> + ?Sized),
+    values: &(impl Generator<V> + ?Sized),
+    entries: impl IntoIterator<Item = (&'a K, &'a V)>,
+) -> Option<ObservationJson> {
+    entries
+        .into_iter()
+        .map(|(key, value)| {
+            Some((
+                keys.observation_json(key)?.into_key(),
+                values.observation_json(value)?,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(ObservationJson::Object)
+}
+
 /// Result of [`Generator::print_with`].
 pub struct PrintedWith<G, F> {
     source: G,
@@ -421,6 +466,10 @@ where
 {
     fn label(&self) -> u64 {
         self.source.label()
+    }
+
+    fn observation_json(&self, value: &T) -> Option<ObservationJson> {
+        self.source.observation_json(value)
     }
 
     fn do_draw(&self, tc: &TestCase) -> T {
@@ -469,6 +518,10 @@ where
         self.source.label()
     }
 
+    fn observation_json(&self, value: &T) -> Option<ObservationJson> {
+        self.source.observation_json(value)
+    }
+
     fn do_draw(&self, tc: &TestCase) -> T {
         self.source.do_draw(tc)
     }
@@ -500,6 +553,10 @@ where
 impl<T, G: Generator<T> + ?Sized> Generator<T> for &G {
     fn label(&self) -> u64 {
         (*self).label()
+    }
+
+    fn observation_json(&self, value: &T) -> Option<ObservationJson> {
+        (*self).observation_json(value)
     }
 
     fn do_draw(&self, tc: &TestCase) -> T {
@@ -713,6 +770,10 @@ where
         self.source.do_draw_filtered(tc, &self.predicate)
     }
 
+    fn observation_json(&self, value: &T) -> Option<ObservationJson> {
+        self.source.observation_json(value)
+    }
+
     /// A filter of a filter is one filtered draw of the source with both
     /// predicates, so the chain costs one round of attempts and a source
     /// that runs its own attempts sees every predicate at once.
@@ -762,6 +823,10 @@ impl<T> Clone for BoxedGenerator<'_, T> {
 impl<T> Generator<T> for BoxedGenerator<'_, T> {
     fn label(&self) -> u64 {
         self.inner.label()
+    }
+
+    fn observation_json(&self, value: &T) -> Option<ObservationJson> {
+        self.inner.observation_json(value)
     }
 
     fn do_draw(&self, tc: &TestCase) -> T {
@@ -817,6 +882,10 @@ impl<T> Clone for BoxedPrintableGenerator<'_, T> {
 impl<T> Generator<T> for BoxedPrintableGenerator<'_, T> {
     fn label(&self) -> u64 {
         self.inner.label()
+    }
+
+    fn observation_json(&self, value: &T) -> Option<ObservationJson> {
+        self.inner.observation_json(value)
     }
 
     fn do_draw(&self, tc: &TestCase) -> T {

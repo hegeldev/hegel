@@ -1,8 +1,11 @@
 use std::cell::Cell;
 
 /// A rejected assumption (`tc.assume(false)` / `tc.reject()`): discard this
-/// test case as `Invalid` without counting it against the budget.
-pub(crate) struct AssumeFailed;
+/// test case as `Invalid` without counting it against the budget. Holds
+/// where the test asked for the rejection, when it did.
+pub(crate) struct AssumeFailed {
+    pub(crate) location: Option<&'static std::panic::Location<'static>>,
+}
 
 /// The engine ran out of data for this test case: conclude it as `Overrun`.
 pub(crate) struct StopTest;
