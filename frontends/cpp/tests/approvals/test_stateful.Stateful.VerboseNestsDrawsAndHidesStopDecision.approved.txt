@@ -1,13 +1,13 @@
 Starting phase: Generate
 Running test case
 Step 1: step {
-  auto amount_1 = 4;
+  auto amount_1 = 9;
 }
 Step 2: step {
-  auto amount_2 = 9;
+  auto amount_2 = 1;
 }
 Step 3: step {
-  auto amount_3 = 2;
+  auto amount_3 = 7;
 }
 Ending phase: Generate
 

@@ -1,4 +1,3 @@
-use crate::native::HashSet;
 use alloc::format;
 use alloc::string::ToString;
 use alloc::vec;
@@ -110,72 +109,59 @@ fn draw_index(ntc: &mut NativeTestCase, n: usize) -> Result<usize, EngineError> 
 /// enabled for the calling worker until the machine re-randomizes (see
 /// [`P_RERANDOMIZE`]).
 ///
-/// The disabling probability is decided up front so that any subset from
-/// all-enabled down to a single surviving rule per group is reachable
-/// (all-disabled is not: see `at_least_one_of`); rules are then decided
-/// lazily as they are first asked about. Decided flags are re-recorded as
-/// forced draws on later queries, so deleting the original deciding draw
-/// during shrinking just moves the decision to the next query point.
+/// A worker's flags are drawn in one block (see [`Self::new`]): a
+/// disabling probability, then one boolean per rule at that probability,
+/// so that any subset from all-enabled down to a single surviving rule is
+/// reachable. All-disabled is not: a block that disables every rule is
+/// discarded and drawn again, with a fresh probability, until a rule
+/// survives. Whole concurrency groups may well come out disabled for a
+/// worker, which is intended: a round of such a group passes that worker
+/// by, and a group no active worker can run is never chosen
+/// ([`NativeStateMachine::select_group`]).
 struct FeatureFlags {
-    p_disabled: f64,
-    /// Decision per global rule index; `None` until first queried.
-    is_disabled: Vec<Option<bool>>,
-    /// Per concurrency group: the global rule indices still candidates for
-    /// that group's "at least one rule enabled" guarantee. Each starts as
-    /// the group's full membership and is emptied when any member is
-    /// enabled. When a group's set shrinks to a single undecided candidate,
-    /// that rule is forced enabled — disabling every rule of a group would
-    /// leave rounds on that group unable to progress. A rule in several
-    /// groups is a candidate of each, and is forced enabled as soon as it
-    /// is the last candidate of any of them, whichever group's round asks.
-    at_least_one_of: Vec<HashSet<usize>>,
+    /// Decision per global rule index.
+    is_disabled: Vec<bool>,
 }
 
 impl FeatureFlags {
-    fn new(
-        ntc: &mut NativeTestCase,
-        groups: &[Vec<usize>],
-        num_rules: usize,
-    ) -> Result<Self, EngineError> {
-        let raw = ntc.draw_integer(BigInt::from(0), BigInt::from(254))?;
-        Ok(FeatureFlags {
-            p_disabled: raw.to_i128().unwrap() as f64 / 255.0,
-            is_disabled: vec![None; num_rules],
-            at_least_one_of: groups
-                .iter()
-                .map(|members| members.iter().copied().collect())
-                .collect(),
-        })
+    /// Draw a worker's flags: the disabling probability, uniform over
+    /// `{0, 1/255, …, 254/255}`, then every rule's flag at that
+    /// probability, inside one [`draws::LABEL_FEATURE_FLAG`] span. A block
+    /// that disables every rule is marked discarded, so the shrinker
+    /// prefers to delete it, and the draw repeats. Each repetition fails
+    /// with probability about `1 / (num_rules + 1)`, so the loop is short
+    /// in expectation, and a draw past the budget ends it with
+    /// [`EngineError::Overrun`] like any other.
+    fn new(ntc: &mut NativeTestCase, num_rules: usize) -> Result<Self, EngineError> {
+        loop {
+            ntc.start_span(draws::LABEL_FEATURE_FLAG);
+            let flags = Self::draw(ntc, num_rules);
+            let rejected = match &flags {
+                Ok(flags) => flags.is_disabled.iter().all(|&disabled| disabled),
+                Err(_) => false,
+            };
+            ntc.stop_span(rejected);
+            let flags = flags?;
+            if !rejected {
+                return Ok(flags);
+            }
+        }
     }
 
-    /// Decide (or re-record) whether rule `i` is enabled for this worker.
-    /// `memberships[i]` lists the groups the rule belongs to.
-    fn is_enabled(
-        &mut self,
-        ntc: &mut NativeTestCase,
-        memberships: &[Vec<usize>],
-        i: usize,
-    ) -> Result<bool, EngineError> {
-        ntc.start_span(draws::LABEL_FEATURE_FLAG);
-        let last_candidate = memberships[i].iter().any(|&group| {
-            let candidates = &self.at_least_one_of[group];
-            candidates.len() == 1 && candidates.contains(&i)
-        });
-        let forced = if last_candidate {
-            Some(false)
-        } else {
-            self.is_disabled[i]
-        };
-        let is_disabled = ntc.weighted(self.p_disabled, forced)?;
-        self.is_disabled[i] = Some(is_disabled);
-        for &group in &memberships[i] {
-            if !is_disabled {
-                self.at_least_one_of[group].clear();
-            }
-            self.at_least_one_of[group].remove(&i);
+    /// One attempt of [`Self::new`].
+    fn draw(ntc: &mut NativeTestCase, num_rules: usize) -> Result<Self, EngineError> {
+        let raw = ntc.draw_integer(BigInt::from(0), BigInt::from(254))?;
+        let p_disabled = raw.to_i128().unwrap() as f64 / 255.0;
+        let mut is_disabled = Vec::with_capacity(num_rules);
+        for _ in 0..num_rules {
+            is_disabled.push(ntc.weighted(p_disabled, None)?);
         }
-        ntc.stop_span(false);
-        Ok(!is_disabled)
+        Ok(FeatureFlags { is_disabled })
+    }
+
+    /// Whether rule `i` is enabled for this worker.
+    fn is_enabled(&self, i: usize) -> bool {
+        !self.is_disabled[i]
     }
 }
 
@@ -183,11 +169,10 @@ impl FeatureFlags {
 /// refreshed in place at every join point — so `next_rule` only ever reads
 /// state that already exists.
 ///
-/// The flags' disabling probability is drawn from the *starting* handle's
-/// stream (a quiescent moment), so draws on one worker never affect draws
-/// on another; the per-rule enable decisions inside [`FeatureFlags`] and
-/// the per-round continue/stop decisions stay lazy and are drawn from the
-/// querying worker's own stream.
+/// The flags are drawn from the *starting* handle's stream (a quiescent
+/// moment: `start` or a join point), so draws on one worker never affect
+/// draws on another; the per-round continue/stop decisions are drawn from
+/// the querying worker's own stream.
 struct WorkerState {
     /// Swarm feature flags, kept until the machine re-randomizes.
     flags: FeatureFlags,
@@ -239,9 +224,6 @@ pub struct NativeStateMachine {
     /// Per group: the caller-supplied identifier, as first passed to
     /// `add_rule`. `next_group` reports the current group by this id.
     group_ids: Vec<i64>,
-    /// Per rule: the indices (into `groups`) of the groups it belongs to,
-    /// in the order its `add_rule` call listed them.
-    memberships: Vec<Vec<usize>>,
     /// Per rule: its selection weight relative to the other rules of
     /// whichever group is current. Every weight is finite and strictly
     /// positive. See [`Self::select_rule`] for how the weights combine
@@ -304,7 +286,6 @@ impl NativeStateMachine {
         Ok(NativeStateMachine {
             groups: Vec::new(),
             group_ids: Vec::new(),
-            memberships: Vec::new(),
             rule_weights: Vec::new(),
             invariant_always_check: Vec::new(),
             min_concurrency,
@@ -349,7 +330,6 @@ impl NativeStateMachine {
             "Stateful testing: a rule's groups must be distinct"
         );
         let rule = self.rule_weights.len();
-        let mut membership = Vec::with_capacity(groups.len());
         for &id in groups {
             let group = self
                 .group_ids
@@ -361,9 +341,7 @@ impl NativeStateMachine {
                     self.groups.len() - 1
                 });
             self.groups[group].push(rule);
-            membership.push(group);
         }
-        self.memberships.push(membership);
         self.rule_weights.push(weight);
         Ok(())
     }
@@ -388,9 +366,9 @@ impl NativeStateMachine {
     /// creation-time draws, from the calling handle's stream: the
     /// concurrency level (in `[min_concurrency, max_concurrency]`, weighted
     /// toward the maximum — see [`draw_concurrency`]), which workers are
-    /// active, and every worker's swarm disabling probability, so no
-    /// per-worker state is ever pending once rules are requested. Returns
-    /// `max_concurrency`, the number of workers the caller runs.
+    /// active, and every worker's swarm flags ([`FeatureFlags::new`]), so
+    /// no per-worker state is ever pending once rules are requested.
+    /// Returns `max_concurrency`, the number of workers the caller runs.
     ///
     /// Errors with `InvalidArgument` when called twice. At least one rule
     /// must have been declared.
@@ -411,7 +389,7 @@ impl NativeStateMachine {
             .into_iter()
             .map(|active| {
                 Ok(WorkerState {
-                    flags: FeatureFlags::new(ntc, &self.groups, num_rules)?,
+                    flags: FeatureFlags::new(ntc, num_rules)?,
                     active,
                     steps_drawn: 0,
                     steps_rejected: 0,
@@ -438,7 +416,7 @@ impl NativeStateMachine {
         let active = draw_active_workers(ntc, self.concurrency, self.max_concurrency)?;
         let num_rules = self.rule_weights.len();
         for (worker, active) in self.workers.iter_mut().zip(active) {
-            worker.flags = FeatureFlags::new(ntc, &self.groups, num_rules)?;
+            worker.flags = FeatureFlags::new(ntc, num_rules)?;
             worker.active = active;
         }
         ntc.redraw_generation_parameters()?;
@@ -462,9 +440,10 @@ impl NativeStateMachine {
     }
 
     /// Start the next round: draw whether another round should run at all
-    /// and, if so, which concurrency group is current for it. Returns the
-    /// current group's caller-supplied id, or `None` once the test case has
-    /// run enough rounds.
+    /// and, if so, which concurrency group is current for it (one that
+    /// some active worker has an enabled rule in: see
+    /// [`Self::select_group`]). Returns the current group's caller-supplied
+    /// id, or `None` once the test case has run enough rounds.
     ///
     /// Each call first makes a per-round continue decision: a boolean draw
     /// with probability [`P_CONTINUE`] of running another round, recorded
@@ -513,7 +492,7 @@ impl NativeStateMachine {
         let group = if self.groups.len() == 1 {
             0
         } else {
-            draw_index(ntc, self.groups.len())?
+            self.select_group(ntc)?
         };
         for worker in &mut self.workers {
             worker.steps_drawn = 0;
@@ -546,7 +525,8 @@ impl NativeStateMachine {
     /// hand-outs per worker per round are bounded by
     /// [`ATTEMPT_MULTIPLIER`] times [`MAX_ROUND_RULES`].
     ///
-    /// An inactive worker gets `None` without drawing anything.
+    /// An inactive worker, or one whose swarm flags enable no rule of the
+    /// current group, gets `None` without drawing anything.
     ///
     /// Consults only per-worker state (plus the machine's current group), so
     /// draws on one worker never affect draws on another.
@@ -562,7 +542,7 @@ impl NativeStateMachine {
                 "state machine rule requested before the first next_group call".to_string(),
             ));
         }
-        if !self.workers[worker_idx].active {
+        if !self.can_run(worker_idx, self.current_group) {
             return Ok(None);
         }
 
@@ -668,23 +648,43 @@ impl NativeStateMachine {
             })
     }
 
+    /// Whether worker `worker_idx` takes part in a round of `group`: it is
+    /// active and its swarm flags enable at least one of the group's rules.
+    fn can_run(&self, worker_idx: usize, group: usize) -> bool {
+        let worker = &self.workers[worker_idx];
+        worker.active
+            && self.groups[group]
+                .iter()
+                .any(|&rule| worker.flags.is_enabled(rule))
+    }
+
+    /// Select the round's group, uniformly among the groups some active
+    /// worker can run (see [`Self::can_run`]). There is always one: every
+    /// active worker has an enabled rule ([`FeatureFlags::new`]), and
+    /// every rule belongs to a group. The draw is an index in
+    /// `[0, num_groups)` whatever the live groups are, so that enabling a
+    /// rule during shrinking changes which values the draw accepts, not
+    /// its shape.
+    fn select_group(&self, ntc: &mut NativeTestCase) -> Result<usize, EngineError> {
+        let weights: Vec<f64> = (0..self.groups.len())
+            .map(|group| {
+                let live = (0..self.workers.len()).any(|worker| self.can_run(worker, group));
+                if live { 1.0 } else { 0.0 }
+            })
+            .collect();
+        draw_included_index(ntc, &weights)
+    }
+
     /// Select the next rule's global index from the current group's member
-    /// list, weighted by the rules' weights among the rules the
-    /// worker's swarm flags enable.
+    /// list, weighted by the rules' weights among the rules the worker's
+    /// swarm flags enable.
     ///
-    /// Every selection draw is an index in `[0, group_size)` mapped back to
-    /// the global rule index, so each selection is in-group by construction.
-    /// Up to three rejection-sampling tries draw an index with probability
-    /// proportional to the candidate rules' weights and check the drawn
-    /// rule's swarm flag; a rule found disabled drops out of the candidates
-    /// for the remaining tries. The fallback decides the flag of every
-    /// remaining candidate and draws among the enabled ones, again by
-    /// weight, recording the chosen index as a forced draw in the same
-    /// `[0, group_size)` domain as the tries so it shrinks like one.
-    ///
-    /// Rejecting disabled rules and redrawing is what conditions the
-    /// weights on the enabled subset: the realized frequency of a rule is
-    /// its weight over the total weight of the rules its worker has
+    /// The draw is an index in `[0, group_size)` mapped back to the global
+    /// rule index, so each selection is in-group by construction, and its
+    /// weights are the registered ones with the disabled rules' zeroed, so
+    /// each selection is enabled by construction. That is what conditions
+    /// the weights on the enabled subset: the realized frequency of a rule
+    /// is its weight over the total weight of the rules its worker has
     /// enabled, so relative frequencies between two rules shift with which
     /// other rules the swarm disabled. The registered weights are a guide,
     /// not a guarantee.
@@ -695,43 +695,49 @@ impl NativeStateMachine {
         group: usize,
     ) -> Result<i64, EngineError> {
         let members = &self.groups[group];
-        let memberships = &self.memberships;
-        let n = members.len();
-        let flags = &mut self.workers[worker_idx].flags;
-        let mut candidate_weights: Vec<f64> = members
+        let flags = &self.workers[worker_idx].flags;
+        let weights: Vec<f64> = members
             .iter()
-            .map(|&rule| self.rule_weights[rule])
-            .collect();
-
-        for _ in 0..3 {
-            let k = ntc.draw_index_weighted(&candidate_weights)?;
-            if candidate_weights[k] > 0.0 {
-                if flags.is_enabled(ntc, memberships, members[k])? {
-                    return Ok(members[k] as i64);
+            .map(|&rule| {
+                if flags.is_enabled(rule) {
+                    self.rule_weights[rule]
+                } else {
+                    0.0
                 }
-                // exclude rule from later tries
-                candidate_weights[k] = 0.0;
-            }
-        }
-
-        let mut allowed: Vec<usize> = Vec::new();
-        let mut allowed_weights: Vec<f64> = Vec::new();
-        for (k, &rule) in members.iter().enumerate() {
-            if candidate_weights[k] > 0.0 && flags.is_enabled(ntc, memberships, rule)? {
-                allowed.push(k);
-                allowed_weights.push(candidate_weights[k]);
-            }
-        }
-        hegel_internal_assert!(!allowed.is_empty());
-        let j = ntc.draw_index_weighted(&allowed_weights)?;
-        let k = allowed[j];
-        ntc.draw_integer_forced(
-            BigInt::from(0),
-            BigInt::from(n as i64 - 1),
-            BigInt::from(k as i64),
-        )?;
+            })
+            .collect();
+        let k = draw_included_index(ntc, &weights)?;
         Ok(members[k] as i64)
     }
+}
+
+/// Draw an index in `[0, weights.len())` with probability proportional to
+/// `weights`, where a zero weight marks a candidate the draw must not
+/// answer. At least one weight must be positive.
+///
+/// A fresh draw never lands on a zero weight, and a single positive
+/// weight is recorded as a forced draw without consuming entropy. A
+/// replayed draw may land on one, when the prefix was recorded under
+/// other swarm flags (as the shrinker's flag mutations make it); it is
+/// then redrawn among the positive weights and the result re-recorded as
+/// a forced draw in the same `[0, weights.len())` domain, so the recorded
+/// sequence keeps the shape of a fresh one.
+fn draw_included_index(ntc: &mut NativeTestCase, weights: &[f64]) -> Result<usize, EngineError> {
+    let k = ntc.draw_index_weighted(weights)?;
+    if weights[k] > 0.0 {
+        return Ok(k);
+    }
+    let included: Vec<usize> = (0..weights.len()).filter(|&i| weights[i] > 0.0).collect();
+    hegel_internal_assert!(!included.is_empty());
+    let included_weights: Vec<f64> = included.iter().map(|&i| weights[i]).collect();
+    let j = ntc.draw_index_weighted(&included_weights)?;
+    let k = included[j];
+    ntc.draw_integer_forced(
+        BigInt::from(0),
+        BigInt::from(weights.len() as i64 - 1),
+        BigInt::from(k as i64),
+    )?;
+    Ok(k)
 }
 
 #[cfg(test)]
