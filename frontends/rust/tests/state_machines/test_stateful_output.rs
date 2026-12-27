@@ -55,6 +55,10 @@ impl Accumulator {
     #[rule]
     fn add(&mut self, tc: TestCase) {
         let n: i32 = tc.draw(gs::integers::<i32>().min_value(1).max_value(10));
+        self.add_value(n);
+    }
+
+    fn add_value(&mut self, n: i32) {
         self.total += n;
     }
 
@@ -74,6 +78,38 @@ fn snapshot_step_labels_precede_their_rules_draws() {
     Step 1: add {
       let n = 3;
     }
+    Invariant small failed:
+    ");
+}
+
+#[test]
+fn explicit_sequence_reports_the_failing_prefix() {
+    let output = capture_stateful_output(|tc| {
+        hegel::stateful::machine(Accumulator { total: 0 }).run_sequence(
+            tc,
+            [1, 2, -3],
+            Accumulator::add_value,
+        );
+    });
+    insta::assert_snapshot!(output, @"
+    Checking invariants on the initial state.
+    Step 1: 1
+    Step 2: 2
+    Invariant small failed:
+    ");
+}
+
+#[test]
+fn empty_sequence_checks_the_initial_state() {
+    let output = capture_stateful_output(|tc| {
+        hegel::stateful::machine(Accumulator { total: 3 }).run_sequence(
+            tc,
+            [],
+            Accumulator::add_value,
+        );
+    });
+    insta::assert_snapshot!(output, @"
+    Checking invariants on the initial state.
     Invariant small failed:
     ");
 }
