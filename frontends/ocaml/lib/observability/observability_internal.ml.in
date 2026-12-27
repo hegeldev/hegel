@@ -45,6 +45,8 @@ type data =
   { names : (string, int) Hashtbl.t
   ; mutable arguments : (string * Yojson.Safe.t) list
   ; timing : (string, float) Hashtbl.t
+  ; gc_threads : (int, int * float) Hashtbl.t
+  ; mutable gc_time : float
   ; predicates : (string, int * int) Hashtbl.t
   }
 
@@ -55,21 +57,46 @@ type step =
 
 type t =
   { data : data Locked.t
-  ; gc_start_time : float
+  ; test_thread : int
   ; step : step Locked.t option
   }
 
+let enter_thread data =
+  let id = Thread.id (Thread.self ()) in
+  Locked.protect data (fun d ->
+    let depth, started =
+      match Hashtbl.find_opt d.gc_threads id with
+      | None -> 0, Ffi.gc_cumulative_time ~start_case:true ()
+      | Some timer -> timer
+    in
+    Hashtbl.replace d.gc_threads id (depth + 1, started));
+  id
+;;
+
+let leave_thread t id =
+  let current = Thread.id (Thread.self ()) in
+  Locked.protect t.data (fun d ->
+    let depth, started = Hashtbl.find d.gc_threads id in
+    if depth > 1
+    then Hashtbl.replace d.gc_threads id (depth - 1, started)
+    else (
+      Hashtbl.remove d.gc_threads id;
+      if current = id
+      then d.gc_time <- d.gc_time +. (Ffi.gc_cumulative_time () -. started)))
+;;
+
 let create () =
-  { gc_start_time = Ffi.gc_cumulative_time ~start_case:true ()
-  ; data =
-      Locked.create (fun () ->
-        { names = Hashtbl.create 8
-        ; arguments = []
-        ; timing = Hashtbl.create 8
-        ; predicates = Hashtbl.create 4
-        })
-  ; step = None
-  }
+  let data =
+    Locked.create (fun () ->
+      { names = Hashtbl.create 8
+      ; arguments = []
+      ; timing = Hashtbl.create 8
+      ; gc_threads = Hashtbl.create 1
+      ; gc_time = 0.
+      ; predicates = Hashtbl.create 4
+      })
+  in
+  { data; test_thread = enter_thread data; step = None }
 ;;
 
 let record_predicate t location satisfied =
@@ -152,14 +179,14 @@ let argv : [ `String of string ] list =
 ;;
 
 let submit t ctx handle ~rejection =
-  let gc = Ffi.gc_cumulative_time () -. t.gc_start_time in
+  leave_thread t t.test_thread;
   let arguments, metadata =
     Locked.protect t.data (fun d ->
       let timing =
         Hashtbl.fold
           (fun k v acc -> (utf8 k, `Float v) :: acc)
           d.timing
-          [ "overall:gc", `Float gc ]
+          [ "overall:gc", `Float d.gc_time ]
       in
       let predicates =
         Hashtbl.fold

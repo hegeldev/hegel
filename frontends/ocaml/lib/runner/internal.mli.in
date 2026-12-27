@@ -49,6 +49,8 @@ val test_case_observe_draw
 
 val non_gc_time : unit -> float
 
+val state_machine_observe_worker : test_case -> (unit -> 'a) MODE(local) -> 'a
+
 val state_machine_observe_step
   :  test_case
   -> name:string

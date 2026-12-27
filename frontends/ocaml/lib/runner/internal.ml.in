@@ -523,6 +523,14 @@ let test_case_observe_draw
 
 let non_gc_time = Ffi.non_gc_time
 
+let state_machine_observe_worker tc LOCAL(f) =
+  match tc.observation with
+  | None -> f () NONTAIL
+  | Some obs ->
+    let id = Observability_internal.enter_thread obs.data in
+    Fun.protect f ~finally:(fun () -> Observability_internal.leave_thread obs id) NONTAIL
+;;
+
 let state_machine_observe_step tc ~name ~selection LOCAL(f) =
   match tc.observation with
   | None -> f tc NONTAIL
