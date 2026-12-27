@@ -271,11 +271,16 @@ export class EngineDataSource implements DataSource {
 
   newStateMachine(spec: StateMachineSpec): number {
     const machine = this.call(() =>
-      this.lib.newStateMachine(this.ctx, this.tc, 1, 1, spec.stepCount),
+      this.lib.newStateMachine(
+        this.ctx,
+        this.tc,
+        spec.minConcurrency,
+        spec.maxConcurrency,
+        spec.stepCount,
+      ),
     );
     this.family.machines.push(machine);
     this.call(() => {
-      // One concurrency group, so rules never need to be kept apart.
       spec.ruleNames.forEach((name, index) => {
         this.lib.stateMachineAddRule(
           this.ctx,
@@ -283,7 +288,7 @@ export class EngineDataSource implements DataSource {
           machine,
           name,
           spec.ruleWeights[index],
-          [0],
+          spec.ruleGroups[index],
         );
       });
       spec.invariantNames.forEach((name, index) => {
@@ -300,25 +305,21 @@ export class EngineDataSource implements DataSource {
     return this.family.machines.length - 1;
   }
 
-  stateMachineNextRound(machineId: number): boolean {
-    // With a single group and a fixed concurrency level of 1, what it reports
-    // carries no information; only whether the machine has another round to
-    // run matters.
-    return this.call(
-      () =>
-        this.lib.stateMachineNextGroup(this.ctx, this.tc, this.family.machines[machineId]) !== null,
-    );
-  }
-
-  stateMachineNextRule(machineId: number): number | null {
+  stateMachineNextRound(machineId: number): { group: number; concurrency: number } | null {
     return this.call(() =>
-      this.lib.stateMachineNextRule(this.ctx, this.tc, this.family.machines[machineId], 0),
+      this.lib.stateMachineNextGroup(this.ctx, this.tc, this.family.machines[machineId]),
     );
   }
 
-  stateMachineRuleRejected(machineId: number): void {
+  stateMachineNextRule(machineId: number, worker: number): number | null {
+    return this.call(() =>
+      this.lib.stateMachineNextRule(this.ctx, this.tc, this.family.machines[machineId], worker),
+    );
+  }
+
+  stateMachineRuleRejected(machineId: number, worker: number): void {
     this.call(() =>
-      this.lib.stateMachineRuleRejected(this.ctx, this.tc, this.family.machines[machineId], 0),
+      this.lib.stateMachineRuleRejected(this.ctx, this.tc, this.family.machines[machineId], worker),
     );
   }
 
@@ -520,7 +521,7 @@ function safeString(value: unknown): string {
 }
 
 /** A thrown value as its error type and message: `TypeError: x is not a function`. */
-function describeThrown(error: unknown): string {
+export function describeThrown(error: unknown): string {
   if (!(error instanceof Error)) {
     return `Thrown: ${typeof error === "string" ? JSON.stringify(error) : safeString(error)}`;
   }

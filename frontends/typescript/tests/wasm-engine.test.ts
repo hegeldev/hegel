@@ -537,6 +537,13 @@ describe("WasmEngine pinned raw ABI", () => {
 
   it("drives pools and state machines like the native adapter", () => {
     const wasm = wasmFixture().engine;
+    active(wasm, (ctx, tc) => {
+      for (const max of [2 ** 31, 2 ** 32]) {
+        expect(() => wasm.newStateMachine(ctx, tc, 1, max, 5)).toThrow(
+          /too many state machine workers/,
+        );
+      }
+    });
     const native = Libhegel.load(testLibPath());
     const drive = (engine: Engine) =>
       active(engine, (ctx, tc) => {
@@ -875,6 +882,44 @@ describe("WasmEngine real run lifecycle", () => {
       const native = createRunner(fakeRuntime(Libhegel.load(testLibPath())));
       expect(() => new native.Hegel(body).reproduceFailure(blob).runSync()).toThrow("bad 50");
     }
+  });
+
+  it("finds a lost update in overlapping rules and replays it on the native engine", async () => {
+    const runtime = browserRuntime(wasmFixture().engine);
+    const lines: string[] = [];
+    runtime.output = (line) => lines.push(line);
+    const runner = createRunner(runtime);
+    const body = async (tc: import("../src/testCase.js").TestCase) => {
+      const state = { value: 0, writes: 0 };
+      await stateful.runAsync(
+        tc,
+        {
+          rules: {
+            async increment(_, s) {
+              const value = s.value;
+              await Promise.resolve();
+              s.value = value + 1;
+              s.writes++;
+            },
+          },
+        },
+        state,
+        { minConcurrency: 2, maxConcurrency: 2, stepCount: 4 },
+      );
+      if (state.writes !== state.value) throw new Error("lost update");
+    };
+    await expect(runner.testAsync(body, { seed: 4242, printBlob: true })).rejects.toThrow(
+      "lost update",
+    );
+    const report = lines.join("\n");
+    expect(report).toContain("Concurrency level: 2");
+    expect(report).toContain("[worker 0 ");
+    expect(report).toContain("[worker 1 ");
+    const blob = JSON.parse(report.match(/\.reproduceFailure\((.*)\)/)![1]);
+    const native = createRunner(fakeRuntime(Libhegel.load(testLibPath())));
+    await expect(new native.Hegel(body).reproduceFailure(blob).run()).rejects.toThrow(
+      "lost update",
+    );
   });
 
   it("prints the same report as the native engine for every kind of output", () => {

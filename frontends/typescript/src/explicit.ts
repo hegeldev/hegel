@@ -86,7 +86,7 @@ export class ExplicitDataSource implements DataSource {
   newStateMachine(): number {
     return unsupported("A state machine");
   }
-  stateMachineNextRound(): boolean {
+  stateMachineNextRound(): never {
     return unsupported("A state machine");
   }
   stateMachineNextRule(): number | null {

@@ -59,11 +59,16 @@
  *
  * # Concurrency
  *
- * Rules always run one at a time. The engine's concurrent state machines
- * (several workers applying rules at once, in concurrency groups) are not
- * supported in JavaScript: the host is single-threaded, so two rules cannot
- * overlap in time, and the Rust, Python, C++, Java and OCaml frontends are
- * where concurrency bugs are hunted.
+ * Rules run one at a time by default. With `{ minConcurrency: 2 }`,
+ * {@link runAsync} runs two workers on the same event loop. Rules can
+ * overlap at an `await`, for example when two clients read the same balance
+ * before either writes an update. Each worker draws from its own clone of
+ * the test case. All workers share the state.
+ *
+ * A step is then a round. The engine chooses a group and which workers
+ * run rules in it. A worker can run zero or more rules, so a rule should
+ * never wait for another rule to start. All workers finish before the
+ * invariants run or a failure is reported.
  *
  * Every invariant is checked on the initial and final state. Hegel samples
  * invariants at intermediate steps. Mark an invariant
@@ -80,9 +85,10 @@
  *
  * # Assumptions in rules
  *
- * A rule may reject the current step with {@link TestCase.assume}: the step
- * is dropped (it does not count toward the step budget) and the machine
- * carries on with another rule. Rejection is not transactional — anything the
+ * A rule may reject its current attempt with {@link TestCase.assume}.
+ * With one active worker the step does not count toward the step budget.
+ * With several active workers only the rejecting worker retries its slot.
+ * Rejection is not transactional — anything the
  * rule did before the assumption failed has already happened — so place
  * assumptions at the start of the rule, before mutating the state or the
  * system under test. A {@link PrintableGenerator.filter | filtered} generator that
@@ -99,10 +105,11 @@
  * @packageDocumentation
  */
 
-import { TestCase, AssumeError, StopTestError, type DataSource } from "./testCase.js";
+import { TestCase, AssumeError, LoopDone, StopTestError, type DataSource } from "./testCase.js";
 import { FILTER_ATTEMPT, LabelNames, STATEFUL_RULE, labelSpec, type LabelSpec } from "./labels.js";
 import { ValueGenerator, type PrintableGenerator } from "./generators/core.js";
-import { FILTER_ATTEMPTS } from "./engine.js";
+import { EngineError, FILTER_ATTEMPTS } from "./engine.js";
+import { describeThrown } from "./runnerCore.js";
 
 /**
  * The body of a rule of a {@link StateMachine}: one action applied to the
@@ -110,8 +117,8 @@ import { FILTER_ATTEMPTS } from "./engine.js";
  * to act on.
  *
  * Rules run by {@link run} must be synchronous; rules run by
- * {@link runAsync} may return a `Promise`, which is awaited before the next
- * step.
+ * {@link runAsync} may return a `Promise`, which the worker awaits before
+ * running its next rule.
  */
 export type RuleFn<S> = (tc: TestCase, state: S) => void | Promise<void>;
 
@@ -127,6 +134,19 @@ export interface RuleOptions<S> {
    * enabled alongside it. Must be finite and positive.
    */
   weight?: number;
+  /**
+   * Groups this rule belongs to. Only rules sharing a group may overlap.
+   * Rules with no groups specified share the default group.
+   */
+  groups?: readonly string[];
+}
+
+/** Options for {@link runAsync}. */
+export interface AsyncRunOptions extends RunOptions {
+  /** Minimum number of active workers per round (default 1). */
+  minConcurrency?: number;
+  /** Maximum number of workers (defaults to the minimum). */
+  maxConcurrency?: number;
 }
 
 /**
@@ -387,6 +407,7 @@ interface NamedRule<S> {
   name: string;
   apply: RuleFn<S>;
   weight: number;
+  groups: readonly string[];
 }
 
 interface NamedInvariant<S> {
@@ -398,13 +419,25 @@ interface NamedInvariant<S> {
 
 function namedRules<S>(rules: Record<string, Rule<S>>): NamedRule<S>[] {
   return Object.entries(rules).map(([name, rule]) => {
-    const { apply, weight = 1 } = typeof rule === "function" ? { apply: rule } : rule;
+    const {
+      apply,
+      weight = 1,
+      groups = ["<anonymous>"],
+    } = typeof rule === "function" ? { apply: rule } : rule;
     if (!Number.isFinite(weight) || weight <= 0) {
       throw new Error(
         `the weight of rule ${name} must be finite and positive, got ${String(weight)}`,
       );
     }
-    return { name, apply, weight };
+    if (
+      !Array.isArray(groups) ||
+      groups.length === 0 ||
+      groups.some((g) => typeof g !== "string") ||
+      new Set(groups).size !== groups.length
+    ) {
+      throw new Error(`rule ${name} needs a non-empty list of distinct groups`);
+    }
+    return { name, apply, weight, groups };
   });
 }
 
@@ -435,6 +468,8 @@ function* machineSteps<S>(
   machine: StateMachine<S>,
   state: S,
   options: RunOptions | undefined,
+  minConcurrency = 1,
+  maxConcurrency = minConcurrency,
 ): IterableIterator<Action, void, Outcome> {
   const rules = namedRules(machine.rules);
   if (rules.length === 0) {
@@ -445,9 +480,27 @@ function* machineSteps<S>(
     throw new Error(`stepCount must be a positive integer, got ${String(stepCount)}`);
   }
   const invariants = namedInvariants(machine.invariants);
+  if (
+    !Number.isSafeInteger(minConcurrency) ||
+    !Number.isSafeInteger(maxConcurrency) ||
+    minConcurrency < 1 ||
+    maxConcurrency < minConcurrency ||
+    maxConcurrency > 0xffffffff
+  ) {
+    throw new Error(
+      "concurrency bounds must be integers with 1 <= minConcurrency <= maxConcurrency <= 4294967295",
+    );
+  }
+  const concurrent = maxConcurrency > 1;
+  const groups = [...new Set(rules.flatMap((rule) => rule.groups))];
 
   const dataSource = tc.dataSource();
   const machineId = dataSource.newStateMachine({
+    minConcurrency,
+    maxConcurrency,
+    ruleGroups: rules.map((rule) =>
+      concurrent ? rule.groups.map((group) => groups.indexOf(group)) : [0],
+    ),
     ruleNames: rules.map((rule) => rule.name),
     ruleWeights: rules.map((rule) => rule.weight),
     invariantNames: invariants.map((invariant) => invariant.name),
@@ -472,13 +525,13 @@ function* machineSteps<S>(
         if (pauseFaults) dataSource.unpauseFaults();
       }
       if (!outcome.ok) {
-        noteFailure(outcome.error, `Invariant ${name} failed:`);
+        noteFailure(tc, outcome.error, `Invariant ${name} failed:`);
         throw outcome.error;
       }
     }
   }
 
-  function noteFailure(error: unknown, trailer: string): void {
+  function noteFailure(tc: TestCase, error: unknown, trailer: string): void {
     if (!(error instanceof AssumeError || error instanceof StopTestError)) tc.note(trailer);
   }
 
@@ -486,28 +539,16 @@ function* machineSteps<S>(
   yield* checkInvariants(false);
 
   let step = 0;
-  for (;;) {
-    // Each round is one span, so the shrinker can delete a whole step at
-    // once. The span is opened on the data source rather than through
-    // `tc.startSpan` on purpose: the latter also suppresses the printing of
-    // draws made inside it (they belong to some enclosing generator), whereas
-    // a rule's draws are the test's own and should show in the report.
-    dataSource.startSpan(dataSource.label(STATEFUL_RULE));
-    if (!dataSource.stateMachineNextRound(machineId)) {
-      dataSource.stopSpan(false);
-      break;
-    }
-    // The engine hands out one rule per round for a sequential machine, but
-    // that is engine policy, not protocol: pull rules until the join point.
-    let rejected = false;
+  let rejected: boolean;
+  function* runRules(tc: TestCase, worker: number): IterableIterator<Action, void, Outcome> {
+    const source = tc.dataSource();
     for (;;) {
-      const ruleIndex = dataSource.stateMachineNextRule(machineId);
+      const ruleIndex = source.stateMachineNextRule(machineId, worker);
       if (ruleIndex === null) {
         break;
       }
       const { name, apply } = rules[ruleIndex];
-      step++;
-      tc.note(`Step ${step}: ${name} {`);
+      tc.note(concurrent ? `Rule: ${name} {` : `Step ${++step}: ${name} {`);
       const ruleTc = tc.child(2);
       const outcome = yield () => apply(ruleTc, state);
       if (outcome.ok) {
@@ -515,19 +556,50 @@ function* machineSteps<S>(
         continue;
       }
       if (outcome.error instanceof AssumeError) {
-        dataSource.stateMachineRuleRejected(machineId);
-        rejected = true;
+        source.stateMachineRuleRejected(machineId, worker);
+        if (!concurrent) rejected = true;
         tc.child(2).note("Rule stopped early due to violated assumption.");
         tc.note("}");
         continue;
       }
       tc.note("}");
-      noteFailure(outcome.error, `Rule ${name} failed:`);
-      dataSource.stopSpan(false);
+      noteFailure(tc, outcome.error, `Rule ${name} failed:`);
       throw outcome.error;
     }
-    // A round whose rule was rejected contributed nothing: discard its span.
-    dataSource.stopSpan(rejected);
+  }
+
+  let level = 0;
+  for (;;) {
+    rejected = false;
+    dataSource.startSpan(dataSource.label(STATEFUL_RULE));
+    try {
+      const round = dataSource.stateMachineNextRound(machineId);
+      if (round === null) break;
+      if (concurrent) {
+        if (level !== round.concurrency) {
+          level = round.concurrency;
+          tc.note(`Concurrency level: ${level}`);
+        }
+        tc.note(
+          `---------------- Round ${++step}: group ${JSON.stringify(groups[round.group])} ----------------`,
+        );
+        const workers = Array.from({ length: maxConcurrency }, (_, i) => {
+          const worker = tc.clone();
+          worker.setWorker(i);
+          return worker;
+        });
+        const outcome = yield () =>
+          joinWorkers(
+            tc,
+            workers.map((worker, i) => driveAsync(runRules(worker, i))),
+          );
+        if (!outcome.ok) throw outcome.error;
+      } else {
+        yield* runRules(tc, 0);
+      }
+    } finally {
+      dataSource.stopSpan(rejected);
+    }
 
     yield* checkInvariants(true);
   }
@@ -585,9 +657,9 @@ export function run<S>(
 }
 
 /**
- * {@link run} for machines whose rules or invariants are asynchronous: each
- * is awaited before the next step. Call it inside a {@link testAsync} body.
- * Draws themselves are synchronous, so only the user's own `await`s yield.
+ * {@link run} for asynchronous machines. Call it inside a {@link testAsync} body.
+ * Set {@link AsyncRunOptions.maxConcurrency} above 1 to allow overlapping
+ * rules. Each round counts as one step, regardless of the number of rules.
  *
  * @example
  * ```ts
@@ -600,9 +672,34 @@ export async function runAsync<S>(
   tc: TestCase,
   machine: StateMachine<S>,
   state: S,
-  options?: RunOptions,
+  options?: AsyncRunOptions,
 ): Promise<void> {
-  const steps = machineSteps(tc, machine, state, options);
+  await driveAsync(
+    machineSteps(tc, machine, state, options, options?.minConcurrency, options?.maxConcurrency),
+  );
+}
+
+async function joinWorkers(tc: TestCase, workers: Promise<void>[]): Promise<void> {
+  const results = await Promise.allSettled(workers);
+  const failures = results.filter((result) => result.status === "rejected");
+  const failure =
+    failures.find((f) => f.reason instanceof EngineError || f.reason instanceof LoopDone) ??
+    failures.find((f) => f.reason instanceof StopTestError) ??
+    failures.find((f) => f.reason instanceof AssumeError) ??
+    failures[0];
+  if (failure) {
+    for (const other of failures) {
+      if (other !== failure) {
+        tc.note(
+          `Dropped concurrent exception from worker ${results.indexOf(other)}: ${describeThrown(other.reason)}`,
+        );
+      }
+    }
+    throw failure.reason;
+  }
+}
+
+async function driveAsync(steps: IterableIterator<Action, void, Outcome>): Promise<void> {
   let next = steps.next();
   while (!next.done) {
     let outcome: Outcome;
