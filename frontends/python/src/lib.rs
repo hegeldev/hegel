@@ -353,6 +353,14 @@ fn register_profile(name: &str, settings: &Settings) -> PyResult<()> {
     })
 }
 
+/// Tell Antithesis that setup is over, then wait for the first rollout
+/// (`hegel_antithesis_setup_complete`). It can block, so the GIL is
+/// released around it.
+#[pyfunction]
+fn antithesis_setup_complete(py: Python<'_>) -> PyResult<()> {
+    check(py.detach(|| with_ctx(|ctx| unsafe { c::hegel_antithesis_setup_complete(ctx) })))
+}
+
 #[pymodule]
 fn _native(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("HegelError", py.get_type::<HegelError>())?;
@@ -400,6 +408,7 @@ fn _native(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(set_default_profile, m)?)?;
     m.add_function(wrap_pyfunction!(set_unicode_version, m)?)?;
     m.add_function(wrap_pyfunction!(register_profile, m)?)?;
+    m.add_function(wrap_pyfunction!(antithesis_setup_complete, m)?)?;
     m.add("FILTER_ATTEMPTS", c::HEGEL_FILTER_ATTEMPTS)?;
     m.add("STATUS_VALID", c::hegel_status_t::HEGEL_STATUS_VALID as u32)?;
     m.add(

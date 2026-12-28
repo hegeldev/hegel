@@ -671,6 +671,7 @@ export interface Bindings {
   failureOutput: (f: Ptr) => string | null;
 
   version: () => string;
+  antithesisSetupComplete: () => void;
   tzdbVersion: () => string;
   formatDate: (value: NativeDate) => string;
   formatTime: (value: NativeTime) => string;
@@ -1295,6 +1296,7 @@ export function bindLibrary(lib: LibraryHandle): Bindings {
   const failureCaveat = f("int hegel_failure_caveat(void* ctx, void* f, _Out_ void** out)");
   const failureOutput = f("int hegel_failure_output(void* ctx, void* f, _Out_ void** out)");
   const version = fs("hegel_version", ["void*", koffi.out(koffi.pointer(stringType))]);
+  const antithesisSetupComplete = f("int hegel_antithesis_setup_complete(void* ctx)");
   const tzdbVersion = fs("hegel_tzdb_version", ["void*", koffi.out(koffi.pointer(stringType))]);
   const ownedText = koffi.out(koffi.pointer(stringType));
   const formatDate = fs("hegel_format_date", ["void*", dateType, ownedText]);
@@ -1782,6 +1784,8 @@ export function bindLibrary(lib: LibraryHandle): Bindings {
       checked(version(null, out), "version");
       return readString(out[0]);
     },
+    antithesisSetupComplete: () =>
+      checked(antithesisSetupComplete(null), "antithesisSetupComplete"),
     tzdbVersion: () => {
       const out: NativeBuffer[] = [{ data: null, len: 0 }];
       checked(tzdbVersion(null, out), "tzdbVersion");
@@ -1872,6 +1876,10 @@ export class Libhegel implements Engine {
 
   version(): string {
     return this.fns.version();
+  }
+
+  antithesisSetupComplete(): void {
+    this.fns.antithesisSetupComplete();
   }
 
   tzdbVersion(): string {

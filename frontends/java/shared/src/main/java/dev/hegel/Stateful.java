@@ -677,9 +677,8 @@ public final class Stateful {
 
     /**
      * Run the invariants at a join point: all of them, or only those the engine samples in. An
-     * invariant declared with {@link Invariant#pauseFaults} is bracketed by {@code
-     * hegel_pause_faults} / {@code hegel_unpause_faults}, the unpause in a {@code finally} so a
-     * failing invariant resumes fault injection too.
+     * invariant declared with {@link Invariant#pauseFaults} runs inside {@link
+     * Antithesis#withFaultsPaused}.
      */
     private static void checkInvariants(
             Object machine, List<Method> invariants, TestCase tc, long machineId, boolean sampled) {
@@ -688,15 +687,13 @@ public final class Stateful {
                 continue;
             }
             Method invariant = invariants.get(i);
-            if (!invariant.getAnnotation(Invariant.class).pauseFaults()) {
+            if (invariant.getAnnotation(Invariant.class).pauseFaults()) {
+                Antithesis.withFaultsPaused(tc, paused -> {
+                    checkInvariant(machine, invariant, paused);
+                    return null;
+                });
+            } else {
                 checkInvariant(machine, invariant, tc);
-                continue;
-            }
-            tc.pauseFaults();
-            try {
-                checkInvariant(machine, invariant, tc);
-            } finally {
-                tc.unpauseFaults();
             }
         }
     }

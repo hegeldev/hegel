@@ -99,10 +99,10 @@ export class ExplicitDataSource implements DataSource {
     return unsupported("A state machine");
   }
   pauseFaults(): void {
-    unsupported("A state machine");
+    unsupported("Pausing faults");
   }
   unpauseFaults(): void {
-    unsupported("A state machine");
+    unsupported("Pausing faults");
   }
   drawGrammar(): string {
     return unsupported("A grammar");

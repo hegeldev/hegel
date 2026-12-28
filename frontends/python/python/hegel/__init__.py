@@ -14,7 +14,7 @@ A test takes a :class:`TestCase` and draws values from generators::
 import unicodedata as _unicodedata
 from importlib import metadata as _metadata
 
-from hegel import _native, generators
+from hegel import _native, antithesis, generators
 from hegel._native import version as _version
 from hegel.errors import (
     AssumeFailed,
@@ -119,6 +119,7 @@ __all__ = [
     "Unsatisfiable",
     "Verbosity",
     "add_observability_callback",
+    "antithesis",
     "composite",
     "engine_version",
     "explicit_test_case",

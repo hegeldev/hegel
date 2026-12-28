@@ -384,6 +384,7 @@
  *   test runs.
  */
 
+#include "antithesis.h"
 #include "core.h"
 #include "errors.h"
 #include "explicit.h"

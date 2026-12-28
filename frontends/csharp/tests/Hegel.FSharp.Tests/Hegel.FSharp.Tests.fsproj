@@ -18,6 +18,7 @@
     <Compile Include="AutoTests.fs" />
     <Compile Include="GenTests.fs" />
     <Compile Include="HegelTests.fs" />
+    <Compile Include="AntithesisTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

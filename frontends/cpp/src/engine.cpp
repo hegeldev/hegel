@@ -657,6 +657,16 @@ namespace hegel::impl {
                                          (msg.empty() ? ")" : "): " + msg));
                 // GCOVR_EXCL_STOP
             }
+
+            // A failing fault-control program is a usage error, not a
+            // failing test case.
+            void raise_for_fault_control(hegel_result_t rc,
+                                         const char* what) const {
+                if (rc == HEGEL_E_INVALID_ARG) {
+                    throw internal::UsageError(last_error(ctx));
+                }
+                raise_for_rc(rc, what);
+            }
         };
 
         // RAII for the engine-allocated draw buffers.
@@ -1561,27 +1571,19 @@ namespace hegel::internal {
 
     void pause_faults(const TestCase& tc) {
         impl::DrawScope scope(tc);
-        scope.raise_for_rc(hegel_pause_faults(scope.ctx, scope.tc),
-                           "hegel_pause_faults");
+        scope.raise_for_fault_control(hegel_pause_faults(scope.ctx, scope.tc),
+                                      "hegel_pause_faults");
     }
 
     void unpause_faults(const TestCase& tc) {
         impl::DrawScope scope(tc);
-        scope.raise_for_rc(hegel_unpause_faults(scope.ctx, scope.tc),
-                           "hegel_unpause_faults");
+        scope.raise_for_fault_control(hegel_unpause_faults(scope.ctx, scope.tc),
+                                      "hegel_unpause_faults");
     }
 
-    PauseFaultsScope::PauseFaultsScope(const TestCase& tc, bool enabled)
-        : tc_(tc), enabled_(enabled) {
-        if (enabled_) {
-            pause_faults(tc_);
-        }
-    }
-
-    PauseFaultsScope::~PauseFaultsScope() {
-        if (enabled_) {
-            unpause_faults(tc_);
-        }
+    void unpause_faults_after_exception(const TestCase& tc) noexcept {
+        static_cast<void>(
+            hegel_unpause_faults(impl::thread_context(), tc.data()->tc));
     }
 
     int64_t draw_integer(const TestCase& tc, int64_t min_value,
@@ -2088,3 +2090,12 @@ namespace hegel {
     }
 
 } // namespace hegel
+
+namespace hegel::antithesis {
+
+    void setup_complete() {
+        hegel_context_t* ctx = impl::thread_context();
+        impl::check_rc(ctx, hegel_antithesis_setup_complete(ctx));
+    }
+
+} // namespace hegel::antithesis

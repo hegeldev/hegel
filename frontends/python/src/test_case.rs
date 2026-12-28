@@ -831,15 +831,19 @@ impl TestCase {
 
     /// Pause fault injection on this test case until `unpause_faults`:
     /// inside Antithesis, a stateful invariant declared with
-    /// `pause_faults` runs between the pair; outside Antithesis nothing
-    /// happens.
-    fn pause_faults(&self) -> PyResult<()> {
-        with_ctx(|ctx| check(unsafe { c::hegel_pause_faults(ctx, self.tc()) }))
+    /// `pause_faults`, or `hegel.antithesis.with_faults_paused`'s callback,
+    /// runs between the pair; outside Antithesis nothing happens. Both run
+    /// Antithesis's fault-control program, so the GIL is released around
+    /// them.
+    fn pause_faults(&self, py: Python<'_>) -> PyResult<()> {
+        let tc = self.raw;
+        check(py.detach(move || with_ctx(|ctx| unsafe { c::hegel_pause_faults(ctx, tc.get()) })))
     }
 
     /// Resume fault injection paused by `pause_faults`.
-    fn unpause_faults(&self) -> PyResult<()> {
-        with_ctx(|ctx| check(unsafe { c::hegel_unpause_faults(ctx, self.tc()) }))
+    fn unpause_faults(&self, py: Python<'_>) -> PyResult<()> {
+        let tc = self.raw;
+        check(py.detach(move || with_ctx(|ctx| unsafe { c::hegel_unpause_faults(ctx, tc.get()) })))
     }
 
     /// Append whole lines of text to this handle's print region. A dead

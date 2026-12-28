@@ -207,6 +207,12 @@ Invariants are checked on the initial and final state and sampled after rules in
 pauses fault injection while it runs when the test executes inside
 [Antithesis](https://antithesis.com/).
 
+An Antithesis driver calls `Antithesis.setupComplete()` once the system under test is up, which
+tells Antithesis that setup is over and waits for the fuzzing campaign to start, and wraps its
+per-timeline setup in `Antithesis.withFaultsPaused(tc, t -> ...)`, which runs the callback with
+fault injection paused and returns its result. Outside Antithesis `setupComplete` does nothing and
+`withFaultsPaused` just runs the callback.
+
 Run the same machine with a concurrency bound to look for races: the engine draws how many worker
 threads apply the rules at once, `@Rule(groups = "...")` says which rules may overlap (a rule may
 list several groups and then runs in the rounds of each), and a `ConcurrentPool` passes generated

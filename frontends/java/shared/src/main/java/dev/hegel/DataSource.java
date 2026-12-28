@@ -351,8 +351,8 @@ interface DataSource {
     void pauseFaults();
 
     /**
-     * Resume fault injection paused by {@link #pauseFaults}. A no-op once the case is aborted, so
-     * the unpausing {@code finally} of an invariant that overran is safe.
+     * Resume fault injection paused by {@link #pauseFaults} ({@code hegel_unpause_faults}), even once
+     * the case is aborted: a draw that overran while faults were paused must not leave them paused.
      */
     void unpauseFaults();
 

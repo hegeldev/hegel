@@ -135,6 +135,11 @@ lib/                         # Library source
                              #   top of Hegel_ffi.Ffi; note/print_line/render_sexp
                              #   (engine-side output, see Pretty printing); events
                              #   (cppo → internal.ml)
+    antithesis.ml / .mli     # Hegel.Antithesis: setup_complete (the ctypes
+                             #   binding releases the runtime lock) and
+                             #   with_faults_paused, over Internal's
+                             #   with_faults_paused, which pausing invariants
+                             #   also use
     io.ml / io.mli           # Hegel.Io + Hegel.Make: the functor over how a body
                              #   returning ['a t] is waited on (run_loop hands the
                              #   engine loop a [wait]). Make's run_hegel_test and
@@ -336,8 +341,8 @@ case or state-machine step bypass it: `generate_integer`/`boolean`/`float`,
 `test_case_printer`, `printer_text`, `printer_hard_break`, `printer_free`,
 `test_case_set_observation_data`, `test_case_set_observation_metadata`,
 `state_machine_next_group`, `state_machine_next_rule`,
-`state_machine_rule_rejected`, `state_machine_should_check_invariant`,
-`pause_faults`, `unpause_faults` and `generate_string` (with
+`state_machine_rule_rejected`, `state_machine_should_check_invariant` and
+`generate_string` (with
 `owned_string_free`) are `external`s into `lib/ffi/hegel_stubs.c`. Each stub takes the
 libhegel function's address (from `Dl.dlsym` on the same library handle, looked up
 with the ctypes bindings by `initialize`, so loading stays lazy) and the handles'
@@ -438,10 +443,10 @@ for the defaults. `rule_attribute` and `invariant_attribute` spell out one
 `Ast_pattern` alternative per field combination, so the fields take either
 order and either may be omitted, and a repeated or unknown field is a compile
 error. An invariant's `pause_faults` (`Invariant.create ?pause_faults`) makes
-`Stateful.run_machine` bracket every run of it with `Internal.pause_faults` /
-`Internal.unpause_faults` (`hegel_pause_faults` / `hegel_unpause_faults`, a
-hand-written match rather than `Fun.protect` because the invariant callback
-is a local closure, so a raising invariant still unpauses). A weight is carried
+`Stateful.run_machine` run every check of it under
+`Internal.with_faults_paused`, which `Hegel.Antithesis.with_faults_paused`
+also wraps (`hegel_pause_faults` / `hegel_unpause_faults`, ctypes bindings that
+release the runtime lock, as the fault-control program can take a while). A weight is carried
 as the text of a float literal (an int payload gains a `.`) and defaults to
 `1.0`. `module%hegel_concurrent_state_machine` does the same with
 `Concurrent_rule.create ?groups ~weight ~name ~step ()`, whose `[@@rule]` record

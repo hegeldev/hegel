@@ -82,6 +82,15 @@ Explicit test cases and locations
 
 .. autoclass:: hegel.TestLocation
 
+Antithesis
+----------
+
+.. automodule:: hegel.antithesis
+
+.. autofunction:: hegel.antithesis.setup_complete
+
+.. autofunction:: hegel.antithesis.with_faults_paused
+
 Versions
 --------
 

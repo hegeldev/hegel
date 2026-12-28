@@ -187,6 +187,9 @@ export class WasmEngine implements Engine {
   version(): string {
     return this.string("version", [0]);
   }
+  antithesisSetupComplete(): void {
+    this.check(0, "antithesis_setup_complete", [0]);
+  }
   tzdbVersion(): string {
     return this.string("tzdb_version", [0]);
   }

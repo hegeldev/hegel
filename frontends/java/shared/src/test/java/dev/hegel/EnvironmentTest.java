@@ -1,5 +1,6 @@
 package dev.hegel;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -7,11 +8,14 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -41,6 +45,7 @@ class EnvironmentTest {
         Process child = pb.start();
         String output = new String(child.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         assertTrue(child.waitFor(2, TimeUnit.MINUTES), "fixture did not finish: " + output);
+        assertEquals(0, child.exitValue(), output);
         return output;
     }
 
@@ -131,5 +136,45 @@ class EnvironmentTest {
                 Map.of("HEGEL_LIBHEGEL_PATH", tmp.resolve("missing").toString()));
         assertTrue(output.contains("labels=" + Long.toHexString(Label.LIST) + " generator=true"), output);
         assertTrue(output.contains("run=dev.hegel.lowlevel.LibhegelException: HEGEL_LIBHEGEL_PATH is set to"), output);
+    }
+
+    private String antithesis(String mode, String reject) throws IOException, InterruptedException {
+        Path program = tmp.resolve("fault-control");
+        Files.writeString(
+                program,
+                "#!/bin/sh\necho \"$1\" >> \"$(dirname \"$0\")/log\"\n[ \"$1\" = \"" + reject
+                        + "\" ] && exit 3\nexit 0\n");
+        Files.setPosixFilePermissions(program, PosixFilePermissions.fromString("rwxr-xr-x"));
+        Path output = Files.createDirectories(tmp.resolve("output"));
+        return fixture(
+                mode,
+                Map.of("ANTITHESIS_OUTPUT_DIR", output.toString(), "ANTITHESIS_FAULT_CONTROL", program.toString()));
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void antithesisSetupCompleteAndFaultControlReachTheEngine() throws Exception {
+        String output = antithesis("antithesis", "none");
+        assertTrue(output.contains("drawn=7"), output);
+        assertEquals("--pause\n--unpause\n", Files.readString(tmp.resolve("log")), output);
+        String sdk = Files.readString(tmp.resolve("output").resolve("sdk.jsonl"));
+        assertTrue(sdk.contains("{\"antithesis_setup\":{\"status\":\"complete\",\"details\":null}}"), sdk);
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void aFailingAntithesisFaultControlProgramIsAUsageError() throws Exception {
+        String output = antithesis("antithesis", "--pause");
+        assertTrue(output.contains("run=InvalidArgument: ") && !output.contains("drawn="), output);
+        assertTrue(output.contains("fault-control --pause exited with status 3"), output);
+        assertEquals("--pause\n", Files.readString(tmp.resolve("log")), output);
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void anExceptionInTheCallbackWinsOverAFailingUnpause() throws Exception {
+        String output = antithesis("antithesis-throws", "--unpause");
+        assertTrue(output.contains("run=IllegalStateException: boom suppressed=[dev.hegel.InvalidArgument: "), output);
+        assertTrue(output.contains("fault-control --unpause exited with status 3"), output);
     }
 }

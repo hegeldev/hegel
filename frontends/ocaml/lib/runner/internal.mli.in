@@ -362,15 +362,17 @@ val state_machine_should_check_invariant
     the test case has aborted, and safe in any order relative to freeing it. *)
 val state_machine_free : test_case -> state_machine:state_machine -> unit
 
-(** [pause_faults tc] asks the fault injector to stop injecting faults on [tc]
-    until the matching {!unpause_faults}: inside Antithesis, the runners
-    bracket an invariant declared with [pause_faults] with this pair;
-    elsewhere nothing happens. *)
-val pause_faults : test_case -> unit
+(** [with_faults_paused tc f] runs [f tc] with fault injection paused on [tc],
+    resuming it when [f] returns or raises: inside Antithesis, the runners
+    bracket an invariant declared with [pause_faults] with it; elsewhere it
+    just runs [f]. Raises {!Usage_error} when the pause fails (without running
+    [f]), or when the unpause fails after [f] returned; an exception from [f]
+    wins over a failing unpause. *)
+val with_faults_paused : test_case -> (test_case -> 'a) MODE(local) -> 'a
 
-(** [unpause_faults tc] resumes the fault injection {!pause_faults} paused on
-    [tc]. *)
-val unpause_faults : test_case -> unit
+(** [antithesis_setup_complete ()] tells Antithesis that setup is over and waits
+    for the first rollout; see [Hegel.Antithesis.setup_complete]. *)
+val antithesis_setup_complete : unit -> unit
 
 (**/**)
 

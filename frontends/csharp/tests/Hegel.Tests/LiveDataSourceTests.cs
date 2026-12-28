@@ -95,7 +95,7 @@ public class LiveDataSourceTests
     }
 
     [Fact]
-    public void FaultControlFollowsTheCase()
+    public void AnAbortedCaseCannotPauseButStillUnpauses()
     {
         var lib = new RcLib();
         using var run = new RawRun();
@@ -107,7 +107,7 @@ public class LiveDataSourceTests
         Assert.Throws<StopTest>(() => source.GenerateInteger(0, 1));
         Assert.Throws<StopTest>(source.PauseFaults);
         source.UnpauseFaults();
-        Assert.Equal((1, 1), (lib.Pauses, lib.Unpauses));
+        Assert.Equal((1, 2), (lib.Pauses, lib.Unpauses));
     }
 
     [Fact]

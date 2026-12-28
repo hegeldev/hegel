@@ -200,6 +200,7 @@ export const signatures = {
   failure_output: "III",
   version: "II",
   set_unicode_version: "II",
+  antithesis_setup_complete: "I",
   tzdb_version: "II",
   format_date: "III",
   format_time: "III",

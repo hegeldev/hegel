@@ -20,6 +20,16 @@ check Hegel runs the program named by `ANTITHESIS_FAULT_CONTROL` with
 `--pause`, and after it with `--unpause`, so no fault lands in the middle of
 the check.
 
+To pause faults around any other code, such as the per-timeline setup at
+the start of a workload, pass it to {func}`hegel.antithesis.with_faults_paused`,
+which runs it with the test case and returns its result. Pausing heals
+ongoing faults, but the system may still be recovering, so write the code to
+wait until the system is ready, for example by retrying its first request.
+
+Call {func}`hegel.antithesis.setup_complete` once the system under test is up,
+to tell Antithesis that setup is over. It returns once the fuzzing campaign
+starts, and does nothing outside Antithesis.
+
 ## Write a workload program
 
 {func}`hegel.main` turns a function that takes a test case into a program.

@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "hegel/antithesis.h"
 #include "hegel/core.h"
 
 /**
@@ -1111,8 +1112,12 @@ namespace hegel::stateful {
             }
             const Invariant<T>& inv = invariants[index];
             try {
-                internal::PauseFaultsScope pause(tc, inv.pause_faults());
-                inv.invariant()(state);
+                if (inv.pause_faults()) {
+                    antithesis::with_faults_paused(
+                        tc, [&](TestCase&) { inv.invariant()(state); });
+                } else {
+                    inv.invariant()(state);
+                }
             } catch (...) {
                 tc.note("Invariant " + inv.name() + " failed:");
                 throw;

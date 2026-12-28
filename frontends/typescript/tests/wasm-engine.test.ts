@@ -89,6 +89,11 @@ describe("WasmEngine pinned raw ABI", () => {
     expect(Libhegel.load(testLibPath()).tzdbVersion()).toBe(release);
   });
 
+  it("does nothing on setup complete outside Antithesis, like the native library", () => {
+    expect(wasmFixture().engine.antithesisSetupComplete()).toBeUndefined();
+    expect(Libhegel.load(testLibPath()).antithesisSetupComplete()).toBeUndefined();
+  });
+
   it("matches native fixed temporal and signed integer draws", () => {
     const wasm = wasmFixture().engine;
     const native = Libhegel.load(testLibPath());

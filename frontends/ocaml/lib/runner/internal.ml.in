@@ -830,11 +830,25 @@ let state_machine_should_check_invariant tc ~state_machine ~invariant_index =
 
 let state_machine_free tc ~state_machine = Ffi.state_machine_free tc.context state_machine
 
-(** [pause_faults tc] pauses fault injection on [tc] until {!unpause_faults}. *)
-let pause_faults tc = Ffi.pause_faults tc.context tc.handle
+(** [with_faults_paused tc f] runs [f tc] between a pause and an unpause of
+    fault injection on [tc]. An exception from [f] wins over a failing
+    unpause. *)
+let with_faults_paused tc LOCAL(f) =
+  Ffi.pause_faults tc.context tc.handle;
+  match f tc with
+  | result ->
+    Ffi.unpause_faults tc.context tc.handle;
+    result
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    (try Ffi.unpause_faults tc.context tc.handle with
+     | _ -> ());
+    Printexc.raise_with_backtrace exn backtrace
+;;
 
-(** [unpause_faults tc] resumes the fault injection {!pause_faults} paused. *)
-let unpause_faults tc = Ffi.unpause_faults tc.context tc.handle
+(** [antithesis_setup_complete ()] reports setup complete to Antithesis and
+    waits for the first rollout. *)
+let antithesis_setup_complete () = with_context Ffi.antithesis_setup_complete
 
 (* ------------------------------------------------------------------ *)
 (* Settings translation *)

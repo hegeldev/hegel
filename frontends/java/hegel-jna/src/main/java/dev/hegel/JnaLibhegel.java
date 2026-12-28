@@ -645,6 +645,8 @@ final class JnaLibhegel implements Libhegel {
 
         int hegel_unpause_faults(Pointer ctx, Pointer tc);
 
+        int hegel_antithesis_setup_complete(Pointer ctx);
+
         int hegel_target(Pointer ctx, Pointer tc, double value, HegelString.ByValue label);
 
         int hegel_event(Pointer ctx, Pointer tc, HegelString.ByValue label);
@@ -2906,6 +2908,11 @@ final class JnaLibhegel implements Libhegel {
     @Override
     public int unpauseFaults(long tc) {
         return lib.hegel_unpause_faults(ctx(), pointer(tc));
+    }
+
+    @Override
+    public void antithesisSetupComplete() {
+        check("hegel_antithesis_setup_complete", lib.hegel_antithesis_setup_complete(ctx()));
     }
 
     @Override
