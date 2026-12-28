@@ -880,6 +880,27 @@ mod stateful {
         }
     }
 
+    #[hegel::test(test_cases = 1, database = None)]
+    fn explicit_sequence_checks_every_state_once(tc: TestCase) {
+        let m = paused_invariant_machine();
+        let counts = [
+            m.paused_runs.clone(),
+            m.paused_always_runs.clone(),
+            m.unpaused_runs.clone(),
+        ];
+        let mut seen = Vec::new();
+        hegel::stateful::machine(m)
+            .steps(1)
+            .run_sequence(tc, [42, 43], |m, value| {
+                assert_eq!(*m.rules_run.lock().unwrap(), 0);
+                seen.push(value);
+            });
+        assert_eq!(seen, [42, 43]);
+        for count in counts {
+            assert_eq!(*count.lock().unwrap(), 3);
+        }
+    }
+
     #[test]
     fn test_invariant_attribute_sets_the_pause_faults_flag() {
         let flags: Vec<(String, bool, bool)> = paused_invariant_machine()

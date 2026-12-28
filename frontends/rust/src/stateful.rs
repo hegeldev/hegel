@@ -20,7 +20,8 @@
 //!
 //! To run a state machine, wrap it with [`machine()`] and call [`Machine::run`]
 //! inside a Hegel test. By default it runs up to [`DEFAULT_STEP_COUNT`] rules
-//! per test case; [`Machine::steps`] changes that.
+//! per test case. [`Machine::steps`] changes that. To turn a counterexample
+//! into a regression test with concrete actions, see [`Machine::run_sequence`].
 //!
 //! Example:
 //! ```rust
@@ -749,11 +750,21 @@ fn apply_invariant(tc: &TestCase, pause_faults: bool, body: impl FnOnce()) {
     }
 }
 
+fn check_initial_invariants<M: StateMachine>(
+    m: &mut M,
+    invariants: &[Invariant<M>],
+    tc: &TestCase,
+) {
+    if !invariants.is_empty() {
+        tc.note("Checking invariants on the initial state.");
+    }
+    check_invariants(m, invariants, tc, None);
+}
+
 /// Run invariants at a join point. With a machine, each invariant runs only
 /// when the engine says to (see [`machine_should_check_invariant`]: always
 /// for an always-run invariant, per the sampling draw otherwise); with
-/// `None` — the guaranteed checks of the machine's initial and final state —
-/// every invariant runs.
+/// `None` every invariant runs.
 fn check_invariants<M: StateMachine>(
     m: &mut M,
     invariants: &[Invariant<M>],
@@ -898,14 +909,15 @@ impl<M> Machine<M> {
         }
     }
 
-    /// Set the target number of steps per test case: every case runs at
+    /// Set the target number of steps per generated test case. Each runs at
     /// least one step and at most `step_count`. For a sequential machine a
     /// step is one completed rule (rules that stop on a violated assumption
     /// do not count); for a concurrent machine it is one round. Each sampled
     /// invariant runs after any given step with probability
     /// `max(0.01, 1 / step_count)`. Most test cases run the full `step_count`; the
     /// shrinker is free to shorten a failing one. The count must be at least
-    /// 1, or the run fails with a usage error.
+    /// 1, or the run fails with a usage error. [`Machine::run_sequence`] ignores
+    /// this setting and uses the supplied sequence.
     pub fn steps(mut self, step_count: i64) -> Self {
         self.step_count = step_count;
         self
@@ -933,6 +945,80 @@ impl<M: StateMachine> Machine<M> {
     /// count ([`Self::steps`]).
     pub fn run(self, tc: TestCase) {
         run_sequential(self.model, tc, self.step_count)
+    }
+
+    /// Run a fixed sequence of actions in order. Check every invariant once
+    /// on the initial state and once after each action, even when the sequence
+    /// is longer than [`Self::steps`]. An empty sequence checks only the initial
+    /// state. Each action's `Debug` representation appears in the failure report.
+    ///
+    /// Put the model updates and checks shared by your rules and regression
+    /// test in `apply`. The runner passes each action directly to `apply`.
+    /// It does not invoke the rules or override draws inside them. For a
+    /// deterministic regression, fix the initial state and avoid draws in
+    /// invariants too.
+    ///
+    /// ```
+    /// use hegel::TestCase;
+    /// use hegel::generators as gs;
+    /// use hegel::stateful::machine;
+    ///
+    /// #[derive(Debug)]
+    /// enum Action { Push(i32), Pop }
+    ///
+    /// #[derive(Default)]
+    /// struct Stack {
+    ///     items: Vec<i32>,
+    ///     total: i64,
+    /// }
+    ///
+    /// #[hegel::state_machine]
+    /// impl Stack {
+    ///     fn apply(&mut self, action: Action) {
+    ///         match action {
+    ///             Action::Push(x) => {
+    ///                 self.items.push(x);
+    ///                 self.total += i64::from(x);
+    ///             }
+    ///             Action::Pop => self.total -= i64::from(self.items.pop().unwrap_or(0)),
+    ///         }
+    ///     }
+    ///
+    ///     #[rule]
+    ///     fn push(&mut self, tc: TestCase) {
+    ///         self.apply(Action::Push(tc.draw(gs::integers::<i32>())));
+    ///     }
+    ///
+    ///     #[rule]
+    ///     fn pop(&mut self, _: TestCase) {
+    ///         self.apply(Action::Pop);
+    ///     }
+    ///
+    ///     #[invariant]
+    ///     fn total_matches_items(&self, _: TestCase) {
+    ///         assert_eq!(self.total, self.items.iter().copied().map(i64::from).sum::<i64>());
+    ///     }
+    /// }
+    ///
+    /// #[hegel::test(test_cases = 1, database = None)]
+    /// fn regression(tc: TestCase) {
+    ///     use Action::*;
+    ///     machine(Stack::default()).run_sequence(tc, [Push(7), Push(7), Pop], Stack::apply);
+    /// }
+    /// ```
+    pub fn run_sequence<T: std::fmt::Debug>(
+        mut self,
+        tc: TestCase,
+        steps: impl IntoIterator<Item = T>,
+        mut apply: impl FnMut(&mut M, T),
+    ) {
+        let invariants = self.model.invariants();
+        check_initial_invariants(&mut self.model, &invariants, &tc);
+        for (index, step) in steps.into_iter().enumerate() {
+            tc.note(&format!("Step {}: {step:?}", index + 1));
+            apply(&mut self.model, step);
+            check_invariants(&mut self.model, &invariants, &tc, None);
+        }
     }
 }
 
@@ -1108,10 +1194,7 @@ fn run_sequential<M: StateMachine>(mut m: M, tc: TestCase, step_count: i64) {
         .collect();
     let (machine, _) = register_machine(&tc, &rule_specs, &invariant_specs, 1, 1, step_count);
 
-    if !invariants.is_empty() {
-        tc.note("Checking invariants on the initial state.");
-    }
-    check_invariants(&mut m, &invariants, &tc, None);
+    check_initial_invariants(&mut m, &invariants, &tc);
 
     let mut steps_attempted: i64 = 0;
 
