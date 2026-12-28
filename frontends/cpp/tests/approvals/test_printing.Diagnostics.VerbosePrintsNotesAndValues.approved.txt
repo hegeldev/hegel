@@ -4,15 +4,15 @@ SENTINEL_NOTE
 auto draw_1 = 0;
 Running test case
 SENTINEL_NOTE
-auto draw_1 = 217;
+auto draw_1 = 93150831;
 Running test case
 SENTINEL_NOTE
-auto draw_1 = 39434;
+auto draw_1 = -16;
 Running test case
 SENTINEL_NOTE
-auto draw_1 = 32767;
+auto draw_1 = -16777216;
 Running test case
 SENTINEL_NOTE
-auto draw_1 = -7;
+auto draw_1 = 2147483647;
 Ending phase: Generate
 

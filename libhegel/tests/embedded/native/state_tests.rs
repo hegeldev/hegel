@@ -1028,6 +1028,7 @@ fn float_generation_parameters_follow_their_own_alphas_and_draw_independently() 
         GenerationParameters {
             integer: int_default,
             float: float_default,
+            datetime: DatetimeGenerationParameters::default(),
         }
     );
 
@@ -3925,19 +3926,19 @@ fn datetime_parameters_are_a_beta_around_the_targeted_probability() {
 }
 
 #[test]
-fn datetime_parameters_are_drawn_once_per_family_on_first_use() {
+fn datetime_parameters_are_drawn_once_per_family_with_the_other_parameters() {
     let mut tc = NativeTestCase::new_random(EngineRng::seeded(3)).unwrap();
-    let before = tc.draw_integer::<i64>(0, 1000).unwrap();
-    let first = tc.datetime_parameters().unwrap();
+    let first = tc.generation_parameters().datetime;
     assert_ne!(first, DatetimeGenerationParameters::default());
-    assert_eq!(tc.datetime_parameters().unwrap(), first);
+    let child = tc.clone_stream().unwrap();
+    tc.draw_integer::<i64>(0, 1000).unwrap();
+    assert_eq!(child.lock().generation_parameters().datetime, first);
+    assert_eq!(tc.generation_parameters().datetime, first);
     let mut other = NativeTestCase::new_random(EngineRng::seeded(4)).unwrap();
-    assert_ne!(other.datetime_parameters().unwrap(), first);
-    let mut untouched = NativeTestCase::new_random(EngineRng::seeded(3)).unwrap();
-    assert_eq!(untouched.draw_integer::<i64>(0, 1000).unwrap(), before);
+    assert_ne!(other.generation_parameters().datetime, first);
     let mut replay = NativeTestCase::for_choices(&[], None, None);
     assert_eq!(
-        replay.datetime_parameters().unwrap(),
+        replay.generation_parameters().datetime,
         DatetimeGenerationParameters::default()
     );
 }

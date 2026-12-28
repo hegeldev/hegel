@@ -193,7 +193,7 @@ TEST(WideIntegers, UnsignedReachesTheTopOfTheRange) {
     unsigned __int128 top = ~static_cast<unsigned __int128>(0);
     unsigned __int128 found = hegel::tests::common::minimal<unsigned __int128>(
         gs::integers<unsigned __int128>(),
-        [top](const unsigned __int128& x) { return x > top - 10; });
+        [top](const unsigned __int128& x) { return x > top - 10; }, 1000);
     EXPECT_TRUE(found == top - 9);
 }
 

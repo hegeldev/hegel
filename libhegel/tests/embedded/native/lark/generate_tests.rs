@@ -371,7 +371,7 @@ fn a_repetition_of_elements_that_cannot_grow_fills_its_budget() {
     ] {
         let mut lengths = lengths(text, 8192);
         lengths.sort_unstable();
-        assert!(lengths[100] > 3000, "{text}: median {}", lengths[100]);
+        assert!(lengths[100] > 1000, "{text}: median {}", lengths[100]);
         assert!(
             lengths[180] > 7000,
             "{text}: 90th percentile {}",

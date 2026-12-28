@@ -574,7 +574,7 @@ fn durations_target_one_unit_of_the_precision() {
     let mut ntc = (0..10_000)
         .find_map(|seed| {
             let mut ntc = fresh_ntc(seed);
-            (ntc.datetime_parameters().unwrap().targeted_probability > 0.3).then_some(ntc)
+            (ntc.generation_parameters().datetime.targeted_probability > 0.3).then_some(ntc)
         })
         .unwrap();
     for (precision, unit) in [
@@ -987,4 +987,28 @@ fn spans_replay_their_nodes() {
     );
     let s = generate_span(&mut ntc, &spec).unwrap();
     assert_eq!(s.units[..2], [2, 5]);
+}
+
+#[test]
+fn clones_draw_the_same_offsets_whichever_draws_first() {
+    let drawn = |order: [usize; 2]| {
+        let mut ntc = fresh_ntc(3);
+        let clones = [ntc.clone_stream().unwrap(), ntc.clone_stream().unwrap()];
+        let mut offsets = [vec![], vec![]];
+        for who in order {
+            let mut clone = clones[who].lock();
+            for _ in 0..50 {
+                let offset = generate_offset(
+                    &mut clone,
+                    -MAX_OFFSET,
+                    MAX_OFFSET,
+                    Granularity::Seconds,
+                    false,
+                );
+                offsets[who].push(offset.unwrap());
+            }
+        }
+        offsets
+    };
+    assert_eq!(drawn([0, 1]), drawn([1, 0]));
 }

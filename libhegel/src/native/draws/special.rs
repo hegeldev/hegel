@@ -396,12 +396,13 @@ pub(crate) fn draw_targeted(
 ) -> Result<i128, EngineError> {
     hegel_internal_assert!(min <= max, "draw_targeted: inverted range [{min}, {max}]");
     let groups: Vec<Vec<i128>> = targets.into_iter().filter(|g| !g.is_empty()).collect();
+    let params = ntc.generation_parameters();
     let targeted = if groups.is_empty() {
         0.0
     } else {
-        ntc.datetime_parameters()?.targeted_probability
+        params.datetime.targeted_probability
     };
-    let integer = ntc.generation_parameters().integer;
+    let integer = params.integer;
     let v = ntc.draw_integer_from(IntegerChoice::new(min, max, towards), move |kind, rng| {
         if !groups.is_empty() && weighted_boolean_sample_precise(targeted, rng) {
             let group = &groups[uniform_u64_inclusive(0, groups.len() as u64 - 1, rng) as usize];

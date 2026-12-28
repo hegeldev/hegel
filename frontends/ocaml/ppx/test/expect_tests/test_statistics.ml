@@ -41,7 +41,7 @@ let%expect_test "statistics aggregate events and numeric observations" =
     {|
     Statistics (over 5 test cases):
       * always: 100.0% of test cases
-      * big draw: 60.0% of test cases
+      * big draw: 20.0% of test cases
       * obs: count 10, min 1, median 2, mean 2.00, p90 3, max 3
       - during generate phase (TIME seconds):
         - Typical runtimes: TIME
@@ -76,17 +76,17 @@ let%expect_test "shrink replays are excluded from event statistics" =
   print_string (scrub [%expect.output]);
   [%expect
     {|
-    Statistics (over 2 test cases):
-      * v: count 2, min 0, median 39.5, mean 39.50, p90 79, max 79
+    Statistics (over 3 test cases):
+      * v: count 3, min 0, median 14, mean 25.00, p90 61, max 61
       - during generate phase (TIME seconds):
         - Typical runtimes: TIME
-        - 1 passing, 1 failing, and 0 invalid test cases
+        - 2 passing, 1 failing, and 0 invalid test cases
         - Found 1 distinct error in this phase
 
       - during shrink phase (TIME seconds):
         - Typical runtimes: TIME
-        - 20 passing, 13 failing, and 0 invalid test cases
-        - Tried 33 shrinks of which 10 were successful
+        - 23 passing, 9 failing, and 0 invalid test cases
+        - Tried 32 shrinks of which 6 were successful
 
       - Stopped because nothing left to do
     --- Failure --------------------------------------------------------------------

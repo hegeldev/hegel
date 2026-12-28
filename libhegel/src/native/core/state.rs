@@ -8,8 +8,6 @@ use alloc::vec::Vec;
 use core::fmt::Debug;
 use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
-use once_cell::race::OnceBox;
-
 use rand::{Rng, RngExt};
 
 use crate::native::rng::EngineRng;
@@ -779,11 +777,10 @@ impl Default for FloatGenerationParameters {
 /// or duration of Appendix C) rather than drawing from its sampler
 /// (`libhegel/docs/datetime.md` §6.2, Q4). Drawn from a Beta with mean
 /// [`TARGETED_PROBABILITY`], so most cases target at about that rate while
-/// a thin tail concentrates on the targets. Unlike the other swarm
-/// parameters it is drawn lazily, by the first draw that targets anything
-/// (a date, time, timestamp, offset, duration or zoned datetime draw with
-/// a target in its bounds; [`NativeTestCase::datetime_parameters`]), and
-/// a node drawn at its rate is recorded under the fixed
+/// a thin tail concentrates on the targets. It is drawn with the other
+/// swarm parameters ([`GenerationParameters::draw`]), so every stream of
+/// the case reads the same rate whichever of them draws first. A node
+/// drawn at its rate is recorded under the fixed
 /// [`TARGETED_PROBABILITY`], so the node's kind is the same in every
 /// execution however the case's parameter came out.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -817,11 +814,11 @@ impl Default for DatetimeGenerationParameters {
 }
 
 /// Per-test-case *swarm* parameters: one set of category weights for integer
-/// draws and one for float draws. Drawn once at the start of each generated
-/// test case (see [`Self::draw`]) and held constant across every draw and every
-/// clone-stream of that case. The targeting rate of zoned datetime draws is
-/// the third such parameter, held apart in [`DatetimeGenerationParameters`]
-/// because it is drawn on first use rather than up front.
+/// draws, one for float draws, and the targeting rate of date and time
+/// draws. Drawn at the start of each generated test case (see
+/// [`Self::draw`]) and shared by every draw and every clone-stream of that
+/// case. Only a state machine redraws them, between two rounds
+/// (`NativeTestCase::redraw_generation_parameters`).
 ///
 /// They only ever change *how likely* each category is, never *which* values are
 /// reachable. Because hegel records typed choice *values* and the samplers are
@@ -840,11 +837,14 @@ pub struct GenerationParameters {
     pub integer: IntegerGenerationParameters,
     /// Category weights for float draws.
     pub float: FloatGenerationParameters,
+    /// Targeting rate of date and time draws.
+    pub datetime: DatetimeGenerationParameters,
 }
 
 impl GenerationParameters {
     /// Draw a fresh set of parameters for one test case: independent Dirichlet
-    /// draws for the integer and float weights.
+    /// draws for the integer weights, the float weights and the targeting rate
+    /// of date and time draws.
     ///
     /// [`Self::default`] is the fixed fallback used only when no test-case
     /// parameters have been drawn (a replay-only test case never samples, so it
@@ -855,6 +855,7 @@ impl GenerationParameters {
         Ok(GenerationParameters {
             integer: IntegerGenerationParameters::draw(rng)?,
             float: FloatGenerationParameters::draw(rng)?,
+            datetime: DatetimeGenerationParameters::draw(rng)?,
         })
     }
 }
@@ -1930,9 +1931,6 @@ pub struct FamilyCore {
     /// stream can tell with one atomic load whether its copy is current.
     /// 0 means never set.
     generation_parameters_version: AtomicUsize,
-    /// The zoned datetime draws' targeting rate, drawn from the stream that
-    /// first asks for it; see [`NativeTestCase::datetime_parameters`].
-    datetime_parameters: OnceBox<DatetimeGenerationParameters>,
 }
 
 impl FamilyCore {
@@ -1947,7 +1945,6 @@ impl FamilyCore {
             fresh_ids: Mutex::new(FreshIds::default()),
             generation_parameters: Mutex::new(None),
             generation_parameters_version: AtomicUsize::new(0),
-            datetime_parameters: OnceBox::new(),
         }
     }
 
@@ -2414,28 +2411,6 @@ impl NativeTestCase {
         self.rng = Some(rng);
         self.family.set_budget(self.max_size);
         self
-    }
-
-    /// This test case's [`DatetimeGenerationParameters`]: drawn from this
-    /// stream's RNG the first time any stream of the family asks, which
-    /// the first date, time, timestamp, offset, duration or zoned datetime
-    /// draw with a target in its bounds does, and the default for a family
-    /// that never samples (a replay). Two streams asking at once both
-    /// draw, and both get the value the family kept.
-    pub(crate) fn datetime_parameters(
-        &mut self,
-    ) -> Result<DatetimeGenerationParameters, EngineError> {
-        if let Some(params) = self.family.datetime_parameters.get() {
-            return Ok(*params);
-        }
-        let Some(rng) = self.rng.as_mut() else {
-            return Ok(DatetimeGenerationParameters::default());
-        };
-        let params = DatetimeGenerationParameters::draw(rng)?;
-        Ok(*self
-            .family
-            .datetime_parameters
-            .get_or_init(|| Box::new(params)))
     }
 
     /// The family's swarm [`GenerationParameters`] as of this draw: the

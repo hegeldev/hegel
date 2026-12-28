@@ -445,9 +445,10 @@ never an argument error.
    lying within a gap of the zone holds no value either (step 6), and is
    treated the same way.
 3. Draw `targeted`, a boolean whose rate is a generation parameter drawn
-   per test case with mean 5% (§10, Q4) the first time a zoned draw needs
-   it, and recorded under a fixed weight so the node's kind is the same
-   in every execution. Skip the node when no target lies in the window.
+   per test case with mean 5% (§10, Q4), with the integer and float
+   category weights and so the same for every clone of the test case,
+   and recorded under a fixed weight so the node's kind is the same in
+   every execution. Skip the node when no target lies in the window.
 4. Targeted: pick a target from the zone's transitions in the window
    together with the global interesting instants (Appendix C), as an
    integer index shrinking toward the one nearest 2000-01-01; pick a
