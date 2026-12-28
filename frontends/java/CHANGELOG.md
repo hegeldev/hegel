@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.4 - 2026-12-28
+
+This patch fixes `floats()` and `doubles()` to report an invalid-argument error instead of an internal engine error when exclusive bounds with `allowSubnormal(false)` leave no valid float.
+
+This release updates the bundled libhegel engine to 0.53.10.
+
 ## 0.16.3 - 2026-12-21
 
 This release updates the bundled libhegel engine to 0.53.8.

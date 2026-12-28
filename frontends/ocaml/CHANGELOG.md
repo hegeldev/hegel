@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.29.1 - 2026-12-28
+
+This patch fixes `floats` to fail with an invalid-argument error when `~exclude_min:true` on `infinity` or `~exclude_max:true` on `neg_infinity` leaves no valid float.
+
+This release updates the bundled libhegel engine to 0.53.10.
+
 ## 0.29.0 - 2026-12-21
 
 This release updates the bundled libhegel engine to 0.53.8.
