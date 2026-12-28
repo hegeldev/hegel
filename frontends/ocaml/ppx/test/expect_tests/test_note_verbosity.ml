@@ -55,16 +55,16 @@ let%expect_test "Verbose notes on every case (not just the final replay)" =
     draw_1 = 0
     NOTE_MARKER
     Running test case
-    draw_1 = 55
+    draw_1 = 97
     NOTE_MARKER
     Running test case
-    draw_1 = 79
+    draw_1 = 5
     NOTE_MARKER
     Running test case
-    draw_1 = 98
+    draw_1 = 22
     NOTE_MARKER
     Running test case
-    draw_1 = 39
+    draw_1 = 99
     NOTE_MARKER
     Ending phase: Generate
     |}]

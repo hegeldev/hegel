@@ -270,7 +270,7 @@ let%expect_test "concurrent invariant failures retain their names" =
     state = 0
     Concurrency level: 1
     ---------------- Round 1: group "writes" ----------------
-    [worker 0 +time] Rule: increment
+    [worker 1 +time] Rule: increment
     state = 1
     Invariant stays_zero violated after round 1.
 

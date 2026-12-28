@@ -715,7 +715,7 @@ fn instant_bounds_hold_through_the_wall_clock_window() {
         ..ZonedSpec::default()
     };
     let mut kinds = [0usize; 3];
-    for seed in 0..2000 {
+    for seed in 0..4000 {
         let mut ntc = fresh_ntc(seed);
         let Ok(z) = generate_zoned_datetime(&mut ntc, &tz, &spec) else {
             assert_eq!(ntc.status(), Some(Status::Invalid));

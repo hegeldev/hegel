@@ -11,8 +11,8 @@
 //! second, an hour or a day of the target's wall time (for a transition,
 //! the wall time just after it), which is how gap times, both folds and
 //! the exact boundary instants are reached; its rate is a per-case
-//! generation parameter ([`DatetimeGenerationParameters`], drawn by the
-//! first draw of the case that targets anything), recorded under the
+//! generation parameter ([`DatetimeGenerationParameters`], drawn with
+//! the case's other swarm parameters), recorded under the
 //! fixed [`TARGETED_PROBABILITY`] so the node's kind is the same in every
 //! execution. The date and time nodes are the ones `generate_datetime`
 //! draws over the window, the time counted in units of the precision; a
@@ -977,12 +977,13 @@ fn draw_from_instant(
     );
     let towards = values.index_at(i128::from(EPOCH_2000) * NS) as i64;
     let targets = values.targets(instant_ns(min), instant_ns(max));
+    let params = ntc.generation_parameters();
     let targeted = if targets.is_empty() {
         0.0
     } else {
-        ntc.datetime_parameters()?.targeted_probability
+        params.datetime.targeted_probability
     };
-    let integer = ntc.generation_parameters().integer;
+    let integer = params.integer;
     let index =
         ntc.draw_integer_from(IntegerChoice::small(0, last, towards), move |kind, rng| {
             if !targets.is_empty() && weighted_boolean_sample_precise(targeted, rng) {
@@ -1143,7 +1144,7 @@ fn draw_wall(
     }
     let DatetimeGenerationParameters {
         targeted_probability,
-    } = ntc.datetime_parameters()?;
+    } = ntc.generation_parameters().datetime;
     if !ntc.weighted_as(TARGETED_PROBABILITY, targeted_probability)? {
         return draw_datetime_in(ntc, window, unit, Sampling::Biased, avoid);
     }

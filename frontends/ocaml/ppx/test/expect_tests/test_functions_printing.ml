@@ -232,7 +232,7 @@ let%expect_test "function call only prints the first time in normal verbosity" =
     {|
     --- Failure --------------------------------------------------------------------
 
-    function 10 = 586
+    function 10 = 84
 
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     rerun with: ~failure_blobs:[ "<BLOB>" ]
@@ -247,41 +247,41 @@ let%expect_test "function call prints every time in verbose/debug verbosity" =
     {|
     Starting phase: Generate
     Running test case
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     Running test case
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     Running test case
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     Running test case
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     Running test case
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     Ending phase: Generate
     Running test case
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     --- Failure --------------------------------------------------------------------
 
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
 
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     rerun with: ~failure_blobs:[ "<BLOB>" ]
@@ -294,49 +294,49 @@ let%expect_test "function call prints every time in verbose/debug verbosity" =
     no config file loaded
     Starting phase: Generate
     Running test case
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     <BACKTRACE>
     test case #1: status = Interesting, choices = 1
     Running test case
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     <BACKTRACE>
     Running test case
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     <BACKTRACE>
     Running test case
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     <BACKTRACE>
     Running test case
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     <BACKTRACE>
     Ending phase: Generate
     Running test case
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     <BACKTRACE>
     Test done. interesting_test_cases=1
     --- Failure --------------------------------------------------------------------
 
-    function 10 = 586
-    function 10 = 586
-    function 10 = 586
+    function 10 = 84
+    function 10 = 84
+    function 10 = 84
 
     Exception: File "ppx/test/expect_tests/test_functions_printing.ml", line LINE, characters C1-C2: Assertion failed
     rerun with: ~failure_blobs:[ "<BLOB>" ]

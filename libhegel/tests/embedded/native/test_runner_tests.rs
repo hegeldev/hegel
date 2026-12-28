@@ -2980,7 +2980,7 @@ fn one_reported_failure_shrinks_a_smaller_failure_found_while_shrinking() {
             .derandomize(true)
             .report_multiple_failures(false)
             .verbosity(Verbosity::Quiet),
-        "k",
+        "smaller-failure", // seed that reaches the large then small failure range
         |ds| {
             let Ok(x) = rint(ds, 0, 10_000) else {
                 return TestCaseResult::Overrun;

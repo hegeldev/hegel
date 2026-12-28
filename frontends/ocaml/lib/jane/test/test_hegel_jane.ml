@@ -89,7 +89,7 @@ let test_ofdays_default_bounds () =
   let module Ofday = Core.Time_ns.Ofday in
   let saw_end_of_day = ref false in
   let saw_within_day = ref false in
-  run_hegel_test ~settings:(Settings.create ~test_cases:100 ~seed:1 ()) (fun tc ->
+  run_hegel_test ~settings:(Settings.create ~test_cases:1000 ~seed:1 ()) (fun tc ->
     let t = draw tc (Hegel_jane.ofdays ()) in
     assert (Ofday.( >= ) t Ofday.start_of_day && Ofday.( <= ) t Ofday.start_of_next_day);
     if Ofday.equal t Ofday.start_of_next_day
