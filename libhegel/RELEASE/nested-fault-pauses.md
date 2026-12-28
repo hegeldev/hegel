@@ -1,0 +1,3 @@
+RELEASE_TYPE: patch
+
+This patch makes `hegel_pause_faults` and `hegel_unpause_faults` count outstanding pauses across the process. Only the first of several outstanding pauses runs Antithesis's fault-control program with `--pause`, and faults resume only at the last matching unpause. Before, an unpause resumed faults at once, so when two stateful invariants declared with `pause_faults` ran concurrently, or a paused section contained another, the first unpause let faults back in while the other check was still running. A failed pause does not count, and an unpause with no pause outstanding still runs the program.

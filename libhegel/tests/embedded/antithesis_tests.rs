@@ -466,3 +466,62 @@ fn setup_complete_stops_waiting_when_the_rollout_file_is_deleted() {
     let reported = setup_complete_while(|file| std::fs::remove_file(file).unwrap());
     assert_eq!(reported, SETUP_COMPLETE_LINE.repeat(2));
 }
+
+/// The flags a [`counting_control`] stand-in has been run with.
+type FlagLog = Arc<Mutex<Vec<&'static str>>>;
+
+/// A fault-control stand-in recording each flag it is run with into the
+/// returned log, and failing when run with `failing`.
+fn counting_control(
+    failing: &'static str,
+) -> (impl Fn(&'static str) -> Result<(), String>, FlagLog) {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&calls);
+    let control = move |flag: &'static str| {
+        log.lock().unwrap().push(flag);
+        if flag == failing {
+            Err(flag.to_string())
+        } else {
+            Ok(())
+        }
+    };
+    (control, calls)
+}
+
+#[test]
+fn only_the_outermost_pause_and_unpause_run_the_program() {
+    let pauses = crate::sys::sync::Mutex::new(0);
+    let (control, calls) = counting_control("");
+    counted_pause(&pauses, || control(PAUSE_FLAG)).unwrap();
+    counted_pause(&pauses, || control(PAUSE_FLAG)).unwrap();
+    counted_unpause(&pauses, || control(UNPAUSE_FLAG)).unwrap();
+    assert_eq!(*calls.lock().unwrap(), ["--pause"]);
+    counted_unpause(&pauses, || control(UNPAUSE_FLAG)).unwrap();
+    assert_eq!(*calls.lock().unwrap(), ["--pause", "--unpause"]);
+    assert_eq!(*pauses.lock(), 0);
+}
+
+#[test]
+fn a_failed_pause_does_not_count() {
+    let pauses = crate::sys::sync::Mutex::new(0);
+    let (control, calls) = counting_control("--pause");
+    assert_eq!(
+        counted_pause(&pauses, || control(PAUSE_FLAG)),
+        Err("--pause".to_string())
+    );
+    assert_eq!(*pauses.lock(), 0);
+    counted_pause(&pauses, || control(PAUSE_FLAG)).unwrap_err();
+    assert_eq!(*calls.lock().unwrap(), ["--pause", "--pause"]);
+}
+
+#[test]
+fn an_unpause_with_no_pause_outstanding_still_runs_the_program() {
+    let pauses = crate::sys::sync::Mutex::new(0);
+    let (control, calls) = counting_control("--unpause");
+    assert_eq!(
+        counted_unpause(&pauses, || control(UNPAUSE_FLAG)),
+        Err("--unpause".to_string())
+    );
+    assert_eq!(*calls.lock().unwrap(), ["--unpause"]);
+    assert_eq!(*pauses.lock(), 0);
+}

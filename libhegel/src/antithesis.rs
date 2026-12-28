@@ -26,11 +26,13 @@
 //! `--unpause`. [`pause_faults`] and [`unpause_faults`] run it for the
 //! stateful invariants a frontend declares with `pause_faults`, so no fault
 //! lands in the middle of such a check; when the variable is unset or names
-//! nothing that exists they do nothing.
+//! nothing that exists they do nothing. Pauses nest: faults resume only when
+//! every pause in the process has been matched by an unpause.
 
 use crate::backend::RunError;
 use crate::settings::Output;
 use crate::sys::FuzzSource;
+use crate::sys::sync::Mutex;
 use alloc::format;
 use alloc::string::String;
 
@@ -64,20 +66,51 @@ const PAUSE_FLAG: &str = "--pause";
 /// The fault-control program's flag to resume fault injection.
 const UNPAUSE_FLAG: &str = "--unpause";
 
-/// Ask Antithesis to stop injecting faults until [`unpause_faults`], by
-/// running the program `ANTITHESIS_FAULT_CONTROL` names with `--pause`.
-/// Does nothing when the variable is unset or names nothing that exists.
-/// `Err` carries the message to report when the program fails.
+/// How many pauses are outstanding in this process. Antithesis's pause is
+/// not nested, so only the first pause and the last unpause run the
+/// fault-control program; the lock is held while it runs, so a second
+/// pauser returns only once faults are paused.
+static PAUSES: Mutex<usize> = Mutex::new(0);
+
+/// Ask Antithesis to stop injecting faults until the matching
+/// [`unpause_faults`], by running the program `ANTITHESIS_FAULT_CONTROL`
+/// names with `--pause` unless faults are already paused. Does nothing when
+/// the variable is unset or names nothing that exists. `Err` carries the
+/// message to report when the program fails, and the pause then does not
+/// count.
 pub(crate) fn pause_faults() -> Result<(), String> {
-    fault_control(PAUSE_FLAG)
+    counted_pause(&PAUSES, || fault_control(PAUSE_FLAG))
 }
 
 /// Resume fault injection held by [`pause_faults`], by running the program
-/// `ANTITHESIS_FAULT_CONTROL` names with `--unpause`. Does nothing when the
-/// variable is unset or names nothing that exists. `Err` carries the
-/// message to report when the program fails.
+/// `ANTITHESIS_FAULT_CONTROL` names with `--unpause` once no other pause is
+/// outstanding. Does nothing when the variable is unset or names nothing
+/// that exists. `Err` carries the message to report when the program fails.
 pub(crate) fn unpause_faults() -> Result<(), String> {
-    fault_control(UNPAUSE_FLAG)
+    counted_unpause(&PAUSES, || fault_control(UNPAUSE_FLAG))
+}
+
+fn counted_pause(
+    pauses: &Mutex<usize>,
+    pause: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let mut pauses = pauses.lock();
+    if *pauses == 0 {
+        pause()?;
+    }
+    *pauses += 1;
+    Ok(())
+}
+
+/// An unpause with no pause outstanding still runs the program: resuming
+/// faults that are not paused is harmless.
+fn counted_unpause(
+    pauses: &Mutex<usize>,
+    unpause: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let mut pauses = pauses.lock();
+    *pauses = pauses.saturating_sub(1);
+    if *pauses == 0 { unpause() } else { Ok(()) }
 }
 
 #[cfg(unix)]
