@@ -1,0 +1,65 @@
+hegel report: {{ report.source }}{% if report.against %} (compared with {{ report.against }}){% endif %}
+
+
+{% for p in report.properties %}
+{% set c = p.current %}
+
+== {{ c.property }}
+   {{ c.outcome | upper }}{% if c.first_failure_at %} at test case {{ c.first_failure_at | num }} of {{ c.cases | num }}{% else %} after {{ c.cases | num }} test cases{% endif %}: {{ c.passed | num }} passed, {{ c.gave_up | num }} gave up ({{ c.gave_up_share | pct }}), {{ c.failures | length }} failed
+
+   flags:
+{% for f in p.flags %}
+     {{ f.kind | rpad(8) }} {{ f.message }}
+{% else %}
+     none
+{% endfor %}
+{% for f in c.failures %}
+
+   failure {{ loop.index }}: {{ f.origin }}
+     {{ f.message | clip(300) }}
+     shrunk from {{ f.found_chars | num }} to {{ f.minimal_chars | num }} characters:
+{{ f.minimal | indent(7, true) }}
+{% if f.reproduction_blob %}
+     reproduction blob: {{ f.reproduction_blob }}
+{% endif %}
+{% endfor %}
+{% if c.gave_up %}
+
+   gave up:
+{% for r in c.gave_up_reasons %}
+     {{ r.count | num | lpad(7) }}  {{ r.label }}
+{% endfor %}
+     carrying:
+{% for r in c.gave_up_features[:5] %}
+     {{ r.count | num | lpad(7) }}  {{ r.label }}
+{% endfor %}
+{% endif %}
+{% if c.features %}
+
+   features ({{ c.features | length }}):
+{% for r in c.features[:25] %}
+     {{ r.count | num | lpad(7) }}  {{ r.share | pct | lpad(6) }}  {{ r.label }}
+{% endfor %}
+{% if c.features | length > 25 %}
+     ... {{ c.features | length - 25 }} more
+{% endif %}
+{% endif %}
+{% if c.inputs %}
+
+   inputs: {{ c.inputs.distinct | num }} distinct of {{ c.inputs.recorded | num }}, {{ c.inputs.repeat_share | pct }} repeats (most common {{ c.inputs.max_repeat }} times)
+{% endif %}
+{% for t in c.timing %}
+   timing {{ t.key }}: p50 {{ t.p50 | ms }}, p90 {{ t.p90 | ms }}, p99 {{ t.p99 | ms }}, max {{ t.max | ms }}
+{% endfor %}
+{% if p.previous %}
+
+   since the previous run:
+{% for ch in p.changes %}
+     {{ ch.measure }}: {{ ch.before }} -> {{ ch.after }}{% if ch.delta is not none %} ({{ ch.delta | signed }}){% endif %}
+
+{% endfor %}
+{% endif %}
+{% for m in p.missing %}
+   not recorded: {{ m }}
+{% endfor %}
+{% endfor %}

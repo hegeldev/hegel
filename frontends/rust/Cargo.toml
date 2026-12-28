@@ -118,6 +118,8 @@ jiff = { version = "0.2", default-features = false, features = ["std"], optional
 # copy of the database.
 chrono-tz = { version = "0.10.4", default-features = false, optional = true }
 time = { version = "0.3.45", default-features = false, optional = true }
+serde = { version = "1.0", features = ["derive"], optional = true }
+minijinja = { version = "2", optional = true }
 
 [dev-dependencies]
 regex = "1.0"
@@ -156,6 +158,14 @@ serde_json = ["dep:serde_json"]
 serde_json_raw_value = ["serde_json", "serde_json/raw_value"]
 # Deprecated no-op: the engine is always linked in as a Rust dependency now.
 static-engine = []
+# The `hegel::report` module and the `hegel-report` binary: summaries of the
+# observability records a run writes.
+report = ["dep:serde_json", "dep:serde", "dep:minijinja"]
+
+[[bin]]
+name = "hegel-report"
+path = "src/bin/hegel_report.rs"
+required-features = ["report"]
 
 
 [package.metadata.docs.rs]
