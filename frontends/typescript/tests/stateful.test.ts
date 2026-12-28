@@ -750,6 +750,132 @@ describe("usage errors", () => {
 // ---------------------------------------------------------------------------
 
 describe("stateful.runAsync", () => {
+  test("rejects invalid worker counts and groups before starting a machine", async () => {
+    await hegel.testAsync(
+      async (tc) => {
+        for (const [minConcurrency, maxConcurrency] of [
+          [0, 1],
+          [3, 2],
+          [1.5, 2],
+          [1, NaN],
+          [2, 2 ** 32],
+        ]) {
+          await expect(
+            runAsync(tc, stackMachine, { items: [] }, { minConcurrency, maxConcurrency }),
+          ).rejects.toThrow(/concurrency bounds/);
+        }
+        for (const groups of [[], ["a", "a"], [1] as unknown as string[]]) {
+          const machine = { rules: { add: { apply: () => {}, groups } } };
+          await expect(runAsync(tc, machine, {}, { minConcurrency: 2 })).rejects.toThrow(
+            /distinct groups/,
+          );
+        }
+      },
+      { ...deterministic, testCases: 1 },
+    );
+  });
+
+  test("keeps disjoint groups apart even when a worker rejects its rule", async () => {
+    const seen = new Set<string>();
+    let rejections = 0;
+    await hegel.testAsync(
+      async (tc) => {
+        const running: string[] = [];
+        const rule = (group: string) => ({
+          groups: [group],
+          async apply(worker: hegel.TestCase) {
+            if (worker.draw(gs.booleans())) {
+              rejections++;
+              worker.assume(false);
+            }
+            seen.add(group);
+            running.push(group);
+            await Promise.resolve();
+            expect(new Set(running)).toEqual(new Set([group]));
+            running.pop();
+          },
+        });
+        await runAsync(
+          tc,
+          { rules: { read: rule("readers"), write: rule("writers") } },
+          {},
+          { maxConcurrency: 3, stepCount: 5 },
+        );
+      },
+      { ...deterministic, testCases: 20 },
+    );
+    expect(seen.size).toBe(2);
+    expect(rejections).toBeGreaterThan(0);
+  });
+
+  test("waits for outstanding rules when a peer fails", async () => {
+    let overlaps = 0;
+    await hegel.testAsync(
+      async (tc) => {
+        let started = 0;
+        let finished = 0;
+        const fail = async (worker: hegel.TestCase) => {
+          const index = started++;
+          if (index === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 1));
+            worker.draw(gs.booleans());
+          } else {
+            overlaps++;
+          }
+          finished++;
+          throw new Error(`failure ${index}`);
+        };
+        const error = await runAsync(
+          tc,
+          { rules: { fail } },
+          {},
+          { minConcurrency: 2, stepCount: 1 },
+        ).catch((error: unknown) => error);
+        expect(error).toEqual(started ? new Error("failure 0") : undefined);
+        expect(finished).toBe(started);
+      },
+      { ...deterministic, testCases: 20 },
+    );
+    expect(overlaps).toBeGreaterThan(0);
+  });
+
+  test("only overlaps rules when requested and always joins before checking invariants", async () => {
+    for (const concurrency of [1, 2]) {
+      let peak = 0;
+      await hegel.testAsync(
+        async (tc) => {
+          const state = { active: 0 };
+          await runAsync(
+            tc,
+            {
+              rules: {
+                async increment(worker, s) {
+                  peak = Math.max(peak, ++s.active);
+                  await Promise.resolve();
+                  worker.draw(gs.booleans());
+                  s.active--;
+                },
+              },
+              invariants: {
+                joined: {
+                  alwaysCheck: true,
+                  check: (_, s) => {
+                    expect(s.active).toBe(0);
+                  },
+                },
+              },
+            },
+            state,
+            { stepCount: 4, minConcurrency: concurrency },
+          );
+          expect(state.active).toBe(0);
+        },
+        { ...deterministic, testCases: 20 },
+      );
+      expect(peak).toBe(concurrency);
+    }
+  });
+
   test("awaits asynchronous rules and invariants", async () => {
     let steps = 0;
     await hegel.testAsync(

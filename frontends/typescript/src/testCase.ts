@@ -58,6 +58,9 @@ export class ExplicitExampleError extends Error {
 
 /** The registration for a state machine, see {@link DataSource.newStateMachine}. */
 export interface StateMachineSpec {
+  minConcurrency: number;
+  maxConcurrency: number;
+  ruleGroups: readonly (readonly number[])[];
   ruleNames: readonly string[];
   /** Parallel to `ruleNames`: each rule's selection weight, finite and positive. */
   ruleWeights: readonly number[];
@@ -143,14 +146,14 @@ export interface DataSource {
    */
   drawGrammar(spec: GrammarSpec, terminal: (index: number) => string): string;
 
-  /** Register a sequential state machine (single group, concurrency 1). */
+  /** Register a state machine and start its workers. */
   newStateMachine(spec: StateMachineSpec): number;
-  /** Start the next round; `false` once the machine is finished. */
-  stateMachineNextRound(machineId: number): boolean;
+  /** Start the next round, or return `null` once the machine is finished. */
+  stateMachineNextRound(machineId: number): { group: number; concurrency: number } | null;
   /** The index of the next rule to run this round, or `null` at the join point. */
-  stateMachineNextRule(machineId: number): number | null;
+  stateMachineNextRule(machineId: number, worker: number): number | null;
   /** Report the rule last returned by {@link stateMachineNextRule} as rejected. */
-  stateMachineRuleRejected(machineId: number): void;
+  stateMachineRuleRejected(machineId: number, worker: number): void;
   /** Whether invariant `invariantIndex` should run at the current join point. */
   stateMachineShouldCheckInvariant(machineId: number, invariantIndex: number): boolean;
   /**

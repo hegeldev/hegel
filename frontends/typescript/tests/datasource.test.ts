@@ -150,7 +150,7 @@ class FakeDataSource implements DataSource {
     throw new Error("not supported by FakeDataSource");
   }
 
-  stateMachineNextRound(_machineId: number): boolean {
+  stateMachineNextRound(_machineId: number): never {
     throw new Error("not supported by FakeDataSource");
   }
 

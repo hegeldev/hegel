@@ -301,6 +301,12 @@ impl NativeStateMachine {
             step_count >= 1,
             "Stateful testing: step count must be at least 1"
         );
+        #[cfg(target_family = "wasm")]
+        if max_concurrency > (isize::MAX as usize / size_of::<WorkerState>()) as i64 {
+            return Err(EngineError::InvalidArgument(
+                "too many state machine workers for WebAssembly".to_string(),
+            ));
+        }
         Ok(NativeStateMachine {
             groups: Vec::new(),
             group_ids: Vec::new(),
