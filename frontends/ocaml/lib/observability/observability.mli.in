@@ -218,14 +218,16 @@ module Observation : sig
       drawing each argument under [generate:<argname>].
 
       [overall:gc] records time spent in minor collections, major GC slices
-      and finalizers on the test thread. A collection triggered by a finalizer
-      counts only once. Draws, rules and invariants use a monotonic clock
-      that pauses during GC on the thread running them.
+      and finalizers on the test thread and concurrent state machine workers.
+      It sums time across threads, so it can exceed elapsed time. Workers on
+      the test thread and collections triggered by finalizers count only once.
+      GC timing can miss work if a custom scheduler moves a running callback
+      between threads. Draws, rules and invariants use a monotonic clock that
+      pauses during GC on the thread running them.
 
       GC timing is approximate. Heap compaction and some time spent waiting
       for other domains during stop-the-world pauses can still appear in draw
-      and execution times. [overall:gc] currently omits GC work on concurrent
-      state machine workers. If an exception escapes a finalizer, timings
+      and execution times. If an exception escapes a finalizer, timings
       can be inaccurate for the rest of that case. Timing resumes at the
       start of the next observed case on that thread.
 

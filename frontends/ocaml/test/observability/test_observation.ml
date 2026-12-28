@@ -401,6 +401,38 @@ let check_gc_excluded_from_draw_time () =
     (List.assoc "generate:number" case.timing)
 ;;
 
+let test_worker_gc () =
+  let step _ () fail =
+    simulate_gc_pause ~major:false ~milliseconds:5;
+    if fail then raise Exit
+  in
+  let rule = Stateful.Concurrent_rule.create ~name:"pause" ~step () in
+  let test concurrency clock =
+    let started = clock () in
+    let case =
+      observe_case (fun tc ->
+        let run ~fail =
+          Stateful.run_concurrent_internal
+            tc
+            ~init:fail
+            ~rules:[ rule ]
+            ~invariants:[]
+            ~concurrency
+            ~step_count:1
+        in
+        run ~fail:false;
+        Alcotest.check_raises "worker failure" Exit (fun () -> run ~fail:true))
+    in
+    check_duration
+      "GC in successful and failing workers"
+      ~minimum:0.010
+      ~maximum:(clock () -. started)
+      (List.assoc "overall:gc" case.timing)
+  in
+  test Test_helpers.sequential_concurrency Ffi.gc_cumulative_time;
+  test Concurrency.threads Unix.gettimeofday
+;;
+
 let test_gc_inside_finalizer () =
   let before_finalizer = ref 0.
   and finalizer_time = ref 0.
@@ -1296,6 +1328,7 @@ let tests =
     ; "draws and notes keep their order", test_draw_and_note_order
     ; "debug output prints each note once", test_debug_note_output
     ; "draw time excludes garbage collection", check_gc_excluded_from_draw_time
+    ; "GC on a state machine worker counts once", test_worker_gc
     ; "GC inside a finalizer counts once", test_gc_inside_finalizer
     ; "GC timing recovers after a finalizer raises", test_gc_after_raising_finalizer
     ; "nested silent draws record the outer value", test_nested_silent_draws

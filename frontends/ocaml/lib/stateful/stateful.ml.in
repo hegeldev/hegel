@@ -222,9 +222,12 @@ let%template dispatch_round
   =
   let cases = init_worker_tcs tc ~num_workers in
   spawn_join_n ~n:num_workers ~f:(fun ctx worker_index ->
-    match work ctx ~worker_index (List.nth cases worker_index) with
-    | () -> None
-    | exception exn -> Some (exn, Printexc.get_raw_backtrace ()))
+    let worker = List.nth cases worker_index in
+    Internal.state_machine_observe_worker worker (fun () ->
+      match work ctx ~worker_index worker with
+      | () -> None
+      | exception exn -> Some (exn, Printexc.get_raw_backtrace ()))
+    NONTAIL)
 [@@mode (m, c) = ((portable, contended), (nonportable, uncontended))]
 ;;
 
