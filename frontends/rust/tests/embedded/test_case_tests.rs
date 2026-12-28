@@ -20,7 +20,7 @@ fn emitting_test_case() -> (RunHandle, TestCase) {
     let c_tc = run
         .next_test_case()
         .expect("the engine schedules at least one case");
-    let tc = TestCase::new(Arc::new(c_tc), true);
+    let tc = TestCase::new(Arc::new(c_tc), true, None);
     (run, tc)
 }
 

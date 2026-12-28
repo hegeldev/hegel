@@ -5,6 +5,7 @@ use super::{Generator, PrintableGenerator, TestCase, label_from_name};
 use crate::control::hegel_internal_assert;
 use crate::ffi;
 use crate::ffi::sys as hegel_c;
+use crate::observability::ObservationJson;
 use crate::pretty::PrettyPrinter;
 use crate::test_case::{full_ranges, invalid_argument};
 
@@ -247,6 +248,10 @@ impl Generator<String> for TextGenerator {
         *TEXT_LABEL
     }
 
+    fn observation_json(&self, value: &String) -> Option<ObservationJson> {
+        Some(ObservationJson::String(value.clone()))
+    }
+
     fn do_draw(&self, tc: &TestCase) -> String {
         tc.generate_string(self.handle())
     }
@@ -363,6 +368,10 @@ impl Generator<char> for CharactersGenerator {
         *CHARACTERS_LABEL
     }
 
+    fn observation_json(&self, value: &char) -> Option<ObservationJson> {
+        Some(ObservationJson::String(value.to_string()))
+    }
+
     fn do_draw(&self, tc: &TestCase) -> char {
         let s = tc.generate_string(self.handle());
         let mut chars = s.chars();
@@ -429,6 +438,10 @@ static REGEX_LABEL: LazyLock<u64> = LazyLock::new(|| label_from_name("hegel.from
 impl Generator<String> for RegexGenerator {
     fn label(&self) -> u64 {
         *REGEX_LABEL
+    }
+
+    fn observation_json(&self, value: &String) -> Option<ObservationJson> {
+        Some(ObservationJson::String(value.clone()))
     }
 
     fn do_draw(&self, tc: &TestCase) -> String {
@@ -516,6 +529,10 @@ impl Generator<String> for EmailGenerator {
         *EMAIL_LABEL
     }
 
+    fn observation_json(&self, value: &String) -> Option<ObservationJson> {
+        Some(ObservationJson::String(value.clone()))
+    }
+
     fn do_draw(&self, tc: &TestCase) -> String {
         let handle = self.handle.get_or_init(|| {
             ffi::StringGenerator::email().unwrap_or_else(|msg| invalid_argument!("{msg}"))
@@ -541,6 +558,10 @@ static URL_LABEL: LazyLock<u64> = LazyLock::new(|| label_from_name("hegel.urls")
 impl Generator<String> for UrlGenerator {
     fn label(&self) -> u64 {
         *URL_LABEL
+    }
+
+    fn observation_json(&self, value: &String) -> Option<ObservationJson> {
+        Some(ObservationJson::String(value.clone()))
     }
 
     fn do_draw(&self, tc: &TestCase) -> String {
@@ -578,6 +599,10 @@ static DOMAIN_LABEL: LazyLock<u64> = LazyLock::new(|| label_from_name("hegel.dom
 impl Generator<String> for DomainGenerator {
     fn label(&self) -> u64 {
         *DOMAIN_LABEL
+    }
+
+    fn observation_json(&self, value: &String) -> Option<ObservationJson> {
+        Some(ObservationJson::String(value.clone()))
     }
 
     fn do_draw(&self, tc: &TestCase) -> String {
@@ -698,6 +723,10 @@ impl Generator<String> for DateStringGenerator {
         *DATE_STRING_LABEL
     }
 
+    fn observation_json(&self, value: &String) -> Option<ObservationJson> {
+        Some(ObservationJson::String(value.clone()))
+    }
+
     fn do_draw(&self, tc: &TestCase) -> String {
         format_date(tc.generate_date(full_ranges::MIN_DATE, full_ranges::MAX_DATE, None))
     }
@@ -722,6 +751,10 @@ static TIME_STRING_LABEL: LazyLock<u64> = LazyLock::new(|| label_from_name("hege
 impl Generator<String> for TimeStringGenerator {
     fn label(&self) -> u64 {
         *TIME_STRING_LABEL
+    }
+
+    fn observation_json(&self, value: &String) -> Option<ObservationJson> {
+        Some(ObservationJson::String(value.clone()))
     }
 
     fn do_draw(&self, tc: &TestCase) -> String {
@@ -751,6 +784,10 @@ static DATETIME_STRING_LABEL: LazyLock<u64> = LazyLock::new(|| label_from_name("
 impl Generator<String> for DateTimeStringGenerator {
     fn label(&self) -> u64 {
         *DATETIME_STRING_LABEL
+    }
+
+    fn observation_json(&self, value: &String) -> Option<ObservationJson> {
+        Some(ObservationJson::String(value.clone()))
     }
 
     fn do_draw(&self, tc: &TestCase) -> String {
@@ -795,6 +832,10 @@ static UUIDS_LABEL: LazyLock<u64> = LazyLock::new(|| label_from_name("hegel.uuid
 impl Generator<String> for UuidsGenerator {
     fn label(&self) -> u64 {
         *UUIDS_LABEL
+    }
+
+    fn observation_json(&self, value: &String) -> Option<ObservationJson> {
+        Some(ObservationJson::String(value.clone()))
     }
 
     fn do_draw(&self, tc: &TestCase) -> String {

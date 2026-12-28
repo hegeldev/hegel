@@ -201,7 +201,11 @@ Options:
   --verbosity <LEVEL>                    quiet | normal | verbose | debug
   --phases <NAMES>                       Comma-separated phases to run: explicit,
                                          reuse, generate, target, shrink
-  --suppress-health-check <NAMES>        Comma-separated health check names
+  --observability <PATH|disabled|default>
+                                         Directory for observability records
+  --observability-phases <NAMES>         Comma-separated phases whose test cases
+                                         are recorded
+  --suppress-health-check <NAMES>       Comma-separated health check names
                                          (filter_too_much, too_slow,
                                          test_cases_too_large,
                                          large_initial_test_case), or 'all'

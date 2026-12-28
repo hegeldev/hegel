@@ -1,5 +1,6 @@
 use super::generators::draw_and_print_value;
 use super::{Generator, PrintableGenerator, TestCase, label_from_name};
+use crate::observability::ObservationJson;
 use crate::pretty::PrettyPrinter;
 use crate::test_case::invalid_argument;
 use std::fmt::Debug;
@@ -94,6 +95,12 @@ pub trait Float: Copy + PartialOrd {
     /// exactly representable at this type's width.
     #[doc(hidden)]
     fn from_f64(v: f64) -> Self;
+    /// This value as the f64 its observability JSON carries: the nearest
+    /// f64 to its printed decimal, so an f32 reports the digits it prints.
+    #[doc(hidden)]
+    fn to_json_f64(self) -> f64 {
+        self.to_f64()
+    }
 }
 
 impl Float for f32 {
@@ -104,6 +111,9 @@ impl Float for f32 {
     }
     fn from_f64(v: f64) -> Self {
         v as f32
+    }
+    fn to_json_f64(self) -> f64 {
+        self.to_string().parse().unwrap_or(f64::from(self))
     }
 }
 
@@ -158,6 +168,19 @@ impl<T> IntegerGenerator<T> {
     }
 }
 
+/// `value` as JSON: an integer, or a float when it is a `u128` beyond the
+/// range of `i128`.
+fn integer_json<T: Integer>(value: T) -> ObservationJson {
+    let bytes = value.to_le17();
+    let mut low = [0u8; 16];
+    low.copy_from_slice(&bytes[..16]);
+    if bytes[16] == 0 && bytes[15] & 0x80 != 0 {
+        ObservationJson::Float(u128::from_le_bytes(low) as f64)
+    } else {
+        ObservationJson::Integer(i128::from_le_bytes(low))
+    }
+}
+
 impl<T: Integer> Generator<T> for IntegerGenerator<T> {
     fn label(&self) -> u64 {
         self.label
@@ -173,6 +196,10 @@ impl<T: Integer> Generator<T> for IntegerGenerator<T> {
             (Some(lo), Some(hi)) => T::from_i64(tc.generate_integer_i64(lo, hi)),
             _ => T::from_le17(tc.generate_integer_le17(&min.to_le17(), &max.to_le17())),
         }
+    }
+
+    fn observation_json(&self, value: &T) -> Option<ObservationJson> {
+        Some(integer_json(*value))
     }
 }
 
@@ -427,6 +454,10 @@ impl<T: Float> Generator<T> for FloatGenerator<T> {
             params.smallest_nonzero_magnitude,
         );
         T::from_f64(v)
+    }
+
+    fn observation_json(&self, value: &T) -> Option<ObservationJson> {
+        Some(ObservationJson::Float(value.to_json_f64()))
     }
 }
 

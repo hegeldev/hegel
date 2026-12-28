@@ -885,7 +885,7 @@ fn wall_time_at_offset(
         ),
     };
     if lo > hi {
-        tc.reject();
+        tc.reject_internal();
     }
     tc.draw_silent(
         naive_datetimes()
@@ -1182,7 +1182,7 @@ impl<G: Generator<chrono_tz::Tz> + 'static> zoned::Zones<chrono_tz::Tz> for G {
                 )
             }
         };
-        chrono_tz_datetime(&z).unwrap_or_else(|| tc.reject())
+        chrono_tz_datetime(&z).unwrap_or_else(|| tc.reject_internal())
     }
 }
 

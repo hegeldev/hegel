@@ -1,5 +1,6 @@
 use super::generators::draw_and_print_value;
 use super::{Generator, PrintableGenerator, TestCase, label_from_name};
+use crate::observability::ObservationJson;
 use crate::pretty::PrettyPrinter;
 use std::fmt::Debug;
 use std::sync::LazyLock;
@@ -55,6 +56,10 @@ impl Generator<bool> for BoolGenerator {
 
     fn do_draw(&self, tc: &TestCase) -> bool {
         tc.generate_boolean(self.p)
+    }
+
+    fn observation_json(&self, value: &bool) -> Option<ObservationJson> {
+        Some(ObservationJson::Bool(*value))
     }
 }
 

@@ -81,8 +81,8 @@ pub enum PrinterError {
     DeadSlot,
     /// `end_group` was executed with no group open.
     UnbalancedGroup,
-    /// `commit_speculative` or `abort_speculative` was called with no open
-    /// speculative region on the target.
+    /// `commit_speculative`, `abort_speculative` or `speculative_value` was
+    /// called with no open speculative region on the target.
     NoSpeculation,
     /// `value` was called while a deferred session was outstanding.
     UnresolvedDeferred,
@@ -98,7 +98,9 @@ impl core::fmt::Display for PrinterError {
         f.write_str(match self {
             PrinterError::DeadSlot => "print region used after its printing session ended",
             PrinterError::UnbalancedGroup => "end_group without a matching begin_group",
-            PrinterError::NoSpeculation => "commit or abort without an open speculative region",
+            PrinterError::NoSpeculation => {
+                "commit, abort or read without an open speculative region"
+            }
             PrinterError::UnresolvedDeferred => "printer has unresolved deferred slots",
             PrinterError::NothingToResolve => "resolve called with no outstanding deferred slots",
             PrinterError::WidthFixed => {
@@ -276,6 +278,27 @@ impl Slots {
     fn last_significant<'c>(&self, mut cmds: impl Iterator<Item = &'c Cmd>) -> Option<&'c Cmd> {
         cmds.find(|cmd| !matches!(cmd, Cmd::ShiftIndent(_)) && !self.is_stale(cmd))
     }
+}
+
+/// The layout of `cmds` when they are all text, which is the texts in
+/// order: text never breaks, and a document of its own starts unindented.
+/// Most drawn values print as text alone, and this skips building a
+/// renderer for them.
+fn plain_text(cmds: &[Cmd]) -> Option<String> {
+    let mut len = 0;
+    for cmd in cmds {
+        match cmd {
+            Cmd::Text(s) => len += s.len(),
+            _ => return None,
+        }
+    }
+    let mut out = String::with_capacity(len);
+    for cmd in cmds {
+        if let Cmd::Text(s) = cmd {
+            out.push_str(s);
+        }
+    }
+    Some(out)
 }
 
 fn note_cmds(text: &str, line_prefix: Option<&str>) -> Vec<Cmd> {
@@ -738,6 +761,38 @@ impl Printer {
             self.release_held_notes(target);
         }
         Ok(())
+    }
+
+    /// Lay out the content of the innermost speculative region open on
+    /// `target` as a document of its own, leaving the region open. Deferred
+    /// slots opened inside it contribute what they hold so far. This is how
+    /// a client reads back the representation of one draw.
+    pub fn speculative_value(&self, target: Target) -> Result<String, PrinterError> {
+        if self.sealed {
+            return Err(PrinterError::DeadSlot);
+        }
+        let buf = match target {
+            Target::Main => self.speculation.last(),
+            Target::Slot(id) => match self.slots.get(id) {
+                Some(slot) if !slot.dead => slot.speculation.last(),
+                _ => return Err(PrinterError::DeadSlot),
+            },
+        }
+        .ok_or(PrinterError::NoSpeculation)?;
+        match plain_text(buf) {
+            Some(text) => Ok(text),
+            None => self.render_alone(buf),
+        }
+    }
+
+    /// Lay out `cmds` as a document of their own at this printer's width.
+    fn render_alone(&self, cmds: &[Cmd]) -> Result<String, PrinterError> {
+        let mut force = vec![false];
+        let mut stack = Vec::new();
+        mark_comment_groups(&self.slots, cmds, &mut force, &mut stack);
+        let mut renderer = Renderer::new(self.max_width, &self.slots, force, Carry::default());
+        renderer.run(cmds)?;
+        Ok(renderer.finish())
     }
 
     fn release_held_notes(&mut self, target: Target) {

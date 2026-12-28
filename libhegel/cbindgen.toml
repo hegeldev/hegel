@@ -131,6 +131,7 @@ header = """
  *     hegel_printer_deferred     ->  hegel_printer_free
  *     hegel_test_case_printer    ->  hegel_printer_free
  *     hegel_printer_value        ->  hegel_printer_value_result_free
+ *     hegel_printer_speculative_value -> hegel_printer_value_result_free
  *
  * Every other string libhegel hands back is borrowed. The caller
  * must not free it, and it is valid only until a documented point.

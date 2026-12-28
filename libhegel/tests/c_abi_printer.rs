@@ -14,10 +14,11 @@ use hegel_c::{
     hegel_printer_end_group, hegel_printer_free, hegel_printer_hard_break, hegel_printer_if_break,
     hegel_printer_is_live, hegel_printer_new, hegel_printer_options_free,
     hegel_printer_options_new, hegel_printer_options_set_max_width, hegel_printer_reflow,
-    hegel_printer_resolve, hegel_printer_shift_indent, hegel_printer_text, hegel_printer_value,
-    hegel_printer_value_result_free, hegel_printer_value_result_t, hegel_reflow_options_free,
-    hegel_reflow_options_new, hegel_run_free, hegel_settings_free, hegel_status_t,
-    hegel_test_case_block, hegel_test_case_clone, hegel_test_case_free, hegel_test_case_printer,
+    hegel_printer_resolve, hegel_printer_shift_indent, hegel_printer_speculative_value,
+    hegel_printer_text, hegel_printer_value, hegel_printer_value_result_free,
+    hegel_printer_value_result_t, hegel_reflow_options_free, hegel_reflow_options_new,
+    hegel_run_free, hegel_settings_free, hegel_status_t, hegel_test_case_block,
+    hegel_test_case_clone, hegel_test_case_free, hegel_test_case_printer,
     hegel_test_case_set_worker,
 };
 use std::ptr;
@@ -628,6 +629,87 @@ fn note_during_a_speculative_draw_lands_after_the_value() {
         ok(hegel_test_case_free(ctx, tc));
         ok(hegel_run_free(ctx, run));
         ok(hegel_settings_free(ctx, s));
+        ok(hegel_context_free(ctx));
+    }
+}
+
+unsafe fn speculative_value(ctx: *mut HegelContext, p: *mut HegelPrinter) -> String {
+    let mut result = hegel_printer_value_result_t {
+        data: ptr::null_mut(),
+        len: 0,
+    };
+    ok(unsafe { hegel_printer_speculative_value(ctx, p, &mut result) });
+    assert_eq!(unsafe { *result.data.add(result.len) }, 0);
+    let bytes =
+        unsafe { std::slice::from_raw_parts(result.data.cast::<u8>(), result.len) }.to_vec();
+    ok(unsafe { hegel_printer_value_result_free(ctx, &mut result) });
+    String::from_utf8(bytes).unwrap()
+}
+
+#[test]
+fn speculative_value_reads_one_draw_of_a_test_case_region() {
+    let ctx = hegel_context_new();
+    unsafe {
+        let s = make_settings_no_db(ctx);
+        let printed = Printed::default();
+        let (run, tc) = verbose_case(ctx, s, &printed);
+
+        let mut p: *mut HegelPrinter = ptr::null_mut();
+        ok(hegel_test_case_printer(ctx, tc, ptr::null(), &mut p));
+        ok(hegel_printer_begin_speculative(ctx, p));
+        text(ctx, p, "let x = ");
+        ok(hegel_printer_begin_speculative(ctx, p));
+        text(ctx, p, "5");
+        assert_eq!(speculative_value(ctx, p), "5");
+        ok(hegel_printer_commit_speculative(ctx, p));
+        assert_eq!(speculative_value(ctx, p), "let x = 5");
+        text(ctx, p, ";");
+        ok(hegel_printer_hard_break(ctx, p));
+        ok(hegel_printer_commit_speculative(ctx, p));
+
+        ok(hegel_printer_free(ctx, p));
+        ok(hegel_mark_complete(
+            ctx,
+            tc,
+            hegel_status_t::HEGEL_STATUS_VALID as u32,
+            ptr::null(),
+            ptr::null(),
+            ptr::null(),
+        ));
+        assert_eq!(printed.take(), "let x = 5;\n");
+        ok(hegel_test_case_free(ctx, tc));
+        ok(hegel_run_free(ctx, run));
+        ok(hegel_settings_free(ctx, s));
+        ok(hegel_context_free(ctx));
+    }
+}
+
+#[test]
+fn speculative_value_validates_its_arguments() {
+    let ctx = hegel_context_new();
+    unsafe {
+        let mut result = hegel_printer_value_result_t {
+            data: ptr::null_mut(),
+            len: 0,
+        };
+        assert_eq!(
+            hegel_printer_speculative_value(ctx, ptr::null_mut(), &mut result),
+            HEGEL_E_INVALID_HANDLE
+        );
+        let p = new_printer(ctx, 79);
+        assert_eq!(
+            hegel_printer_speculative_value(ctx, p, &mut result),
+            HEGEL_E_INVALID_ARG
+        );
+        assert!(last_error(ctx).contains("without an open speculative region"));
+        ok(hegel_printer_begin_speculative(ctx, p));
+        assert_eq!(
+            hegel_printer_speculative_value(ctx, p, ptr::null_mut()),
+            HEGEL_E_INVALID_ARG
+        );
+        assert!(last_error(ctx).contains("out parameter is null"));
+        assert!(result.data.is_null());
+        ok(hegel_printer_free(ctx, p));
         ok(hegel_context_free(ctx));
     }
 }

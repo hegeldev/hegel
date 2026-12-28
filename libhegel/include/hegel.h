@@ -129,6 +129,7 @@
  *     hegel_printer_deferred     ->  hegel_printer_free
  *     hegel_test_case_printer    ->  hegel_printer_free
  *     hegel_printer_value        ->  hegel_printer_value_result_free
+ *     hegel_printer_speculative_value -> hegel_printer_value_result_free
  *
  * Every other string libhegel hands back is borrowed. The caller
  * must not free it, and it is valid only until a documented point.
@@ -1353,7 +1354,8 @@ typedef struct {
 } hegel_datetime_t;
 
 /*
- An engine-allocated string buffer returned by `hegel_printer_value`.
+ An engine-allocated string buffer returned by `hegel_printer_value` and
+ `hegel_printer_speculative_value`.
 
  `data` points to `len` bytes of UTF-8 followed by a NUL terminator.
  Interior NUL bytes are preserved, so use `len` to read the complete
@@ -4618,6 +4620,26 @@ hegel_result_t hegel_printer_commit_speculative(hegel_context_t *ctx, hegel_prin
 hegel_result_t hegel_printer_abort_speculative(hegel_context_t *ctx, hegel_printer_t *printer);
 
 /*
+ Read the innermost speculative region open on this handle, laid out as a
+ document of its own at the document's width, without closing it.
+ Deferred holes opened inside the region contribute what they hold so
+ far. A frontend opens a region around one draw's printing and reads it
+ before committing to record that draw's representation, for example for
+ `hegel_test_case_set_observation_data`. Unlike `hegel_printer_value`
+ this works on any handle, including a test case's print region.
+
+ On success fills `*out_result` with an engine-allocated UTF-8 buffer the
+ caller owns (release with `hegel_printer_value_result_free`) and returns
+ `HEGEL_OK`. Returns `HEGEL_E_INVALID_HANDLE` for a NULL `printer` or a
+ dead region, and `HEGEL_E_INVALID_ARG` — with a diagnostic — for a NULL
+ `out_result`, no open speculative region, or a region whose groups are
+ unbalanced.
+ */
+hegel_result_t hegel_printer_speculative_value(hegel_context_t *ctx,
+                                               hegel_printer_t *printer,
+                                               hegel_printer_value_result_t *out_result);
+
+/*
  Splice every deferred hole's content in at its position and seal the
  document. Must be called on the document's root handle (from
  `hegel_printer_new` / `hegel_test_case_printer`). Sealing ends all
@@ -4666,8 +4688,8 @@ hegel_result_t hegel_printer_value(hegel_context_t *ctx,
                                    hegel_printer_value_result_t *out_result);
 
 /*
- Release a buffer returned by `hegel_printer_value` and reset the struct
- to `{NULL, 0}`. Safe to call with a NULL `result` or an already-freed
+ Release a buffer returned by `hegel_printer_value` or
+ `hegel_printer_speculative_value` and reset the struct to `{NULL, 0}`. Safe to call with a NULL `result` or an already-freed
  (zeroed) struct — both are no-ops that return `HEGEL_OK`.
  */
 hegel_result_t hegel_printer_value_result_free(hegel_context_t *ctx,

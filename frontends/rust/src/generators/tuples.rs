@@ -1,6 +1,7 @@
 use super::{
     DefaultGenerator, Generator, PrintableGenerator, TestCase, combine_labels, label_from_name,
 };
+use crate::observability::ObservationJson;
 use crate::pretty::PrettyPrinter;
 use std::marker::PhantomData;
 use std::sync::LazyLock;
@@ -104,6 +105,12 @@ macro_rules! impl_tuple {
             fn do_draw(&self, tc: &TestCase) -> ($($T,)+) {
                 ($(tc.draw_silent(&self.$field),)+)
             }
+
+            fn observation_json(&self, value: &($($T,)+)) -> Option<ObservationJson> {
+                Some(ObservationJson::Array(vec![
+                    $(self.$field.observation_json(&value.$idx)?,)+
+                ]))
+            }
         }
 
         impl<$($T,)+ $($G,)+> PrintableGenerator<($($T,)+)> for $name<$($G,)+ $($T,)+>
@@ -167,6 +174,10 @@ impl Generator<()> for Tuple0Generator {
     }
 
     fn do_draw(&self, _tc: &TestCase) {}
+
+    fn observation_json(&self, _value: &()) -> Option<ObservationJson> {
+        Some(ObservationJson::Null)
+    }
 }
 
 impl PrintableGenerator<()> for Tuple0Generator {

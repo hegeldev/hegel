@@ -13,6 +13,8 @@ those places combine, and how the *profile* a run starts from is chosen.
 | `database` | a path, `disabled`, or `default` | `default` | Where failing examples are stored for replay; `default` is `.hegel/examples` under the working directory. In Rust, [`Database`](crate::Database) or an `Option<String>`. |
 | `suppress_health_check` | list of `filter_too_much`, `too_slow`, `test_cases_too_large`, `large_initial_test_case`, or `all` | none | Health checks that should not fail the run ([`HealthCheck`](crate::HealthCheck)). Suppressing `test_cases_too_large` also removes the limit of 2^20 choices per test case. |
 | `phases` | list of `explicit`, `reuse`, `generate`, `target`, `shrink` | all five | Which parts of the run happen ([`Phase`](crate::Phase)); leaving out `shrink`, say, reports the first counterexample found. |
+| `observability` | a path, `disabled`, or `default` | `disabled` | Where to write a JSON Lines record of each observed test case (`YYYY-MM-DD_testcases.jsonl`) and the run statistics (`YYYY-MM-DD_info.jsonl`); `default` is `.hegel/observed` under the working directory. In Rust, [`Observability`](crate::Observability) or an `Option<String>`. |
+| `observability_phases` | list of `explicit`, `reuse`, `generate`, `target`, `shrink` | `generate`, `target` | Which phases' test cases are recorded when `observability` is on. A reproduced final failure is always recorded. |
 | `report_multiple_failures` | boolean | `false` | Report every distinct failure a run finds rather than collapsing to one. |
 | `stop_on_first_failure` | boolean | `true` | Stop generating once a failure is found. When `false`, the run uses its whole `test_cases` budget before reporting; every failure found is persisted, and with `report_multiple_failures` off only the smallest is shrunk and reported. |
 | `show_statistics` | boolean | `false` | Print the end-of-run statistics report for events recorded with [`TestCase::event`](crate::TestCase::event) and [`TestCase::event_value`](crate::TestCase::event_value). |
@@ -65,6 +67,8 @@ layers below it set and leaves the rest alone:
    | `HEGEL_BACKEND` | Sets `backend`: `default` or `urandom`. |
    | `HEGEL_PHASES` | Sets `phases`: comma-separated phase names (`HEGEL_PHASES=explicit,generate`), or `none` for no phases. |
    | `HEGEL_SUPPRESS_HEALTH_CHECK` | Sets `suppress_health_check`: comma-separated check names, `all`, or `none` for no checks. |
+   | `HEGEL_OBSERVABILITY` | Sets `observability`: `default`, `true` or `1` for `.hegel/observed`, `disabled`, `false` or `0` for none, any other value is the directory. |
+   | `HEGEL_OBSERVABILITY_PHASES` | Sets `observability_phases`: comma-separated phase names, as for `HEGEL_PHASES`. |
 
    An empty variable is ignored; any other malformed value is an error,
    raised when the `Settings` value is created. The variables do not
@@ -356,5 +360,8 @@ run first.
 | `HEGEL_BACKEND` | profile resolution | Sets `backend` over the resolved profile. |
 | `HEGEL_PHASES` | profile resolution | Sets `phases` over the resolved profile. |
 | `HEGEL_SUPPRESS_HEALTH_CHECK` | profile resolution | Sets `suppress_health_check` over the resolved profile. |
+| `HEGEL_OBSERVABILITY` | profile resolution | Sets `observability` over the resolved profile. |
+| `HEGEL_OBSERVABILITY_PHASES` | profile resolution | Sets `observability_phases` over the resolved profile. |
+| `HEGEL_EXPERIMENTAL_OBSERVABILITY_CHOICES` | engine, once per process | `1` includes choice nodes and spans in observed test cases. |
 | `ANTITHESIS_OUTPUT_DIR` | environment detection | Selects the `workload` profile, and each test's verdict is reported to the `sdk.jsonl` inside it. Must name an existing directory. |
 | `CI`, `GITHUB_ACTIONS`, … | environment detection | Selects the `ci` profile. |

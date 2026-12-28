@@ -5,6 +5,7 @@ use super::generators::draw_and_print_value;
 use super::strings::CharactersGenerator;
 use super::{Generator, PrintableGenerator, TestCase, combine_labels, label_from_name};
 use crate::ffi;
+use crate::observability::ObservationJson;
 use crate::pretty::PrettyPrinter;
 use crate::test_case::invalid_argument;
 
@@ -175,6 +176,10 @@ impl LarkGenerator {
 impl Generator<String> for LarkGenerator {
     fn label(&self) -> u64 {
         self.label
+    }
+
+    fn observation_json(&self, value: &String) -> Option<ObservationJson> {
+        Some(ObservationJson::String(value.clone()))
     }
 
     fn do_draw(&self, tc: &TestCase) -> String {

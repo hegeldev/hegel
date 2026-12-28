@@ -1,5 +1,7 @@
+use super::generators::{array_json, object_json};
 use super::{Collection, Generator, PrintableGenerator, TestCase, combine_labels, label_from_name};
 use crate::control::hegel_internal_assert;
+use crate::observability::ObservationJson;
 use crate::pretty::PrettyPrinter;
 use crate::test_case::invalid_argument;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -152,6 +154,10 @@ where
         self.label
     }
 
+    fn observation_json(&self, value: &Vec<T>) -> Option<ObservationJson> {
+        array_json(&self.elements, value)
+    }
+
     fn do_draw(&self, tc: &TestCase) -> Vec<T> {
         self.draw_vec(tc, &mut PrettyPrinter::noop(), |elements, tc, _| {
             tc.draw_silent(elements)
@@ -273,6 +279,10 @@ where
         self.label
     }
 
+    fn observation_json(&self, value: &HashSet<T>) -> Option<ObservationJson> {
+        array_json(&self.elements, value)
+    }
+
     fn do_draw(&self, tc: &TestCase) -> HashSet<T> {
         self.draw_set(tc, &mut PrettyPrinter::noop(), |elements, tc, _| {
             tc.draw_silent(elements)
@@ -337,6 +347,10 @@ where
 {
     fn label(&self) -> u64 {
         self.label
+    }
+
+    fn observation_json(&self, value: &HashMap<KT, VT>) -> Option<ObservationJson> {
+        object_json(&self.keys, &self.values, value)
     }
 
     fn do_draw(&self, tc: &TestCase) -> HashMap<KT, VT> {
@@ -515,6 +529,10 @@ where
         self.label
     }
 
+    fn observation_json(&self, value: &BTreeSet<T>) -> Option<ObservationJson> {
+        array_json(&self.elements, value)
+    }
+
     fn do_draw(&self, tc: &TestCase) -> BTreeSet<T> {
         self.draw_set(tc, &mut PrettyPrinter::noop(), |elements, tc, _| {
             tc.draw_silent(elements)
@@ -592,6 +610,10 @@ where
 {
     fn label(&self) -> u64 {
         self.label
+    }
+
+    fn observation_json(&self, value: &BTreeMap<KT, VT>) -> Option<ObservationJson> {
+        object_json(&self.keys, &self.values, value)
     }
 
     fn do_draw(&self, tc: &TestCase) -> BTreeMap<KT, VT> {
@@ -746,6 +768,10 @@ impl<G: Generator<T> + Send + Sync, T, const N: usize> Generator<[T; N]>
 {
     fn label(&self) -> u64 {
         self.label
+    }
+
+    fn observation_json(&self, value: &[T; N]) -> Option<ObservationJson> {
+        array_json(&self.element, value)
     }
 
     fn do_draw(&self, tc: &TestCase) -> [T; N] {

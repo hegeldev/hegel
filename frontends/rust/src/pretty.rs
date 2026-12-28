@@ -553,6 +553,12 @@ impl PrettyPrinter {
         }
     }
 
+    /// The innermost speculative region open on this printer, laid out on
+    /// its own, or `None` for a no-op printer or one whose region is gone.
+    pub(crate) fn speculative_value(&self) -> Option<String> {
+        self.handle.as_ref()?.speculative_value().ok()
+    }
+
     /// Open a speculative region: output printed through the returned
     /// [`Speculation`] is held back until [`Speculation::commit`] emits it or
     /// [`Speculation::abort`] discards it. Dropping the `Speculation` without
