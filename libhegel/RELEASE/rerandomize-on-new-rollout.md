@@ -1,0 +1,3 @@
+RELEASE_TYPE: patch
+
+This patch makes every state machine running inside [Antithesis](https://antithesis.com/) re-randomize its swarm configuration on its first round after Antithesis starts a new rollout, so each branch of a timeline explores new settings. Antithesis touches `/opt/antithesis/rollouts/new` at the start of every rollout, and each state machine checks its modification time once per round. The draw is forced rather than skipped, so the choice sequence keeps its shape, and it is never forced when the engine is replaying a recorded choice, so shrinking and database replay still reproduce.
