@@ -1258,6 +1258,7 @@ fn clone_kind_has_no_dense_index() {
 }
 
 #[test]
+#[cfg(target_pointer_width = "64")]
 fn a_choice_node_is_a_few_words() {
     assert_eq!(core::mem::size_of::<IntegerChoice>(), 32);
     assert!(core::mem::size_of::<ChoiceNode>() <= 64);
