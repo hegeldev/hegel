@@ -19,6 +19,7 @@ struct Counter {
     value: AtomicI64,
 }
 
+#[deny(clippy::needless_pass_by_value)]
 #[hegel::concurrent_state_machine]
 impl Counter {
     #[rule]
@@ -804,6 +805,7 @@ struct LateReject {
     checks: AtomicI64,
 }
 
+#[deny(clippy::needless_pass_by_value)]
 #[hegel::concurrent_state_machine]
 impl LateReject {
     #[rule]

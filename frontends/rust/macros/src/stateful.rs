@@ -26,6 +26,15 @@ fn rewrite_method_draws(method: &mut syn::ImplItemFn) {
     }
 }
 
+fn allow_test_case_by_value(method: &mut syn::ImplItemFn) {
+    method.attrs.push(syn::parse_quote! {
+        #[allow(
+            clippy::needless_pass_by_value,
+            reason = "Hegel passes TestCase by value to rules and invariants"
+        )]
+    });
+}
+
 struct MethodInfo {
     name: syn::Ident,
     attrs: Vec<Attribute>,
@@ -293,7 +302,8 @@ pub fn expand_concurrent_state_machine(mut block: ItemImpl) -> TokenStream {
             let invariant_attr = method.attrs.iter().find(|a| is_invariant(a)).cloned();
             method.attrs.retain(|a| !is_rule(a) && !is_invariant(a));
 
-            if rule_attr.is_some() || invariant_attr.is_some() {
+            let is_rule_or_invariant = rule_attr.is_some() || invariant_attr.is_some();
+            if is_rule_or_invariant {
                 let takes_shared_self = method.sig.receiver().is_some_and(|receiver| {
                     matches!(&*receiver.ty, syn::Type::Reference(r) if r.mutability.is_none())
                 });
@@ -308,7 +318,7 @@ pub fn expand_concurrent_state_machine(mut block: ItemImpl) -> TokenStream {
                 }
             }
 
-            if rule_attr.is_some() || invariant_attr.is_some() {
+            if is_rule_or_invariant {
                 rewrite_method_draws(method);
             }
 
@@ -340,6 +350,9 @@ pub fn expand_concurrent_state_machine(mut block: ItemImpl) -> TokenStream {
                     pause_faults: args.pause_faults,
                 });
             }
+            if is_rule_or_invariant {
+                allow_test_case_by_value(method);
+            }
         }
     }
 
@@ -368,10 +381,9 @@ pub fn expand_state_machine(mut block: ItemImpl) -> TokenStream {
     for item in &mut block.items {
         if let ImplItem::Fn(method) = item {
             let rule_attr = method.attrs.iter().find(|a| is_rule(a)).cloned();
-            let has_rule = rule_attr.is_some();
             let invariant_attr = method.attrs.iter().find(|a| is_invariant(a)).cloned();
-            let has_invariant = invariant_attr.is_some();
             method.attrs.retain(|a| !is_rule(a) && !is_invariant(a));
+            let is_rule_or_invariant = rule_attr.is_some() || invariant_attr.is_some();
 
             // Rules and invariants are applied through a `&mut M` handle, so
             // the method must borrow `self` (`&self` or `&mut self`,
@@ -379,7 +391,7 @@ pub fn expand_state_machine(mut block: ItemImpl) -> TokenStream {
             // forms). Reject by-value receivers here with a targeted error:
             // for a `Copy` state machine, `m.rule(tc)` on a by-value receiver
             // would otherwise compile and silently mutate a copy.
-            if has_rule || has_invariant {
+            if is_rule_or_invariant {
                 let borrows_self = method.sig.receiver().is_some_and(|receiver| {
                     receiver.reference.is_some() || matches!(&*receiver.ty, syn::Type::Reference(_))
                 });
@@ -392,7 +404,7 @@ pub fn expand_state_machine(mut block: ItemImpl) -> TokenStream {
                 }
             }
 
-            if has_rule || has_invariant {
+            if is_rule_or_invariant {
                 rewrite_method_draws(method);
             }
 
@@ -416,6 +428,9 @@ pub fn expand_state_machine(mut block: ItemImpl) -> TokenStream {
                     Err(e) => return e.to_compile_error(),
                 };
                 invariants.push(info(args.always_run, args.pause_faults, None));
+            }
+            if is_rule_or_invariant {
+                allow_test_case_by_value(method);
             }
         }
     }
