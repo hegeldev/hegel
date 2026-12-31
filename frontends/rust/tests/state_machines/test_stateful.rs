@@ -6,6 +6,7 @@ struct Linear {
     state: i32,
 }
 
+#[deny(clippy::needless_pass_by_value)]
 #[hegel::state_machine]
 impl Linear {
     #[rule]
