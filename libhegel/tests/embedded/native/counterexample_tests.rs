@@ -684,12 +684,13 @@ fn the_history_thins_raws_first_then_old_accepts_once_over_its_byte_bound() {
 #[test]
 fn a_history_of_two_over_the_bound_keeps_the_newest() {
     let mut c = Counterexample::default();
-    let huge = 300_000;
+    let huge = HISTORY_BYTES / (2 * core::mem::size_of::<ChoiceNode>()) + 1;
     for first in [1, 2] {
         let mut nodes = vec![int_node(0); huge];
         nodes[0] = int_node(first);
         c.record_sighting(&nodes, &[], true).unwrap();
     }
+    assert!(c.history().bytes() <= HISTORY_BYTES);
     let entries = c.history().entries();
     assert_eq!(entries.len(), 1);
     assert_eq!(
